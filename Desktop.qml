@@ -2,18 +2,25 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Io
+import "./widgets"
+import "widgets/WidgetCatalog.js" as Catalog
 import "."
 
 PanelWindow {
     id: root
 
     required property var modelData
+    signal pickerRequested()
+    signal wallpaperRequested()
+
     screen: modelData
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Bottom
     WlrLayershell.namespace: "quickshell-desktop"
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    // OnDemand lets interactive widgets (Scratchpad, Tasks, Countdown) accept clicks to type
+    // without stealing focus from normal windows.
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
 
     anchors {
         top: true
@@ -23,42 +30,25 @@ PanelWindow {
     }
 
     property bool menuOpen: false
-    property string memoryText: "Reading memory…"
-    property string loadText: "Reading system load…"
+    property int topZ: 10
 
-    function saveWidgetPosition(which, item) {
-        if (which === "clock") {
-            Config.set("desktopClockX", Math.round(item.x));
-            Config.set("desktopClockY", Math.round(item.y));
-        } else {
-            Config.set("desktopSystemX", Math.round(item.x));
-            Config.set("desktopSystemY", Math.round(item.y));
-        }
+    function bringToFront(item) {
+        if (!item) return;
+        root.topZ += 1;
+        item.z = root.topZ;
     }
 
-    Process {
-        id: statsProc
-        command: ["sh", "-c", "free -h | awk '/^Mem:/ {print $3 \" / \" $2}'; printf '\\n'; cut -d' ' -f1-3 /proc/loadavg"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const lines = text.trim().split("\n");
-                if (lines.length > 0 && lines[0]) root.memoryText = lines[0].trim();
-                if (lines.length > 1 && lines[1]) root.loadText = lines[1].trim();
-            }
-        }
+    function applyWidgetConfig(item, cfg) {
+        if (!item || !cfg || item.dragging || item.resizing) return;
+        const clamped = item.clampPosition(cfg.x, cfg.y, cfg.width, cfg.height);
+        item.x = clamped.x;
+        item.y = clamped.y;
+        item.width = Math.max(item.minWidth, Math.min(item.maxWidth, cfg.width));
+        item.height = Math.max(item.minHeight, Math.min(item.maxHeight, cfg.height));
+        item.expanded = !!cfg.expanded;
     }
 
-    Timer {
-        interval: 5000
-        running: true
-        repeat: true
-        onTriggered: statsProc.running = true
-    }
-
-    Component.onCompleted: statsProc.running = true
-
-    // Right-click on the desktop opens the context menu. Only right-clicks are
-    // accepted here; ordinary left-clicks continue to the desktop underneath.
+    // Right-click on the desktop opens the context menu.
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.RightButton
@@ -71,12 +61,12 @@ PanelWindow {
         }
     }
 
-    // When the menu is open, a left-click outside it dismisses the menu.
+    // Left-click outside dismisses context menu.
     MouseArea {
         anchors.fill: parent
         visible: root.menuOpen
         acceptedButtons: Qt.LeftButton
-        z: 5
+        z: 9998
         onClicked: root.menuOpen = false
     }
 
@@ -86,126 +76,144 @@ PanelWindow {
         visible: Config.desktopWidgetsEnabled
         z: 1
 
-        Rectangle {
-            id: clockWidget
-            x: Config.desktopClockX
-            y: Config.desktopClockY
-            width: 286
-            height: 126
-            radius: Theme.popupRadius
-            color: Theme.alpha(Theme.surface, 0.88)
-            border.width: 1
-            border.color: Theme.outline_variant
+        // Dynamically lazy-load ONLY enabled widgets from the 34-widget catalog (zero RAM when disabled)
+        Repeater {
+            id: widgetRepeater
+            model: Catalog.WIDGETS
 
-            Column {
-                anchors.fill: parent
-                anchors.margins: 18
-                spacing: 5
-
-                Text {
-                    text: Qt.formatTime(new Date(), "HH:mm")
-                    color: Theme.foreground
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 42
-                    font.bold: true
-
-                    Timer {
-                        interval: 1000
-                        running: true
-                        repeat: true
-                        onTriggered: parent.text = Qt.formatTime(new Date(), "HH:mm")
-                    }
+            delegate: Loader {
+                id: widgetLoader
+                required property var modelData
+                readonly property var cfg: {
+                    const _rev = Config.desktopLayoutRevision;
+                    return Config.getWidgetConfig(modelData.id);
                 }
 
-                Text {
-                    text: Qt.formatDate(new Date(), "dddd, d MMMM yyyy")
-                    color: Theme.on_surface_variant
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
-                }
-            }
+                active: Config.desktopWidgetsEnabled && !!cfg.enabled
+                asynchronous: false
+                source: active ? ("widgets/" + modelData.file) : ""
 
-            MouseArea {
-                anchors.fill: parent
-                acceptedButtons: Qt.LeftButton
-                drag.target: clockWidget
-                cursorShape: drag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                onReleased: root.saveWidgetPosition("clock", clockWidget)
+                function syncItem() {
+                    if (!item) return;
+                    item.boundsWidth = root.width;
+                    item.boundsHeight = root.height;
+                    root.applyWidgetConfig(item, cfg);
+                }
+
+                onLoaded: {
+                    syncItem();
+                    item.activated.connect(function () { root.bringToFront(widgetLoader); });
+                    item.closeRequested.connect(function () {
+                        Config.updateWidget(widgetLoader.modelData.id, { enabled: false });
+                    });
+                    item.geometryCommitted.connect(function (gx, gy, gw, gh, gExp) {
+                        Config.updateWidget(widgetLoader.modelData.id, {
+                            x: gx, y: gy, width: gw, height: gh, expanded: gExp
+                        });
+                    });
+                }
+
+                onCfgChanged: syncItem()
+
+                Connections {
+                    target: root
+                    function onWidthChanged() { widgetLoader.syncItem(); }
+                    function onHeightChanged() { widgetLoader.syncItem(); }
+                }
             }
         }
 
-        Rectangle {
-            id: systemWidget
-            x: Config.desktopSystemX
-            y: Config.desktopSystemY
-            width: 286
-            height: 116
-            radius: Theme.popupRadius
-            color: Theme.alpha(Theme.surface, 0.88)
-            border.width: 1
-            border.color: Theme.outline_variant
-
-            Column {
-                anchors.fill: parent
-                anchors.margins: 16
-                spacing: 10
-
-                Text {
-                    text: "SYSTEM"
-                    color: Theme.on_surface_variant
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSizeSmall
-                    font.bold: true
-                }
-
-                Row {
-                    spacing: 8
-                    Text {
-                        text: "󰍛"
-                        color: Theme.primary
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 19
-                    }
-                    Text {
-                        text: "Memory  " + root.memoryText
-                        color: Theme.foreground
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontSize
-                    }
-                }
-
-                Row {
-                    spacing: 8
-                    Text {
-                        text: "󰓅"
-                        color: Theme.primary
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 19
-                    }
-                    Text {
-                        text: "Load       " + root.loadText
-                        color: Theme.foreground
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontSize
-                    }
-                }
+        // ---- Pinned Desktop Folder Widgets (with PDF & document previews)
+        Repeater {
+            id: folderRepeater
+            model: {
+                const _rev = Config.desktopLayoutRevision;
+                return Array.isArray(Config.desktopFolders) ? Config.desktopFolders : [];
             }
 
-            MouseArea {
-                anchors.fill: parent
-                acceptedButtons: Qt.LeftButton
-                drag.target: systemWidget
-                cursorShape: drag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                onReleased: root.saveWidgetPosition("system", systemWidget)
+            delegate: FolderWidget {
+                id: folderCard
+                required property var modelData
+
+                folderId: String(modelData.id || "folder")
+                folderLabel: String(modelData.label || "Folder")
+                rootPath: String(modelData.path || (Config.homeDir + "/Desktop"))
+                folderIcon: String(modelData.icon || "󰉋")
+                folderColorKey: String(modelData.colorKey || "primary")
+                boundsWidth: root.width
+                boundsHeight: root.height
+                visible: !!modelData.enabled
+
+                Component.onCompleted: {
+                    root.applyWidgetConfig(folderCard, modelData);
+                }
+
+                onModelDataChanged: {
+                    if (modelData) root.applyWidgetConfig(folderCard, modelData);
+                }
+
+                onActivated: root.bringToFront(folderCard)
+                onCloseRequested: Config.updateDesktopFolder(folderCard.folderId, { enabled: false })
+                onGeometryCommitted: (gx, gy, gw, gh, gExp) => {
+                    Config.updateDesktopFolder(folderCard.folderId, {
+                        x: gx, y: gy, width: gw, height: gh, expanded: gExp
+                    });
+                }
             }
         }
     }
 
+    // Subtle floating "Widgets" customize pill in bottom-right corner of desktop (hideable in Config)
+    Rectangle {
+        id: customizePill
+        visible: Config.showDesktopWidgetsButton
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 16
+        z: 20
+        width: pillRow.implicitWidth + 18
+        height: 28
+        radius: Theme.popupRadius > 0 ? Theme.popupRadius : 4
+        color: Theme.alpha(Theme.surface, pillMouse.containsMouse ? 0.94 : 0.62)
+        border.width: 1
+        border.color: pillMouse.containsMouse ? Theme.primary : Theme.alpha(Theme.outline_variant, 0.7)
+
+        Behavior on color { ColorAnimation { duration: 120 } }
+        Behavior on border.color { ColorAnimation { duration: 120 } }
+
+        Row {
+            id: pillRow
+            anchors.centerIn: parent
+            spacing: 6
+            Text {
+                text: "󰕮"
+                color: Theme.primary
+                font.family: Theme.fontFamily
+                font.pixelSize: 13
+            }
+            Text {
+                text: "Widgets"
+                color: Theme.foreground
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSmall
+            }
+        }
+
+        MouseArea {
+            id: pillMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.pickerRequested()
+        }
+    }
+
+    // Right-click desktop context menu
     Rectangle {
         id: contextMenu
         visible: root.menuOpen
-        z: 10
-        width: 224
+        z: 9999
+        width: 248
         height: menuColumn.implicitHeight + 18
         radius: Theme.popupRadius
         color: Theme.surface
@@ -233,12 +241,39 @@ PanelWindow {
                 width: parent.width
                 height: 36
                 radius: 4
+                color: pickerAction.containsMouse ? Theme.alpha(Theme.primary, 0.18) : "transparent"
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: "󰕮  Customize widgets…"
+                    color: Theme.primary
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                    font.bold: true
+                }
+                MouseArea {
+                    id: pickerAction
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        root.menuOpen = false;
+                        root.pickerRequested();
+                    }
+                }
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 36
+                radius: 4
                 color: widgetsToggle.containsMouse ? Theme.surface_variant : "transparent"
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 10
-                    text: Config.desktopWidgetsEnabled ? "Hide desktop widgets" : "Show desktop widgets"
+                    text: Config.desktopWidgetsEnabled ? "󰈉  Hide desktop widgets" : "󰈈  Show desktop widgets"
                     color: Theme.foreground
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSize
@@ -258,12 +293,93 @@ PanelWindow {
                 width: parent.width
                 height: 36
                 radius: 4
+                color: widgetsBtnToggle.containsMouse ? Theme.surface_variant : "transparent"
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: Config.showDesktopWidgetsButton ? "󰕮  Hide 'Widgets' button" : "󰕮  Show 'Widgets' button"
+                    color: Theme.foreground
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                }
+                MouseArea {
+                    id: widgetsBtnToggle
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: {
+                        Config.set("showDesktopWidgetsButton", !Config.showDesktopWidgetsButton);
+                        root.menuOpen = false;
+                    }
+                }
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 36
+                radius: 4
+                color: autoHideAction.containsMouse ? Theme.surface_variant : "transparent"
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: Config.autoHideBar ? "󰘕  Pin top bar" : "󰘔  Auto-hide top bar"
+                    color: Theme.foreground
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                }
+                MouseArea {
+                    id: autoHideAction
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: {
+                        Config.set("autoHideBar", !Config.autoHideBar);
+                        root.menuOpen = false;
+                    }
+                }
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 36
+                radius: 4
+                color: resetLayoutAction.containsMouse ? Theme.surface_variant : "transparent"
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: "󰑐  Reset widget layout"
+                    color: Theme.foreground
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                }
+                MouseArea {
+                    id: resetLayoutAction
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: {
+                        Config.resetDesktopLayout();
+                        root.menuOpen = false;
+                    }
+                }
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Theme.outline_variant
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 36
+                radius: 4
                 color: wallpaperAction.containsMouse ? Theme.surface_variant : "transparent"
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 10
-                    text: "Change wallpaper"
+                    text: "󰸉  Change wallpaper…"
                     color: Theme.foreground
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSize
@@ -272,8 +388,35 @@ PanelWindow {
                     id: wallpaperAction
                     anchors.fill: parent
                     hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        Quickshell.execDetached(["waypaper"]);
+                        root.menuOpen = false;
+                        root.wallpaperRequested();
+                    }
+                }
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 36
+                radius: 4
+                color: themeModeAction.containsMouse ? Theme.surface_variant : "transparent"
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: Theme.isDark ? "󰖙  Switch to light theme" : "󰖔  Switch to dark theme"
+                    color: Theme.foreground
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                }
+                MouseArea {
+                    id: themeModeAction
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        Theme.toggleMode();
                         root.menuOpen = false;
                     }
                 }
@@ -288,7 +431,7 @@ PanelWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 10
-                    text: "Open Quickshell config"
+                    text: "󰒓  Open Quickshell config"
                     color: Theme.foreground
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSize
@@ -313,7 +456,7 @@ PanelWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 10
-                    text: "Refresh theme"
+                    text: "󰏘  Refresh theme"
                     color: Theme.foreground
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSize
@@ -323,7 +466,7 @@ PanelWindow {
                     anchors.fill: parent
                     hoverEnabled: true
                     onClicked: {
-                        Quickshell.execDetached(["quickshell", "ipc", "call", "theme", "reload"]);
+                        Theme.reapply();
                         root.menuOpen = false;
                     }
                 }

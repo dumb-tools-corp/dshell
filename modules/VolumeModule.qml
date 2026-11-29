@@ -27,9 +27,12 @@ Rectangle {
         return "";
     }
 
+    readonly property bool isHovered: hoverHandler.hovered && (!parentBar || parentBar.pointerInsideBar)
+    readonly property bool isActive: !!parentBar && parentBar.activePopup === popupName
+
     height: Theme.barHeight
     width: Theme.moduleWidth
-    color: (mouseArea.containsMouse || (parentBar && parentBar.activePopup === popupName)) ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
+    color: (isHovered || isActive) ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
     radius: Theme.moduleRadius
 
     Text {
@@ -42,12 +45,16 @@ Rectangle {
         color: root.isMuted ? Theme.color7 : Theme.foreground
     }
 
+    HoverHandler {
+        id: hoverHandler
+        cursorShape: Qt.PointingHandCursor
+    }
+
     MouseArea {
         id: mouseArea
         anchors.fill: parent
-        hoverEnabled: true
+        hoverEnabled: false
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        cursorShape: Qt.PointingHandCursor
 
         onClicked: (mouse) => {
             if (mouse.button === Qt.RightButton) {

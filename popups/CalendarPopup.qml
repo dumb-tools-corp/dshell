@@ -34,16 +34,58 @@ PopupBase {
     function fmtTime(d) { return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
     function fmtDay(d) { return dayNames[d.getDay()] + " " + d.getDate() + " " + monthNames[d.getMonth()].substring(0, 3); }
 
-    // ---- events ---------------------------------------------------------------
+    readonly property string dsearchBin: "dsearch"
+    readonly property string dsearchApiBase: "http://127.0.0.1:17891"
+    readonly property string tokenPath: Quickshell.env("HOME") + "/.local/state/dsearch/dsearch-api-token"
+    property string apiToken: ""
+    property var _eventsXhr: null
+
+    FileView {
+        id: tokenView
+        path: root.tokenPath
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: root.apiToken = String(text() || "").trim()
+        onLoadFailed: root.apiToken = ""
+    }
+
+    // ---- events (shared with Launcher via dsearch /api/calendar, CLI fallback)
     function fetchEvents(year, month) {
         const from = new Date(year, month - 1, 1);
         const to = new Date(year, month + 3, 1);
         root.fetchFromMs = from.getTime();
         root.fetchToMs = to.getTime();
+        const fromIso = isoDate(from.getFullYear(), from.getMonth(), 1);
         const days = Math.round((to.getTime() - from.getTime()) / 86400000);
+
+        if (_eventsXhr) {
+            try { _eventsXhr.abort(); } catch (e) {}
+            _eventsXhr = null;
+        }
+        if (apiToken.length > 0) {
+            const xhr = new XMLHttpRequest();
+            xhr.open("GET", dsearchApiBase + "/api/calendar?from=" + encodeURIComponent(fromIso) + "&days=" + encodeURIComponent(String(days)));
+            xhr.setRequestHeader("Authorization", "Bearer " + apiToken);
+            _eventsXhr = xhr;
+            xhr.onreadystatechange = function () {
+                if (xhr !== root._eventsXhr || xhr.readyState !== XMLHttpRequest.DONE) return;
+                root._eventsXhr = null;
+                if (xhr.status >= 200 && xhr.status < 300) {
+                    root.parseEvents(xhr.responseText);
+                } else {
+                    root._fetchEventsCli(fromIso, days);
+                }
+            };
+            xhr.send();
+        } else {
+            _fetchEventsCli(fromIso, days);
+        }
+    }
+
+    function _fetchEventsCli(fromIso, days) {
         eventsProc.running = false;
-        eventsProc.command = ["hydrogen", "calendar", "list",
-                              "--from", isoDate(from.getFullYear(), from.getMonth(), 1), "--days", String(days)];
+        eventsProc.command = [dsearchBin, "calendar", "list", "--from", fromIso, "--days", String(days)];
         eventsProc.running = true;
     }
 
@@ -56,7 +98,8 @@ PopupBase {
     function parseEvents(txt) {
         const list = [];
         try {
-            const arr = JSON.parse(txt && txt.length ? txt : "[]");
+            const parsed = JSON.parse(txt && txt.length ? txt : "[]");
+            const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.events) ? parsed.events : []);
             for (const e of arr) {
                 list.push({ title: e.title, allDay: e.allDay, start: new Date(e.start), end: new Date(e.end) });
             }
@@ -89,7 +132,7 @@ PopupBase {
             root.statusText = "Time looks like 14:30 (leave empty for all-day)";
             return;
         }
-        scheduleProc.command = ["hydrogen", "calendar", "add",
+        scheduleProc.command = [dsearchBin, "calendar", "add",
                                 isoDate(viewYear, viewMonth, selectedDay), tm.length > 0 ? tm : "allday", title];
         scheduleProc.running = true;
         titleField.text = "";
@@ -98,8 +141,8 @@ PopupBase {
 
     function openCalendar(dayOrNone) {
         openProc.command = dayOrNone > 0
-            ? ["hydrogen", "calendar", "open", isoDate(viewYear, viewMonth, dayOrNone)]
-            : ["hydrogen", "calendar", "open"];
+            ? [dsearchBin, "calendar", "open", isoDate(viewYear, viewMonth, dayOrNone)]
+            : [dsearchBin, "calendar", "open"];
         openProc.running = false;
         openProc.running = true;
         root.dismiss();

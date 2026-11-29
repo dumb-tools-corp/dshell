@@ -19,6 +19,12 @@ Singleton {
     readonly property int moduleRadius: 0
     readonly property int popupRadius: Config.cornerRadius
 
+    // Theme mode tracked from ~/.config/hypr/theme-mode written by update_theme.
+    readonly property string updateThemeBin: Quickshell.env("HOME") + "/.local/bin/update_theme"
+    readonly property string themeModePath: Quickshell.env("HOME") + "/.config/hypr/theme-mode"
+    property string mode: "dark"
+    readonly property bool isDark: mode !== "light"
+
     // Defaults mirror palette.json so there is no flash of another theme at startup.
     property color background: "#050505"
     property color foreground: "#ededed"
@@ -56,6 +62,31 @@ Singleton {
         return Qt.rgba(c.r, c.g, c.b, a);
     }
 
+    function toggleMode() {
+        Quickshell.execDetached([root.updateThemeBin, "toggle"]);
+    }
+
+    function setMode(nextMode) {
+        const m = String(nextMode || "").trim().toLowerCase();
+        if (m !== "dark" && m !== "light") return;
+        Quickshell.execDetached([root.updateThemeBin, m]);
+    }
+
+    function reapply() {
+        Quickshell.execDetached([root.updateThemeBin, "apply"]);
+    }
+
+    function applyWallpaper(path) {
+        const p = String(path || "").trim();
+        if (p.length === 0) return;
+        const script =
+            "wp=\"$1\"; ut=\"$2\"; " +
+            "if ! pgrep -x awww-daemon >/dev/null 2>&1; then (awww-daemon >/dev/null 2>&1 &); sleep 0.25; fi; " +
+            "awww img \"$wp\" --transition-type grow --transition-pos 0.5,0.5 --transition-fps 60 --transition-duration 1.2 >/dev/null 2>&1; " +
+            "if [ -x \"$ut\" ]; then \"$ut\" apply \"$wp\" >/dev/null 2>&1; fi";
+        Quickshell.execDetached(["sh", "-c", script, "_", p, root.updateThemeBin]);
+    }
+
     readonly property var paletteKeys: [
         "background", "foreground", "cursor", "surface", "on_surface",
         "surface_variant", "on_surface_variant", "primary", "on_primary",
@@ -88,11 +119,29 @@ Singleton {
         onLoaded: root.loadPalette(text())
     }
 
-    // update_theme can request an immediate refresh after it atomically writes
-    // the wallpaper-derived palette. File watching remains the normal path.
-    IpcHandler {
-        target: "theme"
-        function reload(): void { paletteFile.reload(); }
+    FileView {
+        id: modeFile
+        path: root.themeModePath
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            const m = String(text() || "").trim().toLowerCase();
+            if (m === "dark" || m === "light") root.mode = m;
+        }
     }
 
+    // update_theme requests an immediate refresh after writing palette.json.
+    // Hyprland keybinds can also toggle or set theme mode directly through Quickshell.
+    IpcHandler {
+        target: "theme"
+        function reload(): void {
+            paletteFile.reload();
+            modeFile.reload();
+        }
+        function toggle(): void { root.toggleMode(); }
+        function setMode(mode: string): void { root.setMode(mode); }
+        function apply(path: string): void { root.applyWallpaper(path); }
+        function reapply(): void { root.reapply(); }
+    }
 }

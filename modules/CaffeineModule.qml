@@ -6,6 +6,7 @@ import ".."
 Rectangle {
     id: root
 
+    property var parentBar: null
     // caffeine.sh creates / removes this flag file; we just watch it.
     readonly property string flagPath: "/tmp/caffeine_on"
     property bool isCaffeineOn: false
@@ -27,9 +28,11 @@ Rectangle {
         onExited: flag.reload()
     }
 
+    readonly property bool isHovered: hoverHandler.hovered && (!parentBar || parentBar.pointerInsideBar)
+
     height: Theme.barHeight
     width: Theme.moduleWidth
-    color: mouseArea.containsMouse ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
+    color: isHovered ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
     radius: Theme.moduleRadius
 
     Text {
@@ -42,13 +45,20 @@ Rectangle {
         color: root.isCaffeineOn ? Theme.foreground : Theme.color7
     }
 
+    HoverHandler {
+        id: hoverHandler
+        cursorShape: Qt.PointingHandCursor
+        // Cheap resync in case the flag was toggled externally (keybind) before the watch caught it.
+        onHoveredChanged: if (hovered) flag.reload()
+    }
+
     MouseArea {
         id: mouseArea
         anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        // Cheap resync in case the flag was toggled externally (keybind) before the watch caught it.
-        onContainsMouseChanged: if (containsMouse) flag.reload()
-        onClicked: toggleProc.running = true
+        hoverEnabled: false
+        onClicked: {
+            if (root.parentBar) root.parentBar.activePopup = "";
+            toggleProc.running = true;
+        }
     }
 }

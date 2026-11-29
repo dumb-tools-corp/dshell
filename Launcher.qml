@@ -5,27 +5,29 @@ import Quickshell.Wayland
 import Quickshell.Io
 import Quickshell.Hyprland
 import "."
+import "launcher"
 
-// Launcher: apps, hybrid lexical/semantic file & image search, rich previews, clipboard, file OCR, emoji, calculator, unit conversion, configurable !bangs, and dmenu IPC.
+// Launcher: apps, dsearch HTTP/SSE lexical/OCR/web/calendar/RAG search, modular preview pane, clipboard, emoji, calculator, unit conversion, configurable !bangs, and dmenu IPC.
 //
 //   quickshell ipc call launcher toggle <all|files|clipboard|emoji|hidden>
 //   quickshell ipc call launcher dmenu "" "" ""
 //
 // Sigils in All mode:
-//   "/" files   ";" clipboard   "'" emoji   ">" shell   "=" calc   "!" bangs
+//   "/" files   ";" clipboard   "'" emoji   ">" shell   "=" calc   "!" bangs (!ask, !ocr, !web, !cal, !sh, !sl, !yt...)
 PanelWindow {
     id: root
 
     // ------------------------------------------------------------------ config
     property string searchUrl: "https://duckduckgo.com/?q="
-    property string terminal: "ghostty"
+    property string terminal: Config.terminalCmd || "ghostty"
 
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
     readonly property string stateDir: homeDir + "/.local/state/quickshell-launcher"
-    readonly property string fileCachePath: stateDir + "/file-index.txt"
+    readonly property string dsearchStateDir: homeDir + "/.local/state/dsearch"
+    readonly property string fileCachePath: dsearchStateDir + "/file-index.txt"
     readonly property string bangConfigPath: homeDir + "/.config/quickshell/data/bangs.json"
-    readonly property string hydrogenBin: "hydrogen"
+    readonly property string dsearchBin: "dsearch"
     // Open-at-match commands. Placeholders: {file} {page} {line} {find}. Empty pdfViewerCmd = auto-detect
     // (zathura, okular, evince, mupdf, then xdg-open).
     property var pdfViewerCmd: []
@@ -40,14 +42,16 @@ PanelWindow {
         homeDir + "/Projects"
     ]
 
-    readonly property var modeOrder: ["all", "files", "clipboard", "emoji"]
+    readonly property var modeOrder: ["all", "files", "clipboard", "emoji", "wallpapers", "widgets"]
     readonly property var modeMeta: ({
-        all:       { label: "All",       glyph: "󰍉", hint: "Search applications, commands, files, or !sl / !sh / !yt…" },
-        files:     { label: "Files",     glyph: "󰈔", hint: "Search filenames, document contents & image OCR/captions…" },
-        clipboard: { label: "Clipboard", glyph: "󰅌", hint: "Search clipboard history (Del delete, Ctrl+D clear)…" },
-        emoji:     { label: "Emoji",     glyph: "󰞅", hint: "Search emoji…" },
-        hidden:    { label: "Hidden",    glyph: "󰈉", hint: "Hidden applications (Ctrl+B to unhide)…" },
-        dmenu:     { label: "Select",    glyph: "󰘳", hint: "Filter options…" }
+        all:        { label: "All",        glyph: "󰍉", hint: "Search apps, files, or !ask / !ocr / !web / !cal / !sh…" },
+        files:      { label: "Files",      glyph: "󰈔", hint: "Search filenames & indexed contents (type: source: after:)…" },
+        clipboard:  { label: "Clipboard",  glyph: "󰅌", hint: "Search clipboard history (Del delete, Ctrl+D clear)…" },
+        emoji:      { label: "Emoji",      glyph: "󰞅", hint: "Search emoji…" },
+        wallpapers: { label: "Wallpapers", glyph: "󰸉", hint: "hjkl/arrows navigate · / search · R random · ^T theme" },
+        widgets:    { label: "Widgets",    glyph: "󰕮", hint: "Filter desktop widgets & folders (click 󰏫 to edit settings)…" },
+        hidden:     { label: "Hidden",     glyph: "󰈉", hint: "Hidden applications (Ctrl+B to unhide)…" },
+        dmenu:      { label: "Select",     glyph: "󰘳", hint: "Filter options…" }
     })
     // typed as the very first character in "All" mode to jump to a mode
     readonly property var sigils: ({ "/": "files", ";": "clipboard", "'": "emoji" })
@@ -59,8 +63,9 @@ PanelWindow {
         { id: "logout",    title: "Log Out",                           kw: "logout sign out exit",                        glyph: "󰍃", confirm: true, cmd: ["sh", "-c", "loginctl terminate-session \"$XDG_SESSION_ID\""] },
         { id: "reboot",    title: "Restart",                           kw: "reboot restart",                              glyph: "󰜉", confirm: true, cmd: ["systemctl", "reboot"] },
         { id: "poweroff",  title: "Shut Down",                         kw: "poweroff shutdown power off",                 glyph: "󰐥", confirm: true, cmd: ["systemctl", "poweroff"] },
-        { id: "theme",     title: "Toggle Theme",                      kw: "theme dark light mode",                       glyph: "󰏘", cmd: ["update_theme", "toggle"] },
-        { id: "wall",      title: "Choose Wallpaper",                  kw: "wallpaper background picker",                 glyph: "󰸉", cmd: ["wallpicker"] },
+        { id: "theme",     title: "Toggle Theme",                      kw: "theme dark light mode",                       glyph: "󰏘", fn: () => Theme.toggleMode() },
+        { id: "wall",      title: "Choose Wallpaper",                  kw: "wallpaper background picker",                 glyph: "󰸉", mode: "wallpapers" },
+        { id: "widgets",   title: "Desktop Widgets & Folders",         kw: "widgets desktop folders customize settings",  glyph: "󰕮", mode: "widgets" },
         { id: "caf",       title: "Toggle Caffeine",                   kw: "caffeine awake idle inhibit",                 glyph: "󰅶", cmd: [root.homeDir + "/.config/hypr/scripts/caffeine.sh", "toggle"] },
         { id: "shot",      title: "Capture Region",                    kw: "screenshot snip capture",                     glyph: "󰄀", cmd: ["omasnap", "--capture-region"] },
         { id: "wifi",      title: "Network Manager",                   kw: "wifi wi-fi network nmtui",                    glyph: "󰖩", cmd: ["ghostty", "-o", "shell_integration=no-title", "-T", "nmtui", "nmtui"] },
@@ -96,30 +101,44 @@ PanelWindow {
     property int actionIndex: 0
     property string confirmKey: ""
     property int gridCols: 12
+    property int wallGridCols: 3
+    property var wallpaperData: []
+    property string activeWallpaperPath: ""
+    property bool wallpaperLoading: false
+    property bool wallpaperSearchActive: false
 
     property var targetScreen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
     property var store: ({ apps: ({}), emoji: [], hidden: [] })
     property var emojiData: []
     property var clipLines: []
 
-    // Cached file index + Hybrid Vector/FTS5 content search state
+    // Cached file index + dsearch HTTP/SSE provider state
     property var cachedFiles: []
     property double fileCacheTime: 0
     property bool fileIndexing: false
     property bool imageIndexing: false
-    property bool semanticSearchEnabled: false
-    property string answerModel: "Hydrogen model"
+    property bool semanticSearchEnabled: dsearch.semanticSearchEnabled
+    property string answerModel: dsearch.answerModel
     property bool semanticSetupRunning: false
-    property var contentResults: []
-    property string contentQuery: ""
-    property int contentSearchSeq: 0
-    property string aiAnswer: ""
-    property string aiAnswerQuery: ""
-    property string aiAnswerStatus: "idle"
-    property var aiAnswerSources: []
-    property string aiAnswerHtmlPath: ""
-    property string aiAnswerError: ""
-    property int aiAnswerSeq: 0
+    property int providerRevision: 0
+
+    DsearchProvider {
+        id: dsearch
+        onSearchUpdated: root.providerRevision++
+        onRagUpdated: {
+            root.providerRevision++;
+            if (root.isRagBangActive()) {
+                root.previewData = ({
+                    kind: "rag",
+                    key: "rag:" + dsearch.ragQuery,
+                    status: dsearch.ragStatus,
+                    answer: dsearch.ragAnswer,
+                    sources: dsearch.ragSources,
+                    error: dsearch.ragError
+                });
+            }
+        }
+    }
 
     // Universal dmenu state
     property var dmenuLines: []
@@ -183,24 +202,13 @@ PanelWindow {
                     hidden: Array.isArray(s.hidden) ? s.hidden : []
                 };
             } catch (e) { /* first run */ }
-            root.loadHydrogenConfig();
+            root.loadDsearchConfig();
         });
     }
 
-    // Hydrogen owns indexing and model preferences. Launcher state is only a cache.
-    function loadHydrogenConfig() {
-        runCapture([hydrogenBin, "config", "show"], function (raw) {
-            try {
-                const parsed = JSON.parse(raw);
-                root.semanticSearchEnabled = !!(parsed.settings &&
-                    parsed.settings.indexing &&
-                    parsed.settings.indexing.embeddings_enabled);
-                const configuredModel = parsed.settings && parsed.settings.answer && parsed.settings.answer.model;
-                root.answerModel = configuredModel ? String(configuredModel) : "Hydrogen model";
-            } catch (e) {
-                console.warn("launcher: could not read Hydrogen configuration:", e);
-            }
-        });
+    // dsearch owns indexing and model preferences. Loaded via HTTP (/api/settings).
+    function loadDsearchConfig() {
+        dsearch.loadConfig();
     }
 
     function saveStore() {
@@ -247,46 +255,45 @@ PanelWindow {
         sh(script, [file]);
     }
 
-    // Hydrogen updates index.rev after every successful sync. Keep the launcher cache
-    // coherent with the daemon so deleted paths disappear and new paths appear promptly.
-    function checkIndexRevision() {
-        if (indexRevisionCheckRunning) return;
-        indexRevisionCheckRunning = true;
-        runCapture(["cat", stateDir + "/index.rev"], function (raw) {
-            root.indexRevisionCheckRunning = false;
-            const revision = String(raw || "").trim();
-            if (!revision || revision === root.observedIndexRevision) return;
-            root.observedIndexRevision = revision;
-            runCapture(["cat", fileCachePath], function (contents) {
-                root.cachedFiles = String(contents || "").split("\n").filter(l => l.length > 0);
-                root.fileCacheTime = Date.now();
-                if ((root.mode === "files" || root.mode === "all") && root.query.trim().length >= 2) {
-                    root.requestContentSearch();
-                }
-            });
-        });
+    // dsearch updates index.rev after every successful sync. Keep the local filename
+    // cache coherent with the daemon (zero subprocesses via FileView).
+    FileView {
+        id: indexRevFile
+        path: root.dsearchStateDir + "/index.rev"
+        watchChanges: root.open && (root.mode === "files" || root.mode === "all")
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            const rev = String(text() || "").trim();
+            if (!rev || rev === root.observedIndexRevision) return;
+            root.observedIndexRevision = rev;
+            fileCacheView.reload();
+        }
     }
 
-    // Loads from disk cache first; refreshes the Rust index asynchronously.
+    FileView {
+        id: fileCacheView
+        path: root.fileCachePath
+        printErrors: false
+        onLoaded: {
+            root.cachedFiles = String(text() || "").split("\n").filter(l => l.length > 0);
+            root.fileCacheTime = Date.now();
+            if ((root.mode === "files" || root.mode === "all") && root.query.trim().length >= 2) {
+                root.dispatchDsearchForQuery(root.query);
+            }
+        }
+    }
+
     function ensureFileCache() {
         const now = Date.now();
         if (fileCacheTime > 0 && (now - fileCacheTime) < 600000) return;
-
-        if (cachedFiles.length === 0) {
-            runCapture(["cat", fileCachePath], function (t) {
-                if (t && t.length > 0 && root.cachedFiles.length === 0) {
-                    root.cachedFiles = t.split("\n").filter(l => l.length > 0);
-                }
-            });
-        }
-        rebuildFileCache(false);
+        fileCacheView.reload();
     }
 
     function clearFileCache() {
         cachedFiles = [];
         fileCacheTime = 0;
-        contentResults = [];
-        sh("rm -f \"$1\"", [fileCachePath]);
+        dsearch.clearSearch();
     }
 
     function rebuildFileCache(force) {
@@ -295,31 +302,23 @@ PanelWindow {
         if (!force && cachedFiles.length > 0 && (now - fileCacheTime) < 600000) return;
 
         fileIndexing = true;
-        const syncCommand = [hydrogenBin, "index", "sync"];
-        runCapture(syncCommand, function (syncOut) {
+        runCapture([dsearchBin, "index", "sync"], function (syncOut) {
             try {
                 const info = JSON.parse(syncOut);
                 if (info && info.image_worker_started) root.imageIndexing = true;
             } catch (e) {}
-            runCapture(["cat", fileCachePath], function (t) {
-                root.fileIndexing = false;
-                root.fileCacheTime = Date.now();
-                root.cachedFiles = String(t || "").split("\n").filter(l => l.length > 0);
-                if ((root.mode === "files" || root.mode === "all") && root.query.trim().length >= 2) {
-                    root.requestContentSearch();
-                }
-            });
+            root.fileIndexing = false;
+            fileCacheView.reload();
         });
     }
 
     function rebuildImageIndex() {
         if (imageIndexing) return;
         imageIndexing = true;
-        const command = [hydrogenBin, "index", "sync-images"];
-        runCapture(command, function (_out) {
+        runCapture([dsearchBin, "index", "sync-images"], function (_out) {
             root.imageIndexing = false;
             if ((root.mode === "files" || root.mode === "all") && root.query.trim().length >= 2) {
-                root.requestContentSearch();
+                root.dispatchDsearchForQuery(root.query);
             }
         });
     }
@@ -329,97 +328,94 @@ PanelWindow {
         semanticSetupRunning = true;
         fileIndexing = true;
         const script = "\"$1\" config set indexing.embeddings_enabled true && \"$1\" index sync && \"$1\" index embed";
-        runCapture(["sh", "-c", script, "_", hydrogenBin], function (raw) {
+        runCapture(["sh", "-c", script, "_", dsearchBin], function (raw) {
             root.semanticSetupRunning = false;
             root.fileIndexing = false;
-            const lines = String(raw || "").trim().split(/\r?\n/).filter(line => line.length > 0);
-            let summary = null;
-            try { summary = lines.length > 0 ? JSON.parse(lines[lines.length - 1]) : null; } catch (e) {}
-            if (!summary || summary.status !== "done") {
-                console.warn("launcher: semantic index setup did not complete:", raw);
-                return;
-            }
-            root.semanticSearchEnabled = true;
-            root.saveStore();
-            root.fileCacheTime = 0;
-            root.runCapture(["cat", root.fileCachePath], function (contents) {
-                root.cachedFiles = String(contents || "").split("\n").filter(line => line.length > 0);
-                root.fileCacheTime = Date.now();
-                if (root.query.trim().length >= 2) root.requestContentSearch();
-            });
+            dsearch.loadConfig();
+            fileCacheView.reload();
         });
     }
 
     function disableSemanticSearch() {
-        runCapture([hydrogenBin, "config", "set", "indexing.embeddings_enabled", "false"], function (raw) {
-            try {
-                const result = JSON.parse(raw);
-                if (result.status !== "updated") throw new Error("Hydrogen did not confirm the setting change");
-                root.semanticSearchEnabled = false;
-                root.contentResults = [];
-                root.contentQuery = "";
-                root.saveStore();
-                if (root.query.trim().length >= 2) root.requestContentSearch();
-            } catch (e) {
-                console.warn("launcher: could not disable semantic indexing in Hydrogen config:", e);
-            }
+        runCapture([dsearchBin, "config", "set", "indexing.embeddings_enabled", "false"], function (_raw) {
+            dsearch.loadConfig();
+            if (root.query.trim().length >= 2) root.dispatchDsearchForQuery(root.query);
         });
     }
 
     function requestImageSearch(imagePath) {
         if (!semanticSearchEnabled || !imagePath) return;
-        const seq = ++contentSearchSeq;
-        runCapture([hydrogenBin, "query", "--image", String(imagePath)], function (raw) {
-            if (seq !== root.contentSearchSeq) return;
+        runCapture([dsearchBin, "query", "--image", String(imagePath)], function (raw) {
             try {
                 const parsed = JSON.parse(raw);
-                root.contentResults = Array.isArray(parsed) ? parsed : [];
-                root.contentQuery = root.query.trim();
+                dsearch.results = Array.isArray(parsed)
+                    ? parsed.map(h => ({ title: h.name, path: h.path, kind: h.source || "image", snippet: h.snippet || "", score: h.score || 0 }))
+                    : [];
+                dsearch.activeQuery = root.query.trim();
+                dsearch.activeFilter = "";
+                root.providerRevision++;
             } catch (e) {
-                root.contentResults = [];
                 console.warn("launcher: visual search returned invalid JSON:", e);
             }
         });
     }
 
-    function requestContentSearch() {
-        const q = query.trim();
-        if ((mode !== "files" && mode !== "all") || q.length < 2 || q.charAt(0) === "!" || q.charAt(0) === ">" || q.charAt(0) === "=") {
-            contentResults = [];
-            contentQuery = q;
+    function parseDsearchBang(rawQuery) {
+        const trimmed = String(rawQuery || "").trim();
+        const match = /^!([a-z0-9_-]+)(?:\s+(.*))?$/i.exec(trimmed);
+        if (!match) return null;
+        const bang = findBang(match[1]);
+        if (!bang) return null;
+        if (bang.type !== "dsearch-rag" && bang.type !== "dsearch-filter") return null;
+        return { bang: bang, body: String(match[2] || "").trim() };
+    }
+
+    function isRagBangActive() {
+        const b = parseDsearchBang(query);
+        return !!b && b.bang.type === "dsearch-rag";
+    }
+
+    function dispatchDsearchForQuery(rawQuery) {
+        const q = String(rawQuery || "").trim();
+        const bangInfo = parseDsearchBang(q);
+        if (bangInfo) {
+            if (bangInfo.bang.type === "dsearch-filter") {
+                dsearch.abortRag();
+                dsearch.scheduleSearch(bangInfo.body, String(bangInfo.bang.filter || ""), 20);
+            } else if (bangInfo.bang.type === "dsearch-rag") {
+                dsearch.clearSearch();
+                // Show RAG preview pane immediately; Enter triggers streaming (or streams if already started for this query).
+                root.previewData = ({
+                    kind: "rag",
+                    key: "rag:" + bangInfo.body,
+                    status: dsearch.ragQuery === bangInfo.body ? dsearch.ragStatus : "idle",
+                    answer: dsearch.ragQuery === bangInfo.body ? dsearch.ragAnswer : "",
+                    sources: dsearch.ragQuery === bangInfo.body ? dsearch.ragSources : [],
+                    error: dsearch.ragQuery === bangInfo.body ? dsearch.ragError : ""
+                });
+            }
             return;
         }
-        const seq = ++contentSearchSeq;
-        const args = [hydrogenBin, "search", q];
-        runCapture(args, function (raw) {
-            if (seq !== root.contentSearchSeq) return;
-            root.contentQuery = q;
-            try {
-                const parsed = JSON.parse(raw);
-                root.contentResults = Array.isArray(parsed) ? parsed : [];
-            } catch (e) {
-                root.contentResults = [];
-            }
+
+        if ((mode !== "files" && mode !== "all") || q.length < 2 || q.charAt(0) === "!" || q.charAt(0) === ">" || q.charAt(0) === "=") {
+            dsearch.clearSearch();
+            return;
+        }
+        dsearch.scheduleSearch(q, "", mode === "files" ? 24 : 12);
+    }
+
+    function requestAiAnswer(question) {
+        const q = String(question || root.query || "").trim();
+        if (q.length < 3) return;
+        dsearch.startRagStream(q);
+        root.previewData = ({
+            kind: "rag",
+            key: "rag:" + q,
+            status: dsearch.ragStatus,
+            answer: dsearch.ragAnswer,
+            sources: dsearch.ragSources,
+            error: dsearch.ragError
         });
-    }
-
-    // Generate one grounded answer after the normal file search has settled.
-    // AI is strictly on demand. The launcher never runs inference itself;
-    // it opens the persistent Hydrogen frontend and deep-links the question.
-    function requestAiAnswer() {
-        const q = root.query.trim();
-        if ((root.mode !== "files" && root.mode !== "all") || q.length < 3 ||
-            q.charAt(0) === "!" || q.charAt(0) === ">" || q.charAt(0) === "=") return;
-        Quickshell.execDetached([root.hydrogenBin, "--frontend", "--ask", q]);
-    }
-
-    Timer { id: contentSearchTimer; interval: 100; repeat: false; onTriggered: root.requestContentSearch() }
-    Timer {
-        id: indexRevisionTimer
-        interval: 1200
-        repeat: true
-        running: root.open && (root.mode === "files" || root.mode === "all")
-        onTriggered: root.checkIndexRevision()
     }
 
     function installDefaultBangs() {
@@ -440,7 +436,7 @@ PanelWindow {
             if (raw && raw.trim().length > 0) {
                 try {
                     const parsed = JSON.parse(raw);
-                    root.bangConfig = Array.isArray(parsed) ? parsed.filter(b => b && /^[a-z0-9_-]+$/i.test(String(b.bang || "")) && ["cmd", "command", "sh", "shell", "url"].indexOf(b.type) >= 0) : [];
+                    root.bangConfig = Array.isArray(parsed) ? parsed.filter(b => b && /^[a-z0-9_-]+$/i.test(String(b.bang || "")) && ["cmd", "command", "sh", "shell", "url", "dsearch-rag", "dsearch-filter"].indexOf(b.type) >= 0) : [];
                     if (root.bangConfig.length === 0) root.installDefaultBangs();
                 } catch (e) {
                     console.warn("launcher: invalid bangs.json; using bundled defaults:", e);
@@ -480,9 +476,11 @@ PanelWindow {
     }
 
     function enterMode(m) {
+        wallpaperSearchActive = false;
         if (m === "clipboard") loadClipboard();
         else if (m === "files" || m === "all") ensureFileCache();
         else if (m === "emoji") loadEmoji();
+        else if (m === "wallpapers") loadWallpapers();
     }
 
     function setMode(m) {
@@ -595,6 +593,7 @@ PanelWindow {
     }
 
     function dismiss() {
+        dsearch.abortAll();
         if (mode === "dmenu" && dmenuOutPath) {
             finishDmenu("");
             return;
@@ -942,16 +941,16 @@ PanelWindow {
             return bangConfig.map(b => {
                 const isCmd = b.type === "cmd" || b.type === "command";
                 const isSh = b.type === "sh" || b.type === "shell";
-                const sub = isCmd ? (b.description || ("Run: " + (b.cmd || "")))
-                          : (isSh ? (b.description || "Run a shell command")
-                          : ("Search " + (b.label || b.bang)));
+                const isRag = b.type === "dsearch-rag";
+                const isDsearch = b.type === "dsearch-filter";
+                const sub = b.description || (isCmd ? ("Run: " + (b.cmd || "")) : ("Search " + (b.label || b.bang)));
                 return {
                     key: "bang-hint:" + b.bang,
                     section: "Available !bangs",
                     title: "!" + b.bang + (b.label ? " · " + b.label : ""),
                     subtitle: sub,
-                    glyph: (isCmd || isSh) ? "󰆍" : "󰖟",
-                    badge: (isCmd || isSh) ? "Command" : "Bang",
+                    glyph: isRag ? "󰚩" : (isDsearch ? "󰍉" : ((isCmd || isSh) ? "󰆍" : "󰖟")),
+                    badge: isRag ? "RAG" : (isDsearch ? "dsearch" : ((isCmd || isSh) ? "Command" : "Bang")),
                     hits: [],
                     actions: [{ label: "Use !" + b.bang, keepOpen: true, run: () => { searchInput.text = "!" + b.bang + " "; searchInput.cursorPosition = searchInput.text.length; searchInput.forceActiveFocus(); } }]
                 };
@@ -960,8 +959,99 @@ PanelWindow {
         const bang = findBang(name);
         if (!bang) {
             return [{ key: "bang-unknown:" + name, section: "Bangs", title: "Unknown bang: !" + name,
-                      subtitle: "Edit ~/.config/quickshell/data/bangs.json to add it. Try !sl, !sh or !yt.", glyph: "󰋔", badge: "Help", hits: [],
+                      subtitle: "Edit ~/.config/quickshell/data/bangs.json to add it. Try !ask, !ocr, !web, !cal, !sh or !yt.", glyph: "󰋔", badge: "Help", hits: [],
                       actions: [{ label: "Open launcher documentation", run: () => root.openUrl("file://" + Quickshell.shellPath("docs/LAUNCHER.md")) }] }];
+        }
+        if (bang.type === "dsearch-rag") {
+            const items = [];
+            if (!body) {
+                items.push({
+                    key: "bang-rag-hint",
+                    section: "dsearch · Streamed RAG (!ask)",
+                    title: "!ask <question>",
+                    subtitle: "Stream a grounded local answer with clickable source citations in the preview pane",
+                    glyph: "󰚩",
+                    badge: "RAG",
+                    hits: [],
+                    preview: { kind: "rag", status: "idle", answer: "", sources: [], error: "" },
+                    actions: [{ label: "Type a question", keepOpen: true, run: () => {} }]
+                });
+                return items;
+            }
+            const sameQ = dsearch.ragQuery === body;
+            const status = sameQ ? dsearch.ragStatus : "idle";
+            const answer = sameQ ? dsearch.ragAnswer : "";
+            const sources = sameQ ? dsearch.ragSources : [];
+            items.push({
+                key: "bang-rag:" + body,
+                section: "dsearch · Streamed RAG (!ask)",
+                title: status === "streaming" || status === "retrieving" || status === "thinking"
+                    ? ("Streaming answer for “" + body + "”…")
+                    : (status === "ready" ? ("Answer ready: " + body) : ("Ask dsearch AI: " + body)),
+                subtitle: answer ? answer.replace(/\s+/g, " ").slice(0, 110) : ("Press Enter to stream via " + root.answerModel),
+                glyph: "󰚩",
+                badge: status === "ready" ? "Ready" : "RAG",
+                hits: [],
+                copySnippet: answer || body,
+                copyPath: body,
+                preview: { kind: "rag", status: status, answer: answer, sources: sources, error: sameQ ? dsearch.ragError : "" },
+                actions: [
+                    { label: status === "streaming" ? "Stop Stream" : "Stream Answer", keepOpen: true, run: () => { if (dsearch.ragStreaming) dsearch.abortRag(); else root.requestAiAnswer(body); } },
+                    { label: "Open in dsearch Web UI", run: () => Quickshell.execDetached([root.dsearchBin, "--frontend", "--ask", body]) },
+                    { label: "Copy Answer", run: () => { Quickshell.execDetached(["wl-copy", answer || body]); Notify.status("Copied answer"); } }
+                ]
+            });
+            for (let i = 0; i < sources.length; i++) {
+                const s = sources[i];
+                const sPath = String(s.path || s.url || "");
+                const loc = s.page ? ("p." + s.page + " · ") : (s.line ? ("L" + s.line + " · ") : "");
+                items.push({
+                    key: "rag-src:" + i + ":" + sPath,
+                    section: "Cited Sources",
+                    title: "[" + (s.id || (i + 1)) + "] " + String(s.name || sPath || "Source"),
+                    subtitle: loc + String(s.snippet || sPath),
+                    glyph: s.url ? "󰖟" : "󰈦",
+                    badge: s.page ? ("p." + s.page) : "Source",
+                    hits: [],
+                    filePath: s.path || "",
+                    fileLine: Number(s.line) || 0,
+                    copyPath: sPath,
+                    copySnippet: String(s.snippet || ""),
+                    preview: { kind: "rag", status: status, answer: answer, sources: sources, error: sameQ ? dsearch.ragError : "" },
+                    actions: [
+                        { label: "Open Source", run: () => root.openRagSource(s) },
+                        { label: "Open in Neovim", run: () => { if (s.path) root.openInNeovim(s.path, Number(s.line) || 0); } },
+                        { label: "Copy Source Path", run: () => { Quickshell.execDetached(["wl-copy", sPath]); Notify.status("Copied path"); } }
+                    ]
+                });
+            }
+            return items;
+        }
+        if (bang.type === "dsearch-filter") {
+            const filter = String(bang.filter || "");
+            const terms = body.toLowerCase().split(/\s+/).filter(t => t.length > 0);
+            const items = [];
+            if (dsearch.activeFilter === filter && dsearch.results.length > 0) {
+                for (let i = 0; i < dsearch.results.length; i++) {
+                    const mapped = dsearchHitToItem(dsearch.results[i], terms, "dsearch · " + (bang.label || name));
+                    if (mapped) items.push(mapped);
+                }
+            }
+            if (items.length === 0) {
+                items.push({
+                    key: "bang-ds-empty:" + name + ":" + body,
+                    section: "dsearch · " + (bang.label || name),
+                    title: dsearch.searching ? ("Searching " + (bang.label || name) + "…")
+                        : (body ? ("No matches in " + (bang.label || name) + " for “" + body + "”")
+                                : ("!" + name + " <query>")),
+                    subtitle: bang.description || ("Filter: " + filter),
+                    glyph: name === "cal" ? "󰃭" : (name === "web" ? "󰖟" : "󰋩"),
+                    badge: bang.label || "dsearch",
+                    hits: [],
+                    actions: [{ label: "Open in dsearch Web UI", run: () => Quickshell.execDetached([root.dsearchBin, "--frontend"]) }]
+                });
+            }
+            return items;
         }
         if (bang.type === "cmd" || bang.type === "command") {
             const rawCmd = String(bang.cmd || "").trim();
@@ -1270,10 +1360,33 @@ PanelWindow {
 
     function ocrImageFile(filePath, math) {
         if (!filePath) return;
-        const args = [hydrogenBin, "ocr", "file", String(filePath)];
+        const args = [dsearchBin, "ocr", "file", String(filePath)];
         if (root.previousWindowAddress) args.push("--window", root.previousWindowAddress);
         if (math) args.push("--math");
         Quickshell.execDetached(args);
+    }
+
+    function openInNeovim(filePath, line) {
+        if (!filePath) return;
+        const ln = Number(line) > 0 ? Number(line) : 1;
+        const cmd = ln > 1 ? ["nvim", "+" + ln, String(filePath)] : ["nvim", String(filePath)];
+        Quickshell.execDetached(editorInTerminal ? [terminal, "-e"].concat(cmd) : cmd);
+    }
+
+    function openRagSource(source) {
+        if (!source) return;
+        const url = String(source.url || "");
+        const p = String(source.path || "");
+        if (url.length > 0) {
+            root.openUrl(url);
+            dismiss();
+        } else if (p.length > 0) {
+            const pg = Number(source.page) || 0;
+            const ln = Number(source.line) || 0;
+            if (pg > 0 || ln > 0) root.openAtMatch(p, { page: pg, line: ln, needle: dsearch.ragQuery });
+            else Quickshell.execDetached(["xdg-open", p]);
+            dismiss();
+        }
     }
 
     function fillCmd(tpl, vars) {
@@ -1328,136 +1441,117 @@ PanelWindow {
             }
         }
         acts.push(
-            { label: "Copy Path", run: () => Quickshell.execDetached(["wl-copy", p]) },
+            { label: "Open in Neovim (Ctrl+E)", run: () => root.openInNeovim(p, jump ? jump.line : 0) },
+            { label: "Copy Path (Ctrl+C)", run: () => { Quickshell.execDetached(["wl-copy", p]); Notify.status("Copied path"); } },
             { label: "Open Terminal Here", run: () => Quickshell.execDetached([root.terminal, "--working-directory=" + (isDir ? p : dir)]) }
         );
         return acts;
     }
 
-    // ---- hybrid file & image search (lexical + MiniLM + CLIP + filename cache)
+    function dsearchHitToItem(cr, terms, sectionOverride) {
+        if (!cr) return null;
+        const kind = String(cr.kind || "file");
+        const p = String(cr.path || "");
+        const snip = String(cr.snippet || "").trim();
+        const score = Number(cr.score) || 0;
+
+        if (kind === "calendar") {
+            const title = String(cr.title || "Calendar event");
+            const dateOnly = p.length >= 10 ? p.slice(0, 10) : "";
+            return {
+                key: "cal:" + p + ":" + title,
+                section: sectionOverride || "dsearch · Calendar",
+                title: title,
+                subtitle: snip || p,
+                glyph: "󰃭",
+                badge: "Calendar",
+                hits: [],
+                score: 9000 + score,
+                copyPath: p,
+                copySnippet: title + (snip ? (" · " + snip) : ""),
+                preview: { type: "dsearch", kind: "calendar", id: p, path: p, title: title, snippet: snip },
+                actions: [
+                    { label: "Open in Calendar", run: () => Quickshell.execDetached(dateOnly ? [root.dsearchBin, "calendar", "open", dateOnly] : [root.dsearchBin, "calendar", "open"]) },
+                    { label: "Copy Event", run: () => { Quickshell.execDetached(["wl-copy", title + " · " + snip]); Notify.status("Copied event"); } }
+                ]
+            };
+        }
+
+        if (kind === "conversation" || kind === "answer" || kind === "web_page" || kind === "article") {
+            const isConv = kind === "conversation" || kind === "answer";
+            const id = String(cr.id || p || "").trim();
+            const url = isConv ? "" : (p.indexOf("http") === 0 ? p : String(cr.url || ""));
+            const title = String(cr.title || (isConv ? "Saved conversation" : "Saved article")).trim();
+            const targetFlag = isConv ? "--conversation" : "--page";
+            return {
+                key: (isConv ? "conv:" : "web:") + id + ":" + title,
+                section: sectionOverride || (isConv ? "dsearch · Conversations" : "dsearch · Web Captures"),
+                title: title,
+                subtitle: snip || (url || "Saved in dsearch"),
+                glyph: isConv ? "󰭻" : "󰖟",
+                badge: isConv ? (kind === "answer" ? "Answer" : "Chat") : "Web",
+                hits: [],
+                score: 8000 + score,
+                copyPath: url || id,
+                copySnippet: snip || title,
+                preview: { type: "dsearch", kind: kind, id: id, path: p, title: title, snippet: snip },
+                actions: [
+                    url
+                        ? { label: "Open URL in Browser", run: () => root.openUrl(url) }
+                        : { label: "Open in dsearch Web UI", run: () => Quickshell.execDetached([root.dsearchBin, "--frontend", targetFlag, id]) },
+                    { label: "Copy URL / ID", run: () => { Quickshell.execDetached(["wl-copy", url || id]); Notify.status("Copied"); } },
+                    { label: "Copy Snippet", run: () => { Quickshell.execDetached(["wl-copy", snip || title]); Notify.status("Copied snippet"); } }
+                ]
+            };
+        }
+
+        if (!p) return null;
+        const slash = p.lastIndexOf("/");
+        const name = String(cr.title || (slash >= 0 ? p.slice(slash + 1) : p));
+        const dir = slash > 0 ? p.slice(0, slash) : "/";
+        const m = scoreText(name, terms, false);
+        const hh = m ? m.hits : [];
+        const fmt = fileFormatInfo(name, false, p);
+        const sub = snip ? (snip + " · " + tilde(dir)) : tilde(dir);
+        return {
+            key: "file:" + p,
+            section: sectionOverride || "dsearch · Files & Content",
+            title: name,
+            subtitle: sub,
+            icon: fmt.icon,
+            iconFb: fmt.iconFb,
+            glyph: fmt.glyph,
+            badge: kind === "image" ? "OCR" : (fmt.fmtBadge || "File"),
+            hits: hh,
+            score: 10000 + score,
+            filePath: p,
+            fileLine: 0,
+            copyPath: p,
+            copySnippet: snip || name,
+            preview: { type: "dsearch", kind: kind, id: p, path: p, title: name, snippet: snip, isDir: false },
+            actions: buildFileActions(p, dir, false, name, null)
+        };
+    }
+
+    // ---- fast lexical dsearch (/api/launcher) + local filename cache
     function fileItemsFromCache(terms, limit) {
         const out = [];
         const seen = {};
         const qTrim = query.trim();
 
-        // AI is an explicit action. Search never starts model inference by itself.
-        if (terms.length > 0 && qTrim.length >= 3) {
-            const sameQuery = aiAnswerQuery === qTrim;
-            const status = sameQuery ? aiAnswerStatus : "idle";
-            const readyPath = sameQuery ? aiAnswerHtmlPath : "";
-            const statusText = status === "loading"
-                ? "Retrieving indexed passages and generating with " + root.answerModel + "…"
-                : (status === "ready"
-                    ? "Your source-grounded answer is ready. Open it in your browser."
-                    : (status === "no_context"
-                        ? "No indexed passages were available to answer this question. Try again after indexing."
-                        : (status === "unavailable"
-                            ? (aiAnswerError.length > 0 ? aiAnswerError : "Answer generation failed. Select to retry.")
-                            : "Open Hydrogen AI and generate a source-grounded answer. Nothing runs until you select this item.")));
-            out.push({
-                key: "rag-ask:" + qTrim,
-                section: "AI · On demand",
-                title: status === "loading" ? "Generating AI Answer…" : (status === "ready" ? "AI Answer Ready" : "Ask AI about this search"),
-                subtitle: statusText,
-                glyph: "󰚩",
-                badge: status === "ready" ? root.answerModel : (status === "loading" ? "Working" : "Ask"),
-                hits: [],
-                score: 1000000,
-                preview: { type: "answer", answer: statusText, sources: sameQuery ? aiAnswerSources : [] },
-                actions: status === "loading" ? [] : (status === "ready" && readyPath.length > 0
-                    ? [{ label: "Open Answer in Browser", run: () => Quickshell.execDetached(["xdg-open", readyPath]) }]
-                    : [{ label: status === "unavailable" || status === "no_context" ? "Retry Answer" : "Generate Answer",
-                         keepOpen: true, run: () => root.requestAiAnswer() }])
-            });
-        }
-
-        // 1. Hydrogen's lexical + MiniLM + CLIP ranked content and image matches
-        if (terms.length > 0 && contentQuery === qTrim && contentResults.length > 0) {
-            for (let i = 0; i < contentResults.length; i++) {
-                const cr = contentResults[i];
-                const kind = String(cr.kind || "file");
-                // Hydrogen search returns saved conversations, generated answers and web pages.
-                // Answers belong to their conversation; web pages are opened by their page ID.
-                if (kind === "conversation" || kind === "answer" || kind === "web_page" || kind === "article") {
-                    const id = String(cr.id || "").trim();
-                    const url = String(cr.url || "").trim();
-                    const isConversation = kind === "conversation" || kind === "answer";
-                    const title = String(cr.title || (isConversation
-                        ? (kind === "answer" ? "Saved answer" : "Saved conversation")
-                        : "Saved article")).trim();
-                    if (!id) continue;
-
-                    // Deduplicate saved pages by URL, with title as a fallback identity.
-                    const normalizedUrl = url.toLowerCase().replace(/#.*$/, "").replace(/\/+$/, "");
-                    const normalizedTitle = title.toLowerCase().replace(/\s+/g, " ").trim();
-                    const identity = isConversation
-                        ? "conversation:" + (id || normalizedTitle)
-                        : "article:" + (normalizedUrl || normalizedTitle);
-                    if (seen[identity]) continue;
-                    seen[identity] = true;
-                    const snippet = String(cr.snippet || "").trim();
-                    const targetFlag = isConversation ? "--conversation" : "--page";
-                    const section = isConversation
-                        ? (kind === "answer" ? "Hydrogen · Saved answers" : "Hydrogen · Saved conversations")
-                        : "Hydrogen · Saved articles";
-                    out.push({
-                        key: identity,
-                        section: section,
-                        title: title,
-                        subtitle: snippet || (isConversation ? "Saved Hydrogen conversation" : (url || "Saved web article")),
-                        glyph: isConversation ? "󰭻" : "󰖟",
-                        badge: isConversation ? (kind === "answer" ? "Answer" : "Chat") : "Article",
-                        hits: [],
-                        score: 8000,
-                        preview: { type: "answer", answer: snippet || title, sources: [] },
-                        actions: [{
-                            label: isConversation ? "Open Conversation" : "Open Saved Article",
-                            run: () => Quickshell.execDetached([root.hydrogenBin, "--frontend", targetFlag, id])
-                        }]
-                    });
-                    continue;
-                }
-                const p = String(cr.path || "");
-                if (!p || seen[p]) continue;
-                seen[p] = true;
-                const slash = p.lastIndexOf("/");
-                const name = p.slice(slash + 1) || p;
-                const dir = slash > 0 ? p.slice(0, slash) : "/";
-                const m = scoreText(name, terms, false);
-                const hh = m ? m.hits : [];
-                const snip = String(cr.snippet || "").trim();
-                const page = Number(cr.page) > 0 ? Number(cr.page) : 0;
-                const line = Number(cr.line) > 0 ? Number(cr.line) : 0;
-                const where = page ? ("p." + page + " · ") : (line ? ("L" + line + " · ") : "");
-                const sub = where + (snip ? (snip + " · " + tilde(dir)) : tilde(dir));
-                const jump = { page: page, line: line, needle: matchNeedle(cr) };
-                const vecPct = Math.round((Number(cr.vec) || 0) * 100);
-                const fmt = fileFormatInfo(name, false, p);
-                const isImgHit = cr.source === "image";
-                const badgeText = cr.phrase ? "Phrase"
-                                : (vecPct >= 14 ? ((isImgHit ? "Vision " : "Match ") + vecPct + "%")
-                                : (fmt.fmtBadge || "Content"));
-                out.push({
-                    key: "file:" + p + (page ? "#p" + page : (line ? "#L" + line : "")),
-                    section: "Files · Content & Vision Match",
-                    title: name,
-                    subtitle: sub,
-                    icon: fmt.icon,
-                    iconFb: fmt.iconFb,
-                    glyph: fmt.glyph,
-                    badge: badgeText,
-                    hits: hh,
-                    // Similarity-backed file hits always outrank saved knowledge results.
-                    score: Number(cr.vec) > 0
-                        ? 100000 + (Number(cr.score) || 0)
-                        : 2500 + (Number(cr.score) || 0),
-                    preview: { type: "file", path: p, isDir: false, page: page, line: line, pagePreview: String(cr.preview || "") },
-                    actions: buildFileActions(p, dir, false, name, jump)
-                });
+        // 1. dsearch `/api/launcher` lexical/BM25 results (fetched via XMLHttpRequest)
+        if (terms.length > 0 && dsearch.activeFilter === "" && dsearch.results.length > 0) {
+            for (let i = 0; i < dsearch.results.length; i++) {
+                const cr = dsearch.results[i];
+                const idKey = String(cr.path || cr.title || i);
+                if (seen[idKey]) continue;
+                seen[idKey] = true;
+                const mapped = dsearchHitToItem(cr, terms, "");
+                if (mapped) out.push(mapped);
             }
         }
 
-        // 2. Filename / path cache (deduplicated against content hits)
+        // 2. Filename / path cache (deduplicated against /api/launcher hits)
         const src = cachedFiles;
         for (let i = 0; i < src.length; i++) {
             let p = src[i];
@@ -1498,8 +1592,12 @@ PanelWindow {
                 badge: fmt.fmtBadge,
                 hits: hh,
                 score: s,
-                preview: { type: "file", path: p, isDir: isDir },
-                actions: buildFileActions(p, dir, isDir, name)
+                filePath: isDir ? "" : p,
+                fileLine: 0,
+                copyPath: p,
+                copySnippet: name,
+                preview: { type: "dsearch", kind: isDir ? "dir" : "file", id: p, path: p, title: name, snippet: "", isDir: isDir },
+                actions: buildFileActions(p, dir, isDir, name, null)
             });
             if (terms.length === 0 && out.length >= limit) break;
         }
@@ -1649,6 +1747,88 @@ PanelWindow {
         return out.slice(0, 300);
     }
 
+    // ---- wallpapers
+    function loadWallpapers() {
+        wallpaperLoading = true;
+        const script = Quickshell.shellPath("scripts/list_wallpapers.py");
+        const dir = Config.expandHome(Config.wallpaperDir || "~/Pictures/Wallpapers");
+        runCapture(["python3", script, dir], function (raw) {
+            root.wallpaperLoading = false;
+            try {
+                const parsed = JSON.parse(raw);
+                root.activeWallpaperPath = String(parsed.active || "");
+                root.wallpaperData = Array.isArray(parsed.items) ? parsed.items : [];
+                if (root.mode === "wallpapers" && root.query.trim().length === 0 && root.activeWallpaperPath.length > 0) {
+                    for (let i = 0; i < root.wallpaperData.length; i++) {
+                        if (root.wallpaperData[i].path === root.activeWallpaperPath) {
+                            root.selected = i;
+                            break;
+                        }
+                    }
+                }
+            } catch (e) {
+                root.wallpaperData = [];
+            }
+        });
+    }
+
+    function applyRandomWallpaper(closeAfter) {
+        const list = (mode === "wallpapers" && results.length > 0) ? results : wallpaperData;
+        if (list.length > 0) {
+            const idx = Math.floor(Math.random() * list.length);
+            const target = list[idx];
+            const path = target.wallPath || target.path;
+            if (mode === "wallpapers") root.selected = idx;
+            root.activeWallpaperPath = path;
+            Theme.applyWallpaper(path);
+            if (closeAfter) dismiss();
+            return;
+        }
+        const script = Quickshell.shellPath("scripts/list_wallpapers.py");
+        const dir = Config.expandHome(Config.wallpaperDir || "~/Pictures/Wallpapers");
+        runCapture(["python3", script, dir, "random"], function (raw) {
+            const p = String(raw || "").trim();
+            if (p.length > 0) {
+                root.activeWallpaperPath = p;
+                Theme.applyWallpaper(p);
+            }
+        });
+    }
+
+    function wallpaperItems(terms) {
+        const out = [];
+        for (let i = 0; i < wallpaperData.length; i++) {
+            const w = wallpaperData[i];
+            if (terms.length > 0) {
+                const hay = String(w.name || "").toLowerCase();
+                let ok = true;
+                for (let t = 0; t < terms.length; t++) {
+                    if (hay.indexOf(terms[t]) < 0) { ok = false; break; }
+                }
+                if (!ok) continue;
+            }
+            const wpPath = w.path;
+            out.push({
+                key: "wall:" + wpPath,
+                section: "Wallpapers",
+                title: w.name,
+                subtitle: tilde(wpPath),
+                glyph: "󰸉",
+                isWallpaper: true,
+                wallPath: wpPath,
+                thumbPath: String(w.thumb || wpPath),
+                isActive: root.activeWallpaperPath.length > 0 && wpPath === root.activeWallpaperPath,
+                copyPath: wpPath,
+                actions: [
+                    { label: "Apply", keepOpen: true, run: () => { root.activeWallpaperPath = wpPath; Theme.applyWallpaper(wpPath); } },
+                    { label: "Apply & Close", run: () => { root.activeWallpaperPath = wpPath; Theme.applyWallpaper(wpPath); } },
+                    { label: "Copy Path", keepOpen: true, run: () => { Quickshell.execDetached(["wl-copy", wpPath]); Notify.status("Copied wallpaper path"); } }
+                ]
+            });
+        }
+        return out;
+    }
+
     // ------------------------------------------------------------------ root search
     function rootItems(q, terms) {
         if (q.charAt(0) === "!") return bangItems(q);
@@ -1674,7 +1854,7 @@ PanelWindow {
 
         const topApps = apps.slice(0, 6);
         const cmds = commandItems(terms, 4);
-        // Include Hydrogen's saved articles, answers and conversations in All mode.
+        // Include dsearch fast lexical/BM25 matches in All mode.
         const files = q.length >= 2 ? fileItemsFromCache(terms, 24) : [];
 
         // In All mode, application and command matches always precede files.
@@ -1686,6 +1866,7 @@ PanelWindow {
     }
 
     function computeResults() {
+        const _rev = root.providerRevision;
         if (!root.visible) return [];
         const q = query.trim();
         const terms = q.toLowerCase().split(/\s+/).filter(t => t.length > 0);
@@ -1694,13 +1875,17 @@ PanelWindow {
         if (mode === "clipboard") return clipboardItems(terms);
         if (mode === "files") return fileItemsFromCache(terms, 80);
         if (mode === "emoji") return emojiItems(terms);
+        if (mode === "wallpapers") return wallpaperItems(terms);
+        if (mode === "widgets") return [];
         return rootItems(q, terms);
     }
 
     readonly property var results: computeResults()
     readonly property var current: results.length > 0 ? results[Math.max(0, Math.min(selected, results.length - 1))] : null
     readonly property bool grid: mode === "emoji"
-    readonly property bool showPreview: ((mode === "clipboard" || mode === "files") || (mode === "all" && current !== null && current.preview !== undefined)) && results.length > 0
+    readonly property bool wallpaperGrid: mode === "wallpapers"
+    readonly property bool widgetsMode: mode === "widgets"
+    readonly property bool showPreview: !wallpaperGrid && !widgetsMode && (root.isRagBangActive() || ((mode === "clipboard" || mode === "files") || (mode === "all" && current !== null && current.preview !== undefined))) && results.length > 0
 
     onResultsChanged: {
         if (selected >= results.length) selected = Math.max(0, results.length - 1);
@@ -1709,7 +1894,8 @@ PanelWindow {
     onCurrentChanged: previewDebounce.restart()
 
     function ensureVisible() {
-        if (grid) gridView.positionViewAtIndex(selected, GridView.Contain);
+        if (wallpaperGrid) wallGridView.positionViewAtIndex(selected, GridView.Contain);
+        else if (grid) gridView.positionViewAtIndex(selected, GridView.Contain);
         else if (selected === 0) listView.positionViewAtBeginning();
         else listView.positionViewAtIndex(selected, ListView.Contain);
     }
@@ -1722,6 +1908,7 @@ PanelWindow {
         if (mode === "clipboard") return "No clipboard history yet.\nEnable the cliphist watcher: wl-paste --type text --watch cliphist store";
         if (mode === "files") return fileIndexing ? "Indexing files, vectors & FTS5…" : "No matching files, images, or contents";
         if (mode === "emoji") return emojiData.length === 0 ? "Loading emoji…" : "No emoji found";
+        if (mode === "wallpapers") return wallpaperLoading ? "Scanning wallpapers…" : "No matching wallpapers in " + tilde(Config.wallpaperDir || "~/Pictures/Wallpapers");
         return "No results";
     }
 
@@ -1774,18 +1961,75 @@ PanelWindow {
         }
         const n = results.length;
         if (n === 0) return;
-        if (grid) selected = Math.max(0, Math.min(n - 1, selected + delta));
+        if (grid || wallpaperGrid) selected = Math.max(0, Math.min(n - 1, selected + delta));
         else selected = (selected + delta + n) % n;
     }
 
     function handleKey(ev) {
         const ctrl = (ev.modifiers & Qt.ControlModifier) !== 0;
         const alt = (ev.modifiers & Qt.AltModifier) !== 0;
+        const shift = (ev.modifiers & Qt.ShiftModifier) !== 0;
         ev.accepted = true;
         if (confirmKey.length > 0) {
             if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter || ev.key === Qt.Key_Y) confirmPendingAction();
             else if (ev.key === Qt.Key_Escape || ev.key === Qt.Key_N) confirmKey = "";
             return;
+        }
+        // Dedicated keyboard-first bindings for integrated Wallpaper mode
+        if (wallpaperGrid && !actionsOpen) {
+            if (ctrl && ev.key === Qt.Key_T) {
+                Theme.toggleMode();
+                return;
+            }
+            if (ctrl && ev.key === Qt.Key_F) {
+                wallpaperSearchActive = true;
+                return;
+            }
+            if (!wallpaperSearchActive) {
+                if (ev.key === Qt.Key_Slash) {
+                    wallpaperSearchActive = true;
+                    return;
+                }
+                if (ev.key === Qt.Key_Q) {
+                    dismiss();
+                    return;
+                }
+                if (ev.key === Qt.Key_H) { move(-1); return; }
+                if (ev.key === Qt.Key_L) { move(1); return; }
+                if (ev.key === Qt.Key_J) { move(wallGridCols); return; }
+                if (ev.key === Qt.Key_K) { move(-wallGridCols); return; }
+                if (ev.key === Qt.Key_R && !ctrl && !alt) { applyRandomWallpaper(false); return; }
+                if (ev.key === Qt.Key_Space && current) {
+                    runAction(current, current.actions[shift ? 1 : 0]);
+                    return;
+                }
+            } else {
+                if (ev.key === Qt.Key_Escape) {
+                    if (searchInput.text.length > 0) searchInput.text = "";
+                    wallpaperSearchActive = false;
+                    return;
+                }
+                if (ev.key === Qt.Key_Down && searchInput.text.length === 0) {
+                    wallpaperSearchActive = false;
+                    move(wallGridCols);
+                    return;
+                }
+            }
+            if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) {
+                if (current) {
+                    wallpaperSearchActive = false;
+                    runAction(current, current.actions[shift ? 1 : 0]);
+                }
+                return;
+            }
+            if (ev.key === Qt.Key_Down) { move(wallGridCols); return; }
+            if (ev.key === Qt.Key_Up) { move(-wallGridCols); return; }
+            if (ev.key === Qt.Key_Left && (!wallpaperSearchActive || searchInput.text.length === 0)) { move(-1); return; }
+            if (ev.key === Qt.Key_Right && (!wallpaperSearchActive || searchInput.text.length === 0)) { move(1); return; }
+            if (ev.key === Qt.Key_Home && !wallpaperSearchActive) { selected = 0; return; }
+            if (ev.key === Qt.Key_End && !wallpaperSearchActive && results.length > 0) { selected = results.length - 1; return; }
+            if (ev.key === Qt.Key_PageDown) { move(wallGridCols * 2); return; }
+            if (ev.key === Qt.Key_PageUp) { move(-wallGridCols * 2); return; }
         }
         switch (ev.key) {
         case Qt.Key_Delete:
@@ -1807,6 +2051,7 @@ PanelWindow {
             }
             break;
         case Qt.Key_Escape:
+            if (widgetsMode && widgetsView.isEditing) { widgetsView.closeEditor(); return; }
             if (actionsOpen) actionsOpen = false; else dismiss();
             return;
         case Qt.Key_Return:
@@ -1830,11 +2075,43 @@ PanelWindow {
         case Qt.Key_Right: if (grid && !actionsOpen) { move(1); return; } break;
         case Qt.Key_Tab: cycleMode(1); return;
         case Qt.Key_Backtab: cycleMode(-1); return;
+        case Qt.Key_E:
+            if (ctrl && current) {
+                const targetPath = current.filePath || (current.preview && current.preview.path) || "";
+                if (targetPath && targetPath.charAt(0) === "/") {
+                    actionsOpen = false;
+                    openInNeovim(targetPath, current.fileLine || 0);
+                    dismiss();
+                    return;
+                }
+            }
+            break;
+        case Qt.Key_C:
+            if (ctrl && searchInput.selectedText.length === 0 && current) {
+                const pathToCopy = current.copyPath || current.filePath || (current.preview && current.preview.path) || current.title || "";
+                if (pathToCopy) {
+                    Quickshell.execDetached(["wl-copy", String(pathToCopy)]);
+                    Notify.status("Copied path: " + String(pathToCopy).slice(0, 60));
+                    return;
+                }
+            }
+            break;
+        case Qt.Key_Y:
+            if (ctrl && current) {
+                const snippetToCopy = current.copySnippet || current.subtitle || current.title || "";
+                if (snippetToCopy) {
+                    Quickshell.execDetached(["wl-copy", String(snippetToCopy)]);
+                    Notify.status("Copied snippet");
+                    return;
+                }
+            }
+            break;
         case Qt.Key_O:
             if (ctrl && current && current.preview) {
-                if (current.preview.type === "file" && !current.preview.isDir && isImageName(current.preview.path)) {
+                const imgPath = current.preview.path || current.filePath || "";
+                if (imgPath && !current.preview.isDir && isImageName(imgPath)) {
                     actionsOpen = false;
-                    ocrImageFile(current.preview.path);
+                    ocrImageFile(imgPath);
                     dismiss();
                     return;
                 }
@@ -1859,6 +2136,58 @@ PanelWindow {
         ev.accepted = false;
     }
 
+    function isRichDocName(p) {
+        return /\.(pdf|ps|eps|docx|odt|pptx|odp|xlsx|ods|epub|rtf)$/i.test(String(p || ""));
+    }
+
+    function loadRichDocPreview(path, pageNum, itKey, fallbackSnippet, extraMeta, setFn) {
+        const scriptPath = Quickshell.shellPath("scripts/doc_preview.py");
+        const pg = Math.max(1, Number(pageNum) || 1);
+        runCapture(["python3", scriptPath, "file", String(path), "--page", String(pg), "--scale", "600"], function (raw) {
+            try {
+                const doc = JSON.parse(raw);
+                if (!doc || doc.kind === "missing") return;
+                const meta = [
+                    ["Kind", String(doc.format || doc.kind || "Document")],
+                    ["Size", String(doc.sizeText || "—")]
+                ];
+                if (doc.pageCount > 0) {
+                    const unit = (doc.format === "PPTX" || doc.format === "ODP") ? "Slides"
+                        : ((doc.format === "XLSX" || doc.format === "ODS") ? "Sheets" : "Pages");
+                    meta.push([unit, String(doc.pageCount)]);
+                }
+                if (doc.mtime > 0) {
+                    meta.push(["Modified", new Date(Number(doc.mtime) * 1000).toLocaleString()]);
+                }
+                if (Array.isArray(extraMeta)) {
+                    for (let i = 0; i < extraMeta.length; i++) meta.push(extraMeta[i]);
+                }
+                meta.push(["Path", tilde(String(path))]);
+
+                const body = String(doc.excerpt || fallbackSnippet || "");
+                if (doc.thumbPath && doc.thumbPath.length > 0) {
+                    setFn({
+                        kind: "image",
+                        isPage: doc.kind === "pdf",
+                        key: itKey,
+                        source: "file://" + doc.thumbPath,
+                        ocrText: body,
+                        meta: meta
+                    });
+                } else if (body.length > 0) {
+                    setFn({
+                        kind: "text",
+                        key: itKey,
+                        text: body,
+                        meta: meta
+                    });
+                } else {
+                    setFn({ kind: "info", key: itKey, meta: meta });
+                }
+            } catch (e) {}
+        });
+    }
+
     // ------------------------------------------------------------------ richer preview
     function loadPreview() {
         const it = current;
@@ -1868,7 +2197,64 @@ PanelWindow {
         const my = ++previewSeq;
         const set = (d) => { if (my === root.previewSeq) root.previewData = d; };
 
-        if (pv.type === "answer") {
+        if (pv.kind === "rag") {
+            set({
+                kind: "rag",
+                key: it.key,
+                status: pv.status || dsearch.ragStatus,
+                answer: pv.answer !== undefined ? pv.answer : dsearch.ragAnswer,
+                sources: Array.isArray(pv.sources) ? pv.sources : dsearch.ragSources,
+                error: pv.error || dsearch.ragError
+            });
+        } else if (pv.type === "dsearch") {
+            if (pv.kind === "calendar") {
+                set({
+                    kind: "text",
+                    key: it.key,
+                    text: String(pv.title || "") + "\n\n" + String(pv.snippet || pv.path || ""),
+                    meta: [["Kind", "Calendar Event"], ["When", String(pv.path || "")]]
+                });
+                return;
+            }
+            const immediateMeta = [
+                ["Kind", String(pv.kind || "file")],
+                ["Path", tilde(String(pv.path || pv.id || ""))]
+            ];
+            const pvPath = String(pv.path || "");
+            if (!pv.isDir && isImageName(pvPath)) {
+                set({ kind: "image", key: it.key, source: "file://" + pvPath, ocrText: String(pv.snippet || ""), meta: immediateMeta });
+            } else if (!pv.isDir && isRichDocName(pvPath)) {
+                set({ kind: "text", key: it.key, text: String(pv.snippet || "Rendering document preview…"), meta: immediateMeta });
+                loadRichDocPreview(pvPath, pv.page || 1, it.key, String(pv.snippet || ""), pv.page ? [["Match", "Page " + pv.page]] : [], set);
+                return;
+            } else {
+                set({ kind: "text", key: it.key, text: String(pv.snippet || "Loading preview…"), meta: immediateMeta });
+            }
+            dsearch.fetchPreview(pv, function (data) {
+                if (!data) return;
+                const resolvedPath = String(data.path || data.url || pv.path || "");
+                if (!data.isDir && isRichDocName(resolvedPath)) {
+                    loadRichDocPreview(resolvedPath, pv.page || 1, it.key, String(data.excerpt || pv.snippet || ""), [], set);
+                    return;
+                }
+                const meta = [["Kind", String(data.kind || pv.kind || "file")]];
+                if (data.size) meta.push(["Size", humanSize(Number(data.size))]);
+                if (data.mtime || data.updated_at) {
+                    meta.push(["Updated", new Date(Number(data.mtime || data.updated_at) * 1000).toLocaleString()]);
+                }
+                if (data.site_name) meta.push(["Site", String(data.site_name)]);
+                if (data.author) meta.push(["Author", String(data.author)]);
+                meta.push(["Path", tilde(resolvedPath)]);
+
+                const ocrCombined = [data.caption_text ? ("[Caption] " + data.caption_text) : "", data.ocr_text || ""].filter(s => s.length > 0).join("\n\n");
+                if (!data.isDir && isImageName(resolvedPath)) {
+                    set({ kind: "image", key: it.key, source: "file://" + resolvedPath, ocrText: ocrCombined || String(pv.snippet || ""), meta: meta });
+                } else {
+                    const body = String(data.excerpt || ocrCombined || pv.snippet || "");
+                    set({ kind: body.length > 0 ? "text" : "info", key: it.key, text: body, meta: meta });
+                }
+            });
+        } else if (pv.type === "answer") {
             const sources = Array.isArray(pv.sources) ? pv.sources : [];
             const sourceText = sources.map((s, i) => {
                 const location = Number(s.page) > 0 ? (" · Page " + s.page) : (Number(s.line) > 0 ? (" · Line " + s.line) : "");
@@ -1895,6 +2281,11 @@ PanelWindow {
                 });
             }
         } else if (pv.type === "file") {
+            if (!pv.isDir && isRichDocName(pv.path)) {
+                set({ kind: "text", key: it.key, text: "Rendering document preview…", meta: [["Path", tilde(pv.path)]] });
+                loadRichDocPreview(pv.path, pv.page || 1, it.key, "", pv.page ? [["Match", "Page " + pv.page]] : [], set);
+                return;
+            }
             const name = pv.path.slice(pv.path.lastIndexOf("/") + 1);
             const script =
                 "p=\"$1\"; pg=\"$2\"; ln=\"$3\"; pp=\"$4\"; " +
@@ -2021,7 +2412,13 @@ PanelWindow {
 
                     Text {
                         text: root.mode === "dmenu" ? "󰘳"
-                            : (root.query.charAt(0) === "!" ? ((["cmd", "command", "sh", "shell"].indexOf(root.currentBangType()) >= 0) ? "󰆍" : "󰖟") : "󰍉")
+                            : (root.mode === "wallpapers" ? "󰸉"
+                            : (root.mode === "widgets" ? "󰕮"
+                            : (root.query.charAt(0) === "!"
+                                ? (root.currentBangType() === "dsearch-rag" ? "󰚩"
+                                : (root.currentBangType() === "dsearch-filter" ? "󰍉"
+                                : ((["cmd", "command", "sh", "shell"].indexOf(root.currentBangType()) >= 0) ? "󰆍" : "󰖟")))
+                                : "󰍉")))
                         font.family: Theme.fontFamily
                         font.pixelSize: 19
                         color: Theme.primary
@@ -2030,12 +2427,23 @@ PanelWindow {
                     TextInput {
                         id: searchInput
                         Layout.fillWidth: true
+                        readOnly: root.wallpaperGrid && !root.wallpaperSearchActive
                         color: Theme.on_surface
                         selectionColor: Theme.primary
                         selectedTextColor: Theme.on_primary
                         font.family: Theme.fontFamily
                         font.pixelSize: 16
                         clip: true
+
+                        MouseArea {
+                            anchors.fill: parent
+                            visible: root.wallpaperGrid && !root.wallpaperSearchActive
+                            cursorShape: Qt.IBeamCursor
+                            onClicked: {
+                                root.wallpaperSearchActive = true;
+                                searchInput.forceActiveFocus();
+                            }
+                        }
 
                         onTextChanged: {
                             if (root.mode === "all" && text.length === 1 && root.sigils[text] !== undefined) {
@@ -2047,9 +2455,7 @@ PanelWindow {
                             root.query = text;
                             root.selected = 0;
                             root.actionsOpen = false;
-                            if (root.mode === "files" || root.mode === "all") {
-                                contentSearchTimer.restart();
-                            }
+                            root.dispatchDsearchForQuery(text);
                         }
                         Keys.onPressed: (ev) => root.handleKey(ev)
 
@@ -2099,146 +2505,24 @@ PanelWindow {
                         id: listView
                         anchors.fill: parent
                         anchors.margins: 6
-                        visible: !root.grid && root.results.length > 0
+                        visible: !root.grid && !root.wallpaperGrid && !root.widgetsMode && root.results.length > 0
                         clip: true
                         model: root.results
                         boundsBehavior: Flickable.StopAtBounds
                         reuseItems: false
 
-                        delegate: Item {
-                            id: row
-                            required property var modelData
-                            required property int index
-                            readonly property bool cur: index === root.selected
-                            readonly property bool head: index === 0 || root.results[index - 1].section !== modelData.section
-
+                        delegate: ResultDelegate {
                             width: listView.width
-                            height: (head ? 24 : 0) + 52
-
-                            Text {
-                                visible: row.head
-                                x: 8
-                                y: 6
-                                text: row.modelData.section
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                font.bold: true
-                                font.letterSpacing: 0.5
-                                color: Theme.on_surface_variant
-                            }
-
-                            Rectangle {
-                                id: rowBg
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                height: 52
-                                radius: 0
-                                color: row.cur ? Theme.alpha(Theme.primary, 0.14) : "transparent"
-                                border.width: row.cur ? 1 : 0
-                                border.color: Theme.alpha(Theme.primary, 0.50)
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 12
-                                    spacing: 12
-
-                                    Item {
-                                        Layout.preferredWidth: 30
-                                        Layout.preferredHeight: 30
-
-                                        readonly property string resolvedIcon: row.modelData.icon ? root.iconSrc(row.modelData.icon, row.modelData.iconFb) : ""
-                                        readonly property bool showImage: resolvedIcon !== "" && iconImg.status !== Image.Error
-
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            visible: !parent.showImage
-                                            radius: 0
-                                            color: row.cur ? Theme.alpha(Theme.primary, 0.20) : Theme.surface_variant
-                                            border.width: 1
-                                            border.color: Theme.outline_variant
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: row.modelData.glyph !== "" ? row.modelData.glyph : "󰈔"
-                                                font.family: Theme.fontFamily
-                                                font.pixelSize: 16
-                                                color: row.cur ? Theme.primary : Theme.on_surface_variant
-                                            }
-                                        }
-                                        Image {
-                                            id: iconImg
-                                            anchors.fill: parent
-                                            visible: parent.showImage
-                                            source: parent.resolvedIcon
-                                            sourceSize.width: 64
-                                            sourceSize.height: 64
-                                            fillMode: Image.PreserveAspectFit
-                                            asynchronous: true
-                                            smooth: true
-                                        }
-                                    }
-
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 1
-
-                                        Text {
-                                            Layout.fillWidth: true
-                                            Layout.preferredHeight: 18
-                                            textFormat: Text.StyledText
-                                            text: root.highlight(row.modelData.title, row.modelData.hits, String(Theme.primary))
-                                            wrapMode: Text.NoWrap
-                                            elide: Text.ElideRight
-                                            maximumLineCount: 1
-                                            color: Theme.on_surface
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: Theme.fontSize
-                                        }
-                                        Text {
-                                            Layout.fillWidth: true
-                                            Layout.preferredHeight: 16
-                                            visible: text !== ""
-                                            text: row.modelData.subtitle
-                                            wrapMode: Text.NoWrap
-                                            maximumLineCount: 1
-                                            elide: Text.ElideMiddle
-                                            color: Theme.on_surface_variant
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: Theme.fontSizeSmall
-                                        }
-                                    }
-
-                                    Text {
-                                        visible: row.modelData.badge !== "" && !row.cur
-                                        text: row.modelData.badge
-                                        color: (row.modelData.badge === "Phrase" || row.modelData.badge.indexOf("Match") === 0 || row.modelData.badge.indexOf("Vision") === 0) ? Theme.primary : Theme.on_surface_variant
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: 10
-                                    }
-                                    Rectangle {
-                                        visible: row.cur
-                                        Layout.preferredWidth: 22
-                                        Layout.preferredHeight: 20
-                                        radius: 0
-                                        color: Theme.alpha(Theme.foreground, 0.10)
-                                        border.width: 1
-                                        border.color: Theme.outline_variant
-                                        Text { anchors.centerIn: parent; text: "↵"; font.pixelSize: 12; color: Theme.on_surface_variant }
-                                    }
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                    onPositionChanged: root.selected = row.index
-                                    onClicked: (m) => {
-                                        root.selected = row.index;
-                                        if (m.button === Qt.RightButton) { root.actionsOpen = true; root.actionIndex = 0; }
-                                        else root.runAction(row.modelData, row.modelData.actions[0]);
-                                    }
-                                }
+                            selectedIndex: root.selected
+                            showSectionHeader: index === 0 || root.results[index - 1].section !== modelData.section
+                            highlightFn: root.highlight
+                            iconSrcFn: root.iconSrc
+                            onHovered: (rowIndex) => root.selected = rowIndex
+                            onActivated: (item) => root.runAction(item, item.actions[0])
+                            onContextRequested: (rowIndex) => {
+                                root.selected = rowIndex;
+                                root.actionsOpen = true;
+                                root.actionIndex = 0;
                             }
                         }
                     }
@@ -2247,7 +2531,7 @@ PanelWindow {
                         id: gridView
                         anchors.fill: parent
                         anchors.margins: 8
-                        visible: root.grid && root.results.length > 0
+                        visible: root.grid && !root.wallpaperGrid && root.results.length > 0
                         clip: true
                         model: root.results
                         boundsBehavior: Flickable.StopAtBounds
@@ -2284,9 +2568,122 @@ PanelWindow {
                         }
                     }
 
+                    // ---- Integrated Wallpaper Picker Grid (same 760x520 Launcher frame)
+                    GridView {
+                        id: wallGridView
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        visible: root.wallpaperGrid && root.results.length > 0
+                        clip: true
+                        model: root.wallpaperGrid ? root.results : []
+                        boundsBehavior: Flickable.StopAtBounds
+                        readonly property int cols: 3
+                        cellWidth: Math.floor(width / cols)
+                        cellHeight: Math.round((cellWidth - 12) * (9.0 / 16.0)) + 30
+                        onWidthChanged: root.wallGridCols = cols
+
+                        delegate: Item {
+                            id: wCell
+                            required property var modelData
+                            required property int index
+                            readonly property bool isSel: index === root.selected
+                            width: wallGridView.cellWidth
+                            height: wallGridView.cellHeight
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 4
+                                radius: 0
+                                color: wCell.isSel ? Theme.alpha(Theme.primary, 0.16) : Theme.alpha(Theme.surface_variant, 0.55)
+                                border.width: wCell.isSel ? 2 : 1
+                                border.color: wCell.isSel ? Theme.primary : Theme.outline_variant
+                                clip: true
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 3
+                                    spacing: 4
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        color: Theme.background
+                                        clip: true
+
+                                        Image {
+                                            anchors.fill: parent
+                                            source: (wCell.modelData.thumbPath || wCell.modelData.wallPath) ? ("file://" + (wCell.modelData.thumbPath || wCell.modelData.wallPath)) : ""
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: true
+                                            cache: true
+                                            sourceSize.width: 320
+                                            sourceSize.height: 180
+                                        }
+
+                                        Rectangle {
+                                            visible: !!wCell.modelData.isActive
+                                            anchors.top: parent.top
+                                            anchors.right: parent.right
+                                            anchors.margins: 5
+                                            width: activeTag.implicitWidth + 10
+                                            height: 16
+                                            color: Theme.primary
+
+                                            Text {
+                                                id: activeTag
+                                                anchors.centerIn: parent
+                                                text: "ACTIVE"
+                                                color: Theme.on_primary
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 9
+                                                font.bold: true
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: 4
+                                        Layout.rightMargin: 4
+                                        text: String(wCell.modelData.title || "")
+                                        elide: Text.ElideRight
+                                        color: wCell.isSel ? Theme.foreground : Theme.on_surface_variant
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 10
+                                        font.bold: wCell.isSel
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: root.selected = wCell.index
+                                    onClicked: (ev) => {
+                                        root.selected = wCell.index;
+                                        const shift = (ev.modifiers & Qt.ShiftModifier) !== 0;
+                                        root.runAction(wCell.modelData, wCell.modelData.actions[shift ? 1 : 0]);
+                                    }
+                                    onDoubleClicked: {
+                                        root.selected = wCell.index;
+                                        root.runAction(wCell.modelData, wCell.modelData.actions[1]);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- Integrated Widgets & Desktop Folders View (same 760x520 Launcher frame)
+                    WidgetsView {
+                        id: widgetsView
+                        anchors.fill: parent
+                        visible: root.widgetsMode
+                        searchQuery: root.query
+                    }
+
                     Text {
                         anchors.centerIn: parent
-                        visible: root.results.length === 0
+                        visible: !root.widgetsMode && root.results.length === 0
                         horizontalAlignment: Text.AlignHCenter
                         text: root.emptyText()
                         color: Theme.on_surface_variant
@@ -2295,91 +2692,13 @@ PanelWindow {
                     }
                 }
 
-                // ---- preview pane
-                Rectangle {
+                // ---- modular preview pane (file/image/OCR/web/streamed RAG SSE)
+                PreviewPane {
                     visible: root.showPreview
-                    Layout.preferredWidth: 280
+                    Layout.preferredWidth: 295
                     Layout.fillHeight: true
-                    color: "transparent"
-
-                    Rectangle { anchors.left: parent.left; width: 1; height: parent.height; color: Theme.outline_variant }
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 14
-                        spacing: 10
-
-                        Rectangle {
-                            visible: root.previewData.kind === "image"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 190
-                            radius: 0
-                            color: Theme.surface_variant
-                            border.width: 1
-                            border.color: Theme.outline_variant
-                            clip: true
-                            Image {
-                                anchors.fill: parent
-                                anchors.margins: 4
-                                source: root.previewData.kind === "image" ? root.previewData.source : ""
-                                fillMode: Image.PreserveAspectFit
-                                asynchronous: true
-                                sourceSize.width: 640
-                                sourceSize.height: 400
-                            }
-                        }
-
-                        Rectangle {
-                            visible: root.previewData.kind === "text"
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: 0
-                            color: Theme.surface_variant
-                            border.width: 1
-                            border.color: Theme.outline_variant
-                            clip: true
-                            Text {
-                                anchors.fill: parent
-                                anchors.margins: 10
-                                text: root.previewData.kind === "text" ? root.previewData.text : ""
-                                wrapMode: Text.WrapAnywhere
-                                elide: Text.ElideRight
-                                color: Theme.on_surface
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Theme.fontSizeSmall
-                            }
-                        }
-
-                        Item { visible: root.previewData.kind !== "text"; Layout.fillHeight: true }
-
-                        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.outline_variant }
-
-                        Repeater {
-                            model: root.previewData.meta || []
-                            delegate: RowLayout {
-                                required property var modelData
-                                Layout.fillWidth: true
-                                spacing: 10
-                                Text {
-                                    Layout.preferredWidth: 74
-                                    text: parent.modelData[0]
-                                    color: Theme.on_surface_variant
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Theme.fontSizeSmall
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: parent.modelData[1]
-                                    wrapMode: Text.WrapAnywhere
-                                    maximumLineCount: 3
-                                    elide: Text.ElideRight
-                                    color: Theme.on_surface
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Theme.fontSizeSmall
-                                }
-                            }
-                        }
-                    }
+                    previewData: root.previewData
+                    onSourceClicked: (source) => root.openRagSource(source)
                 }
             }
 
@@ -2396,9 +2715,13 @@ PanelWindow {
                 Text {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
-                    text: root.grid && root.current ? (root.current.glyph + "  " + root.current.title)
+                    text: root.widgetsMode
+                          ? "34 widgets + desktop folders · click 󰏫 to edit settings · Esc Close"
+                          : (root.wallpaperGrid
+                          ? (root.results.length + " wallpapers · hjkl/↑↓←→ · R Random · ^T " + (Theme.isDark ? "Light" : "Dark") + " · / Search")
+                          : (root.grid && root.current ? (root.current.glyph + "  " + root.current.title)
                           : (root.results.length + (root.results.length === 1 ? " result" : " results")
-                             + (root.fileIndexing ? " · indexing…" : (root.imageIndexing ? " · indexing images…" : "")))
+                             + (root.fileIndexing ? " · indexing…" : (root.imageIndexing ? " · indexing images…" : "")))))
                     color: Theme.on_surface_variant
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeSmall

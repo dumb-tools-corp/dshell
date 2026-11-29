@@ -5,6 +5,7 @@ import ".."
 
 Row {
     id: root
+    property var parentBar: null
     spacing: 1
 
     readonly property var romanNumerals: ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
@@ -33,10 +34,12 @@ Row {
             readonly property bool isOccupied: wsObj !== null
             readonly property bool isPersistent: root.persistentWorkspaces.indexOf(wsId) !== -1
 
+            readonly property bool isHovered: hoverHandler.hovered && (!root.parentBar || root.parentBar.pointerInsideBar)
+
             visible: isPersistent || isOccupied || isFocused
             width: wsText.implicitWidth + 21
             height: Theme.barHeight
-            color: mouseArea.containsMouse ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
+            color: isHovered ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
             radius: Theme.moduleRadius
 
             Text {
@@ -54,12 +57,17 @@ Row {
                 }
             }
 
+            HoverHandler {
+                id: hoverHandler
+                cursorShape: Qt.PointingHandCursor
+            }
+
             MouseArea {
                 id: mouseArea
                 anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
+                hoverEnabled: false
                 onClicked: {
+                    if (root.parentBar) root.parentBar.activePopup = "";
                     Hyprland.dispatch("hl.dsp.focus({ workspace = " + wsBtn.wsId + " })");
                 }
             }

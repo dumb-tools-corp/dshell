@@ -3,6 +3,8 @@ import Quickshell
 import Quickshell.Wayland
 import Quickshell.Io
 import Quickshell.Hyprland
+import "."
+import "./widgets"
 
 ShellRoot {
     id: root
@@ -30,6 +32,8 @@ ShellRoot {
         else if (action === "reindex") target.rebuildFileCache(true);
         else if (action === "reloadConfig") {
             target.loadBangConfig();
+        } else if (action === "randomWallpaper") {
+            target.applyRandomWallpaper(true);
         }
     }
 
@@ -113,13 +117,33 @@ ShellRoot {
         function reloadConfig(): void { root.callLauncher("reloadConfig", []); }
     }
 
+    IpcHandler {
+        target: "wallpaper"
+        function toggle(): void { root.callLauncher("toggle", ["wallpapers"]); }
+        function open(): void { root.callLauncher("present", ["wallpapers"]); }
+        function close(): void { root.closeLauncher(); }
+        function random(): void { root.callLauncher("randomWallpaper", []); }
+    }
+
+    IpcHandler {
+        target: "widgets"
+        function picker(): void { root.callLauncher("toggle", ["widgets"]); }
+        function openPicker(): void { root.callLauncher("present", ["widgets"]); }
+        function toggle(): void { Config.set("desktopWidgetsEnabled", !Config.desktopWidgetsEnabled); }
+        function toggleButton(): void { Config.set("showDesktopWidgetsButton", !Config.showDesktopWidgetsButton); }
+        function reset(): void { Config.resetDesktopLayout(); }
+    }
+
     NotificationDaemon {}
 
     // Desktop layer: widgets sit above the wallpaper and below normal windows.
     Variants {
         id: desktops
         model: Quickshell.screens
-        Desktop {}
+        Desktop {
+            onPickerRequested: root.callLauncher("present", ["widgets"])
+            onWallpaperRequested: root.callLauncher("present", ["wallpapers"])
+        }
     }
 
     Variants {

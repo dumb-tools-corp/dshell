@@ -10,9 +10,12 @@ Rectangle {
     property var parentBar: null
     property string popupName: "calendar"
 
+    readonly property bool isHovered: hoverHandler.hovered && (!parentBar || parentBar.pointerInsideBar)
+    readonly property bool isActive: !!parentBar && parentBar.activePopup === popupName
+
     height: Theme.barHeight
     width: clockText.implicitWidth + 22
-    color: (mouseArea.containsMouse || (parentBar && parentBar.activePopup === popupName)) ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
+    color: (isHovered || isActive) ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
     radius: Theme.moduleRadius
 
     Process {
@@ -87,12 +90,16 @@ Rectangle {
         }
     }
 
+    HoverHandler {
+        id: hoverHandler
+        cursorShape: Qt.PointingHandCursor
+    }
+
     MouseArea {
         id: mouseArea
         anchors.fill: parent
-        hoverEnabled: true
+        hoverEnabled: false
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        cursorShape: Qt.PointingHandCursor
 
         onClicked: (mouse) => {
             if (mouse.button === Qt.RightButton) {

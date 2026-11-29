@@ -23,23 +23,41 @@ PanelWindow {
     }
 
     implicitHeight: Theme.barHeight
-    color: Theme.surface 
+    color: "transparent"
 
-    WlrLayershell.layer: WlrLayer.Top
+    // In auto-hide mode, reserve zero screen space so tiled/maximized apps never
+    // resize, and float on Overlay so the sliding bar sits cleanly on top of apps.
+    exclusionMode: Config.autoHideBar ? ExclusionMode.Ignore : ExclusionMode.Auto
+    WlrLayershell.layer: Config.autoHideBar ? WlrLayer.Overlay : WlrLayer.Top
     WlrLayershell.namespace: "quickshell"
+
+    // When auto-hidden, shrink the Wayland input region to a 2px top hover edge
+    // so clicks pass straight through to browser tabs / app titlebars underneath.
+    mask: Region {
+        item: inputMaskItem
+    }
 
     property string activePopup: ""
     property var trayItem: null
     property var trayAnchor: null
+    readonly property bool pointerInsideBar: hoverSensor.hovered
 
     // Auto-hide keeps a tiny hover target at the top edge so the bar can
     // always be revealed without reserving the full bar height.
-    property bool barShown: true
-    readonly property int revealHeight: 3
+    property bool barShown: !Config.autoHideBar
+    readonly property int revealHeight: 2
+
+    Item {
+        id: inputMaskItem
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: (Config.autoHideBar && !barWindow.barShown) ? barWindow.revealHeight : barWindow.height
+    }
 
     Timer {
         id: hideTimer
-        interval: 550
+        interval: 380
         repeat: false
         onTriggered: {
             if (Config.autoHideBar
@@ -51,8 +69,10 @@ PanelWindow {
     }
 
     Component.onCompleted: {
-        if (Config.autoHideBar)
+        if (Config.autoHideBar) {
+            barShown = false;
             hideTimer.start();
+        }
     }
 
     Connections {
@@ -69,10 +89,12 @@ PanelWindow {
     }
 
     onActivePopupChanged: {
-        if (activePopup === "" && Config.autoHideBar && !hoverSensor.hovered)
-            hideTimer.restart();
-        else
+        if (activePopup !== "") {
             hideTimer.stop();
+            barWindow.barShown = true;
+        } else if (Config.autoHideBar && !hoverSensor.hovered) {
+            hideTimer.restart();
+        }
     }
 
     // Clicks pass through the transparent bar area except where modules
@@ -89,7 +111,7 @@ PanelWindow {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: barWindow.barShown ? parent.height : barWindow.revealHeight
+        height: (Config.autoHideBar && !barWindow.barShown) ? barWindow.revealHeight : parent.height
         z: 10
 
         HoverHandler {
@@ -108,14 +130,30 @@ PanelWindow {
 
     Item {
         id: barContent
-        anchors.fill: parent
-        y: barWindow.barShown ? 0 : -Theme.barHeight + barWindow.revealHeight
+        width: parent.width
+        height: parent.height
+        y: (Config.autoHideBar && !barWindow.barShown) ? -Theme.barHeight : 0
+        opacity: (Config.autoHideBar && !barWindow.barShown) ? 0.0 : 1.0
 
         Behavior on y {
             NumberAnimation {
-                duration: 220
+                duration: 200
                 easing.type: Easing.OutCubic
             }
+        }
+        Behavior on opacity {
+            NumberAnimation {
+                duration: 160
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        // Background surface slides with barContent so hidden state is completely invisible.
+        Rectangle {
+            anchors.fill: parent
+            color: Config.autoHideBar ? Theme.alpha(Theme.surface, 0.95) : Theme.surface
+            border.width: Config.autoHideBar ? 1 : 0
+            border.color: Theme.outline_variant
         }
 
         Row {
@@ -125,12 +163,9 @@ PanelWindow {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 0
 
-            Workspaces { visible: Config.showWorkspaces }
-
-            SystemTrayModule {
-                id: trayMod
+            Workspaces {
                 parentBar: barWindow
-                visible: Config.showTray
+                visible: Config.showWorkspaces
             }
 
             MprisModule {
@@ -160,7 +195,10 @@ PanelWindow {
                 visible: Config.showBluetooth
             }
 
-            CaffeineModule { visible: Config.showCaffeine }
+            CaffeineModule {
+                parentBar: barWindow
+                visible: Config.showCaffeine
+            }
 
             NetworkModule {
                 id: netMod

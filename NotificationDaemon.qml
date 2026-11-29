@@ -83,6 +83,10 @@ Scope {
         if (text.includes("mute")) return "";
         if (text.includes("caps lock") || text.includes("capslock")) return "󰪛";
         if (text.includes("mouse") || text.includes("touchpad") || text.includes("pointer")) return "󰍽";
+        if (text.includes("inotify")) return "󰀦";
+        if (text.includes("ocr")) return "󰋩";
+        if (text.includes("browser page indexed") || text.includes("conversation captured")) return "󰖟";
+        if ((n.appName || "").toLowerCase() === "dsearch") return "󰍉";
         return "";
     }
 
@@ -215,6 +219,52 @@ Scope {
         entries.append(Object.assign({ eid: eid, rev: 0 }, data));
 
         while (entries.count > root.maxVisible) root.dismissEid(entries.get(0).eid);
+    }
+
+    // ---------------------------------------------------------------- dsearch daemon events
+    // Watches ~/.local/state/dsearch/events.jsonl with zero polling overhead to
+    // surface browser captures, OCR batch completions, and inotify watch limits.
+    property double lastDsearchEventId: -1
+
+    function processDsearchEvents(raw) {
+        const lines = String(raw || "").split("\n").filter(l => l.trim().length > 0);
+        if (lines.length === 0) {
+            if (lastDsearchEventId < 0) lastDsearchEventId = 0;
+            return;
+        }
+        // On first load, jump cursor to the latest existing event so shell reloads
+        // do not replay historical toasts.
+        if (lastDsearchEventId < 0) {
+            try {
+                const last = JSON.parse(lines[lines.length - 1]);
+                lastDsearchEventId = Number(last.id) || 0;
+            } catch (e) {
+                lastDsearchEventId = 0;
+            }
+            return;
+        }
+        for (let i = 0; i < lines.length; i++) {
+            try {
+                const ev = JSON.parse(lines[i]);
+                const id = Number(ev.id) || 0;
+                if (id <= lastDsearchEventId) continue;
+                lastDsearchEventId = id;
+                const kind = String(ev.kind || "dsearch");
+                if (kind === "ocr_complete") continue;
+                const syncKey = kind === "inotify_limit" ? "dsearch-inotify" : "";
+                Notify.dsearch(ev.title || "dsearch", ev.body || "", ev.urgency || "low", syncKey);
+            } catch (e) {}
+        }
+    }
+
+    FileView {
+        id: dsearchEventsFile
+        path: Quickshell.env("HOME") + "/.local/state/dsearch/events.jsonl"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: root.processDsearchEvents(text())
+        onLoadFailed: if (root.lastDsearchEventId < 0) root.lastDsearchEventId = 0
     }
 
     // ---------------------------------------------------------------- server

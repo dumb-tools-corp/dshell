@@ -44,46 +44,46 @@ with `quickshell ipc call bar setAutoHide true`, or toggle it with
 after the pointer leaves and reveals itself when the pointer reaches the thin
 3-pixel strip at the top edge. Open bar popups keep the bar revealed.
 
-## Hydrogen integration
+## dsearch integration
 
-Hydrogen provides the local Rust backend for indexing, content search, visual retrieval and OCR. The launcher expects hydrogen on PATH.
+dsearch provides the local Rust backend for indexing, content search, visual retrieval and OCR. The launcher expects dsearch on PATH.
 
-- `hydrogen index sync` synchronises files and starts eligible image indexing.
-- `hydrogen query QUERY` performs file-content and visual retrieval.
-- `hydrogen search QUERY` combines indexed files with saved web articles, AI conversations and generated answers. The launcher displays saved conversations and articles alongside file matches and opens them in the Hydrogen frontend.
-- After enabling semantic indexing, Hydrogen fuses lexical results with MiniLM document vectors and CLIP cross-modal image vectors.
-- AI answering is explicitly on demand: the launcher shows an **Ask AI about this search** item and opens the persistent Hydrogen frontend only when selected.
-- Image-file results expose **Find Visually Similar Images**, backed by `hydrogen query --image PATH` (uses the configured default result limit).
-- **Index Images (Rust OCR + Vision)** runs `hydrogen index sync-images`.
+- `dsearch index sync` synchronises files and starts eligible image indexing.
+- `dsearch query QUERY` performs file-content and visual retrieval.
+- `dsearch search QUERY` combines indexed files with saved web articles, AI conversations and generated answers. The launcher displays saved conversations and articles alongside file matches and opens them in the dsearch frontend.
+- After enabling semantic indexing, dsearch fuses lexical results with MiniLM document vectors and CLIP cross-modal image vectors.
+- AI answering is explicitly on demand: the launcher shows an **Ask AI about this search** item and opens the persistent dsearch frontend only when selected.
+- Image-file results expose **Find Visually Similar Images**, backed by `dsearch query --image PATH` (uses the configured default result limit).
+- **Index Images (Rust OCR + Vision)** runs `dsearch index sync-images`.
 
 ### Enable semantic and visual search
 
 Semantic indexing is deliberately opt-in. In the launcher, choose **Build Semantic & Visual Index**. This runs:
 
 ```sh
-hydrogen config set indexing.embeddings_enabled true
-hydrogen index sync
-hydrogen index embed
+dsearch config set indexing.embeddings_enabled true
+dsearch index sync
+dsearch index embed
 ```
 
 This downloads the local MiniLM and CLIP models, backfills vectors for existing documents and images, and stores the enabled state in the launcher state file. It can use additional CPU and RAM during the initial backfill. Once enabled, future launcher syncs keep embeddings updated. Search inference remains local.
 
-To disable semantic search and future embedding updates, choose **Disable Semantic & Visual Search** in the launcher. This updates Hydrogen configuration. Existing vectors and downloaded model files are retained.
+To disable semantic search and future embedding updates, choose **Disable Semantic & Visual Search** in the launcher. This updates dsearch configuration. Existing vectors and downloaded model files are retained.
 
 ### OCR
 
-The launcher uses Hydrogen's Rust-native OCR commands:
+The launcher uses dsearch's Rust-native OCR commands:
 
-- **Extract Printed Text (Rust OCR)** runs `hydrogen ocr file PATH`.
-- **Recognise Formula as LaTeX** runs `hydrogen ocr file PATH --math`.
+- **Extract Printed Text (Rust OCR)** runs `dsearch ocr file PATH`.
+- **Recognise Formula as LaTeX** runs `dsearch ocr file PATH --math`.
 - `Ctrl+O` runs printed-text OCR on the selected image file.
-- Hydrogen copies and pastes the result into the previously focused window.
+- dsearch copies and pastes the result into the previously focused window.
 
-Clipboard images remain available for preview, copying and pasting. Clipboard-image OCR actions are intentionally not exposed. General handwritten prose does not yet have a dedicated handwriting model. See [Hydrogen model setup](https://github.com/oarabilekoore/hydrogen/blob/main/docs/MODELS.md) for supported formats and limitations.
+Clipboard images remain available for preview, copying and pasting. Clipboard-image OCR actions are intentionally not exposed. General handwritten prose does not yet have a dedicated handwriting model. See [dsearch model setup](https://github.com/oarabilekoore/dsearch/blob/main/docs/MODELS.md) for supported formats and limitations.
 
 ## Index state and searchable roots
 
-Hydrogen stores its state under `~/.local/state/quickshell-launcher` by default. Search roots include Documents, Downloads, Pictures, Videos, and Projects. The launcher caches filenames in `file-index.txt` and watches `index.rev` while open, refreshing its cache and active search after a completed sync.
+dsearch stores its state under `~/.local/state/dsearch` by default. Search roots include Documents, Downloads, Pictures, Videos, and Projects. The launcher caches filenames in `file-index.txt` and watches `index.rev` while open, refreshing its cache and active search after a completed sync.
 
 ## Notifications and status messages
 
@@ -102,7 +102,7 @@ The menu can hide/show widgets, launch Waypaper, open the Quickshell configurati
 ## Requirements
 
 - Hyprland (`hyprctl`) and Quickshell with Qt Quick
-- Hydrogen on `PATH`: launcher search, OCR and the calendar popup (`hydrogen calendar list|add|open`)
+- dsearch on `PATH`: launcher search, OCR and the calendar popup (`dsearch calendar list|add|open`)
 - SwayNC (`swaync-client`) and `notify-send` (libnotify)
 - `cliphist`, `wl-copy`, `wtype` for clipboard workflows
 - `~/.config/hypr/scripts/caffeine.sh` (toggle script; it must create/remove `/tmp/caffeine_on`)
@@ -113,7 +113,7 @@ The menu can hide/show widgets, launch Waypaper, open the Quickshell configurati
 
 This repository is a collection of desktop configuration files rather than a universal installer. Review the files and adapt paths and dependencies before deploying them.
 
-The shell entry point is `shell.qml`. Quickshell should load the repository's shell entry point, with the repository's QML modules and supporting data kept together. Hydrogen must be installed and available on PATH.
+The shell entry point is `shell.qml`. Quickshell should load the repository's shell entry point, with the repository's QML modules and supporting data kept together. dsearch must be installed and available on PATH.
 
 Build and install the native helpers (`update_theme`, `prgnotifier`) into `~/.local/bin` with:
 
@@ -139,7 +139,7 @@ Do not commit personal tokens, API keys, private paths, or machine-specific secr
 
 ## Related project
 
-[Hydrogen](https://github.com/oarabilekoore/hydrogen) provides the launcher's indexing, hybrid search and OCR commands. Model setup and supported OCR capabilities are documented in its repository.
+[dsearch](https://github.com/oarabilekoore/dsearch) provides the launcher's indexing, hybrid search and OCR commands. Model setup and supported OCR capabilities are documented in its repository.
 
 ## License
 

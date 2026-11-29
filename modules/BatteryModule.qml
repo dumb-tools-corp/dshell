@@ -8,9 +8,12 @@ Rectangle {
     property var parentBar: null
     property string popupName: "battery"
 
+    readonly property bool isHovered: hoverHandler.hovered && (!parentBar || parentBar.pointerInsideBar)
+    readonly property bool isActive: !!parentBar && parentBar.activePopup === popupName
+
     height: Theme.barHeight
     width: Theme.moduleWidth
-    color: (mouseArea.containsMouse || (parentBar && parentBar.activePopup === popupName))
+    color: (isHovered || isActive)
            ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
     radius: Theme.moduleRadius
 
@@ -24,11 +27,15 @@ Rectangle {
         color: Battery.color
     }
 
+    HoverHandler {
+        id: hoverHandler
+        cursorShape: Qt.PointingHandCursor
+    }
+
     MouseArea {
         id: mouseArea
         anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
+        hoverEnabled: false
 
         onClicked: {
             if (root.parentBar) {

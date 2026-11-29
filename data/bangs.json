@@ -1,5 +1,48 @@
 [
   {
+    "bang": "ask",
+    "aliases": [
+      "ai",
+      "rag"
+    ],
+    "label": "Ask dsearch AI",
+    "type": "dsearch-rag",
+    "description": "Stream a source-grounded RAG answer with clickable citations"
+  },
+  {
+    "bang": "ocr",
+    "aliases": [
+      "img",
+      "pdf"
+    ],
+    "label": "OCR & PDF Text",
+    "type": "dsearch-filter",
+    "filter": "type:image,pdf",
+    "description": "Search indexed image OCR text, captions, and PDF passages"
+  },
+  {
+    "bang": "web",
+    "aliases": [
+      "pages",
+      "articles"
+    ],
+    "label": "Browser Captures",
+    "type": "dsearch-filter",
+    "filter": "source:web",
+    "description": "Search locally saved web pages captured by the browser extension"
+  },
+  {
+    "bang": "cal",
+    "aliases": [
+      "calendar",
+      "events"
+    ],
+    "label": "Calendar Events",
+    "type": "dsearch-filter",
+    "filter": "in:calendar",
+    "description": "Search local ICS and Evolution calendar events"
+  },
+  {
     "bang": "sh",
     "aliases": [
       "exec"
@@ -59,5 +102,5 @@
     "label": "Reddit",
     "type": "url",
     "template": "https://www.reddit.com/search/?q={query}"
-  },
+  }
 ]

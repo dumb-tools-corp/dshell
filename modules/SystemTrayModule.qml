@@ -27,10 +27,13 @@ Row {
         readonly property var item: modelData
         readonly property bool belongsHere: (item.status === Status.Passive) === passiveGroup
 
+        readonly property bool isHovered: trayHover.hovered && (!trayRoot || !trayRoot.parentBar || trayRoot.parentBar.pointerInsideBar)
+        readonly property bool isActive: !!trayRoot && !!trayRoot.parentBar && trayRoot.parentBar.activePopup === "traymenu" && trayRoot.parentBar.trayItem === entry.item
+
         width: trayRoot && trayRoot.expanded && belongsHere ? Theme.moduleWidth : 0
         height: Theme.barHeight
         clip: true
-        color: trayMouse.containsMouse ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
+        color: (isHovered || isActive) ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
         radius: Theme.moduleRadius
 
         Behavior on width {
@@ -67,12 +70,16 @@ Row {
             source: entry.item ? entry.item.icon : ""
         }
 
+        HoverHandler {
+            id: trayHover
+            cursorShape: Qt.PointingHandCursor
+        }
+
         MouseArea {
             id: trayMouse
             anchors.fill: parent
-            hoverEnabled: true
+            hoverEnabled: false
             acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-            cursorShape: Qt.PointingHandCursor
 
             onClicked: (mouse) => {
                 if (!entry.item) return;
