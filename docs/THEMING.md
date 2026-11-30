@@ -1,1 +1,0 @@
-/home/oarabile/.config/theme/docs/THEMING.md

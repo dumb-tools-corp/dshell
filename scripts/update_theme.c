@@ -1,1 +1,0 @@
-/home/oarabile/.config/theme/src/update_theme.c

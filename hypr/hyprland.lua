@@ -1,0 +1,6 @@
+require("conf.keymaps")
+require("conf.autostart")
+require("conf.devices")
+require("conf.windowrules")
+require("conf.decorations")
+require("conf.animations")

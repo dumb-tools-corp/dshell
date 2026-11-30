@@ -1,15 +1,26 @@
+# Build & Python artifacts
 build/
 __pycache__/
 *.pyc
 *.bak
 *.backup
+*.w11bak
 *.swp
+code.patch
 patches/
-# Per-machine files: written at runtime or generated from your wallpaper.
-# If they are still tracked, stop tracking them without deleting your copies:
-#   git rm --cached settings.json palette.json bangs.json
-# (bangs.json is created from data/bangs.json on first launch; Theme.qml has built-in
-#  colours, so a missing palette.json is fine.)
-settings.json
-palette.json
-bangs.json
+
+# Per-machine runtime & dtheme-generated files
+quickshell/settings.json
+quickshell/palette.json
+quickshell/bangs.json
+quickshell/snippets.json
+hypr/conf/colors.lua
+hypr/colors.lua
+hypr/hyprlock.conf
+hypr/theme-mode
+ghostty/colors
+fish/fish_variables
+gtk-3.0/colors-material.css
+gtk-3.0/bookmarks
+gtk-4.0/colors-material.css
+gtk-4.0/bookmarks
