@@ -8,7 +8,7 @@ PREFIX     ?= $(HOME)/.local
 
 RSYNC_COMMON := -a --delete --no-specials --no-devices
 
-.PHONY: sync install install-helpers clean
+.PHONY: sync install install-helpers bootstrap clean
 
 sync:
 	@echo "==> Syncing ~/.config/quickshell -> quickshell/"
@@ -82,8 +82,14 @@ sync:
 		--exclude='*.bak' \
 		"$(CONFIG_DIR)/btop/" btop/
 
+	@echo "==> Syncing ~/.config/xdg-desktop-portal -> xdg-desktop-portal/"
+	@mkdir -p xdg-desktop-portal
+	rsync $(RSYNC_COMMON) \
+		--exclude='*.bak' \
+		"$(CONFIG_DIR)/xdg-desktop-portal/" xdg-desktop-portal/
+
 install:
-	@for dir in quickshell hypr ghostty fish environment.d gtk-3.0 gtk-4.0 btop; do \
+	@for dir in quickshell hypr ghostty fish environment.d gtk-3.0 gtk-4.0 btop xdg-desktop-portal; do \
 		if [ -d "$$dir" ]; then \
 			echo "==> Deploying $$dir/ -> $(CONFIG_DIR)/$$dir/"; \
 			mkdir -p "$(CONFIG_DIR)/$$dir"; \
@@ -94,6 +100,9 @@ install:
 
 install-helpers:
 	$(MAKE) -C "$(CONFIG_DIR)/quickshell" PREFIX="$(PREFIX)" install
+
+bootstrap:
+	./install.sh --all
 
 clean:
 	$(MAKE) -C quickshell clean 2>/dev/null || true

@@ -1,0 +1,4 @@
+# Optional AUR packages (install with yay/paru if desired)
+# acer-wmi-battery-dkms is only needed on Acer laptops for the 80% battery saver toggle.
+acer-wmi-battery-dkms
+localsend-bin

@@ -1,0 +1,68 @@
+# Official Arch Linux packages required to reproduce dshell
+# Install with: sudo pacman -S --needed - < <(grep -vE '^\s*(#|$)' packages/pacman.txt)
+
+# --- Compositor, Shell, Wallpaper & Display Manager ---
+hyprland
+hypridle
+hyprlock
+hyprsunset
+hyprpolkitagent
+xdg-desktop-portal-hyprland
+xdg-desktop-portal-gtk
+quickshell
+awww
+sddm
+
+# --- Qt6 / GTK / Toolkit Runtime ---
+qt6-base
+qt6-declarative
+qt6-5compat
+qt6-svg
+qt6-shadertools
+qt6-wayland
+qt5ct
+qt6ct
+
+# --- Audio, Network, Bluetooth, Power & Storage ---
+pipewire
+pipewire-pulse
+wireplumber
+pulsemixer
+playerctl
+networkmanager
+bluez
+bluez-utils
+upower
+power-profiles-daemon
+brightnessctl
+udiskie
+udisks2
+
+# --- Capture Studio, Clipboard, OCR & Native Build Helpers ---
+grim
+slurp
+wf-recorder
+wl-clipboard
+cliphist
+wtype
+ffmpeg
+tesseract
+tesseract-data-eng
+python
+python-pillow
+jq
+curl
+rsync
+git
+base-devel
+stb
+libnotify
+
+# --- Core Apps & Typography ---
+ghostty
+fish
+btop
+nautilus
+tmux
+ttf-jetbrains-mono-nerd
+papirus-icon-theme

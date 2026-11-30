@@ -1,13 +1,35 @@
 # dshell
 
-Personal Arch Linux + **Hyprland** + **Quickshell** desktop shell and dotfiles, paired with **[dtheme](https://github.com/oarabilekoore/dtheme)** (adaptive theming & SDDM sync) and **[dsearch](https://github.com/oarabilekoore/dsearch)** (local hybrid search, semantic vision & OCR).
+Reproducible Arch Linux + **Hyprland** + **Quickshell** desktop shell and dotfiles, paired with **[dtheme](https://github.com/oarabilekoore/dtheme)** (adaptive theming & SDDM sync) and **[dsearch](https://github.com/oarabilekoore/dsearch)** (local hybrid search, semantic vision & OCR).
+
+## Quick Start (Fresh Arch Linux Install)
+
+```sh
+mkdir -p ~/Projects
+git clone https://github.com/oarabilekoore/dshell.git ~/Projects/dshell
+cd ~/Projects/dshell
+
+# Full reproducible setup: Arch packages + dtheme/dsearch + configs + systemd services
+./install.sh --all
+
+# Optional: install the synced SDDM lockscreen theme (matches Quickshell LockScreen.qml)
+./install.sh --sddm
+```
+
+Preview what the installer will do without changing anything:
+
+```sh
+./install.sh --all --dry-run
+```
 
 ## Repository Layout
 
-Each top-level directory maps directly to `~/.config/<name>`:
+Each config directory maps directly to `~/.config/<name>`:
 
-| Directory | Purpose |
+| Path | Purpose |
 | --- | --- |
+| [`install.sh`](install.sh) | Modular bootstrap script (`--all`, `--packages`, `--companions`, `--configs`, `--services`, `--sddm`, `--dry-run`) |
+| [`packages/`](packages/) | Official Arch package manifest (`pacman.txt`) and optional hardware/AUR packages (`aur.txt`) |
 | [`quickshell/`](quickshell/) | Modular Quickshell desktop shell (`bar/`, `modules/`, `popups/panels/`, `services/`, `overlays/`, `launcher/`, `widgets/`, `scripts/`, `docs/`) |
 | [`hypr/`](hypr/) | Hyprland Lua configuration (`hyprland.lua`, `conf/*`, `hypridle.conf`, `scripts/*`) |
 | [`ghostty/`](ghostty/) | Ghostty terminal configuration (`config.ghostty`) |
@@ -15,17 +37,23 @@ Each top-level directory maps directly to `~/.config/<name>`:
 | [`environment.d/`](environment.d/) | Systemd user session environment (`10-mesa-egl.conf`, `20-memory.conf`, `90-w11cursors.conf`) |
 | [`gtk-3.0/`](gtk-3.0/) & [`gtk-4.0/`](gtk-4.0/) | GTK theme imports & cursor settings |
 | [`btop/`](btop/) | `btop` system monitor configuration |
+| [`xdg-desktop-portal/`](xdg-desktop-portal/) | Hyprland/GTK portal preferences for screen-sharing, file dialogs & dark mode |
 
-Per-machine and theme-generated files (`quickshell/settings.json`, `quickshell/palette.json`, `hypr/conf/colors.lua`, `ghostty/colors`, `gtk-*/colors-material.css`, `fish/fish_variables`) are intentionally excluded and regenerated automatically by `dtheme`.
+### Privacy & Excluded Files
 
-## Install & Sync Workflow
+Private and per-machine configs are **never** committed:
+- No browser profiles or extensions (Firefox / Chromium / Mozilla)
+- No chat, cloud, or account configs (Discord, SSH, GPG, GitHub CLI, Spotifast/Zapfast tokens)
+- No machine-local or generated state (`quickshell/settings.json`, `quickshell/palette.json`, `hypr/conf/colors.lua`, `ghostty/colors`, `gtk-*/colors-material.css`, `fish/fish_variables`) — these are regenerated cleanly by `dtheme` and Quickshell on first run.
+
+## Day-to-Day Workflow
 
 ```sh
-# Deploy configs into ~/.config/ (preserves existing per-machine files) and build native helpers
-make install
+# Pull live edits from ~/.config/* back into ~/Projects/dshell
+make -C ~/Projects/dshell sync
 
-# Pull live edits from ~/.config/{quickshell,hypr,...} back into this repository
-make sync
+# Deploy repo changes to ~/.config/* and rebuild native helpers
+make -C ~/Projects/dshell install
 ```
 
 ## Documentation
