@@ -10,7 +10,7 @@ Rectangle {
 
     implicitWidth: 44
     implicitHeight: 22
-    radius: height / 2
+    radius: Config.cornerRadius
     color: checked ? Theme.primary : Theme.outline_variant
     border.color: checked ? Theme.primary : Theme.outline
     border.width: 1
@@ -21,7 +21,7 @@ Rectangle {
     Rectangle {
         width: 16
         height: 16
-        radius: 8
+        radius: Config.cornerRadius
         anchors.verticalCenter: parent.verticalCenter
         x: root.checked ? root.width - width - 3 : 3
         color: root.checked ? Theme.on_primary : Theme.on_surface_variant

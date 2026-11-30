@@ -1,15 +1,139 @@
 import QtQuick
+import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
+import Quickshell.Wayland
 import Quickshell.Hyprland
 import ".."
 
 Row {
     id: root
     property var parentBar: null
+    property color fgColor: Theme.foreground
+    property color mutedColor: Theme.color15
+    property color hoverColor: Theme.alpha(Theme.foreground, 0.08)
+    property bool textHalo: false
+    property color haloColor: "transparent"
     spacing: 1
 
     readonly property var romanNumerals: ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
     readonly property var persistentWorkspaces: [1, 2, 3, 4, 5]
+
+    // ---- Live workspace hover preview state ----
+    property int previewWsId: -1
+    property var previewAnchor: null
+    property bool previewPopupHovered: false
+    property var previewClients: []
+    property var allClients: []
+
+    function normAddr(a) {
+        return String(a || "").trim().replace(/^0x/i, "").toLowerCase();
+    }
+
+    function findWaylandToplevel(addr) {
+        const key = normAddr(addr);
+        if (!key || !Hyprland.toplevels || !Hyprland.toplevels.values) return null;
+        const vals = Hyprland.toplevels.values;
+        for (let i = 0; i < vals.length; i++) {
+            const tl = vals[i];
+            if (tl && normAddr(tl.address) === key) return tl.wayland;
+        }
+        return null;
+    }
+
+    function filterPreviewClients(wsId) {
+        if (wsId <= 0) return [];
+        const out = [];
+        for (let i = 0; i < root.allClients.length; i++) {
+            if (root.allClients[i].wsId === wsId) out.push(root.allClients[i]);
+        }
+        return out;
+    }
+
+    function requestPreview(wsId, anchor) {
+        if (root.parentBar && root.parentBar.activePopup !== "") return;
+        hideDelay.stop();
+        previewPendingWs = wsId;
+        previewPendingAnchor = anchor;
+        if (root.previewWsId > 0) {
+            // Already open: switch immediately
+            showPreviewNow(wsId, anchor);
+        } else {
+            showDelay.restart();
+        }
+    }
+
+    function showPreviewNow(wsId, anchor) {
+        Hyprland.refreshToplevels();
+        root.previewAnchor = anchor;
+        root.previewWsId = wsId;
+        root.previewClients = filterPreviewClients(wsId);
+        if (!wsClientsProc.running) wsClientsProc.running = true;
+    }
+
+    function scheduleHidePreview() {
+        showDelay.stop();
+        hideDelay.restart();
+    }
+
+    property int previewPendingWs: -1
+    property var previewPendingAnchor: null
+
+    Timer {
+        id: showDelay
+        interval: 230
+        repeat: false
+        onTriggered: {
+            if (root.previewPendingWs > 0 && root.previewPendingAnchor) {
+                root.showPreviewNow(root.previewPendingWs, root.previewPendingAnchor);
+            }
+        }
+    }
+
+    Timer {
+        id: hideDelay
+        interval: 160
+        repeat: false
+        onTriggered: {
+            if (!root.previewPopupHovered) {
+                root.previewWsId = -1;
+                root.previewClients = [];
+            }
+        }
+    }
+
+    Process {
+        id: wsClientsProc
+        command: ["sh", "-c", "hyprctl clients -j 2>/dev/null || echo '[]'"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const arr = JSON.parse(text);
+                    const out = [];
+                    if (Array.isArray(arr)) {
+                        for (let i = 0; i < arr.length; i++) {
+                            const c = arr[i];
+                            if (!c || !c.mapped || c.hidden || !c.address || c.address === "0x0") continue;
+                            const wid = c.workspace ? Number(c.workspace.id) : 0;
+                            if (wid <= 0) continue;
+                            out.push({
+                                address: String(c.address),
+                                title: String(c.title || c.initialTitle || c.class || "Window"),
+                                className: String(c.class || ""),
+                                wsId: wid,
+                                focusHistoryID: (c.focusHistoryID !== undefined) ? Number(c.focusHistoryID) : 999
+                            });
+                        }
+                    }
+                    out.sort((a, b) => a.focusHistoryID - b.focusHistoryID);
+                    root.allClients = out;
+                    if (root.previewWsId > 0) {
+                        root.previewClients = root.filterPreviewClients(root.previewWsId);
+                    }
+                } catch (e) {}
+            }
+        }
+    }
 
     Repeater {
         model: 10
@@ -20,7 +144,6 @@ Row {
             readonly property int wsId: index + 1
             readonly property string roman: root.romanNumerals[index]
 
-            // Check if this workspace is active or exists in Hyprland
             readonly property var wsObj: {
                 if (!Hyprland.workspaces || !Hyprland.workspaces.values) return null;
                 for (let i = 0; i < Hyprland.workspaces.values.length; i++) {
@@ -39,7 +162,7 @@ Row {
             visible: isPersistent || isOccupied || isFocused
             width: wsText.implicitWidth + 21
             height: Theme.barHeight
-            color: isHovered ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
+            color: isHovered ? root.hoverColor : "transparent"
             radius: Theme.moduleRadius
 
             Text {
@@ -49,26 +172,186 @@ Row {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSize
                 font.bold: true
-                color: wsBtn.isFocused ? Theme.foreground : Theme.color15
-                opacity: wsBtn.isFocused ? 1.0 : (wsBtn.isOccupied ? 0.85 : 0.35)
+                color: wsBtn.isFocused ? root.fgColor : root.mutedColor
+                opacity: wsBtn.isFocused ? 1.0 : (wsBtn.isOccupied ? 0.85 : 0.42)
+                style: root.textHalo ? Text.Outline : Text.Normal
+                styleColor: root.haloColor
 
-                Behavior on opacity {
-                    NumberAnimation { duration: 150 }
-                }
+                Behavior on opacity { NumberAnimation { duration: 150 } }
+                Behavior on color { ColorAnimation { duration: 200 } }
             }
 
             HoverHandler {
                 id: hoverHandler
                 cursorShape: Qt.PointingHandCursor
+                onHoveredChanged: {
+                    if (hovered && wsBtn.isOccupied) {
+                        root.requestPreview(wsBtn.wsId, wsBtn);
+                    } else if (!hovered) {
+                        root.scheduleHidePreview();
+                    }
+                }
             }
 
             MouseArea {
                 id: mouseArea
                 anchors.fill: parent
                 hoverEnabled: false
-                onClicked: {
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: (mouse) => {
+                    root.previewWsId = -1;
+                    if (mouse.button === Qt.RightButton) {
+                        Quickshell.execDetached(["quickshell", "ipc", "call", "overview", "toggle"]);
+                        return;
+                    }
                     if (root.parentBar) root.parentBar.activePopup = "";
                     Hyprland.dispatch("hl.dsp.focus({ workspace = " + wsBtn.wsId + " })");
+                }
+            }
+        }
+    }
+
+    // Live Workspace Hover Preview Popup (only materialized when hovering an occupied workspace)
+    LazyLoader {
+        active: root.previewWsId > 0 && root.previewClients.length > 0 && root.parentBar !== null && root.parentBar.activePopup === ""
+
+        PanelWindow {
+            id: previewWin
+            screen: root.parentBar ? root.parentBar.screen : null
+            anchors { top: true; left: true }
+            margins.top: (root.parentBar ? (root.parentBar.margins.top + root.parentBar.height) : (Theme.barMargin + Theme.barHeight)) + 6
+            margins.left: {
+                if (!root.previewAnchor || !root.parentBar) return 8;
+                const p = root.previewAnchor.mapToItem(null, 0, 0);
+                const screenW = root.parentBar.width + root.parentBar.margins.left + root.parentBar.margins.right;
+                const desired = p.x + root.parentBar.margins.left + root.previewAnchor.width / 2 - implicitWidth / 2;
+                return Math.round(Math.max(8, Math.min(screenW - implicitWidth - 8, desired)));
+            }
+            readonly property int cardW: 176
+            readonly property int cardH: 112
+            readonly property int countShown: Math.min(4, root.previewClients.length)
+            implicitWidth: Math.max(196, countShown * cardW + (countShown - 1) * 8 + 20)
+            implicitHeight: cardH + 44
+            color: "transparent"
+            exclusionMode: ExclusionMode.Ignore
+            WlrLayershell.layer: WlrLayer.Overlay
+            WlrLayershell.namespace: "quickshell-ws-preview"
+            WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Config.cornerRadius
+                color: Theme.alpha(Theme.surface, 0.96)
+                border.width: 1
+                border.color: Theme.outline_variant
+
+                HoverHandler {
+                    onHoveredChanged: {
+                        root.previewPopupHovered = hovered;
+                        if (hovered) hideDelay.stop();
+                        else root.scheduleHidePreview();
+                    }
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 6
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: "WORKSPACE " + (root.romanNumerals[root.previewWsId - 1] || root.previewWsId)
+                            color: Theme.primary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.bold: true
+                            font.letterSpacing: 0.7
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            text: root.previewClients.length + " window" + (root.previewClients.length === 1 ? "" : "s") + " · Right-click for Overview"
+                            color: Theme.on_surface_variant
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                        }
+                    }
+
+                    Row {
+                        spacing: 8
+                        Repeater {
+                            model: root.previewClients.slice(0, 4)
+                            delegate: Rectangle {
+                                id: pvCard
+                                required property var modelData
+                                readonly property var wlHandle: root.findWaylandToplevel(modelData.address)
+                                width: previewWin.cardW
+                                height: previewWin.cardH
+                                radius: Config.cornerRadius
+                                clip: true
+                                color: Theme.surface_variant
+                                border.width: pvMouse.containsMouse ? 1.5 : 1
+                                border.color: pvMouse.containsMouse ? Theme.primary : Theme.outline_variant
+
+                                ScreencopyView {
+                                    id: pvThumb
+                                    anchors.fill: parent
+                                    anchors.bottomMargin: 20
+                                    captureSource: pvCard.wlHandle
+                                    live: true
+                                    paintCursor: false
+                                    constraintSize: Qt.size(previewWin.cardW, previewWin.cardH - 20)
+                                }
+
+                                Text {
+                                    visible: !pvThumb.hasContent
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: -10
+                                    text: (pvCard.modelData.className || "W").charAt(0).toUpperCase()
+                                    color: Theme.primary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 18
+                                    font.bold: true
+                                }
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: 20
+                                    color: Theme.alpha(Theme.surface, 0.94)
+                                    Text {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 6
+                                        anchors.rightMargin: 6
+                                        verticalAlignment: Text.AlignVCenter
+                                        elide: Text.ElideRight
+                                        text: pvCard.modelData.title
+                                        color: Theme.foreground
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 9
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: pvMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: (mouse) => {
+                                        if (mouse.button === Qt.MiddleButton) {
+                                            Quickshell.execDetached(["hyprctl", "dispatch", "closewindow", "address:" + pvCard.modelData.address]);
+                                            root.previewClients = root.previewClients.filter(c => c.address !== pvCard.modelData.address);
+                                        } else {
+                                            root.previewWsId = -1;
+                                            Quickshell.execDetached(["hyprctl", "dispatch", "focuswindow", "address:" + pvCard.modelData.address]);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

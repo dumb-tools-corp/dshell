@@ -5,8 +5,7 @@ import "../popups"
 import "../widgets/WidgetCatalog.js" as Catalog
 import ".."
 
-// Integrated Widgets & Desktop Folders manager inside Launcher's 760x520 frame.
-// Displays a pen icon (󰏫) on every widget or folder with configurable settings.
+// Clean, uncluttered Widgets & Desktop Folders manager inside Launcher's 760x520 frame.
 Item {
     id: view
 
@@ -16,6 +15,39 @@ Item {
     property string editingTarget: ""
 
     readonly property bool isEditing: editingTarget.length > 0
+    readonly property var editingMeta: (editingTarget.length > 0 && editingTarget.indexOf("folder:") !== 0) ? Catalog.byId(editingTarget) : null
+    readonly property var editingSchema: (editingMeta && Array.isArray(editingMeta.settingsSchema)) ? editingMeta.settingsSchema : []
+    property var schemaDraft: ({})
+
+    function saveSchemaDraft(notifyUser) {
+        if (!editingTarget || editingSchema.length === 0) return;
+        const clean = {};
+        for (let i = 0; i < editingSchema.length; i++) {
+            const f = editingSchema[i];
+            let v = schemaDraft.hasOwnProperty(f.key) ? schemaDraft[f.key] : f.fallback;
+            if (f.type === "number") {
+                let n = parseInt(v);
+                if (isNaN(n)) n = Number(f.fallback) || 0;
+                if (f.min !== undefined) n = Math.max(f.min, n);
+                if (f.max !== undefined) n = Math.min(f.max, n);
+                clean[f.key] = n;
+            } else if (f.type === "toggle") {
+                clean[f.key] = !!v;
+            } else {
+                clean[f.key] = String(v !== undefined && v !== null ? v : (f.fallback || ""));
+            }
+        }
+        schemaDraft = clean;
+        Config.setWidgetData(editingTarget + "_cfg", clean);
+        if (notifyUser) Notify.status((editingMeta ? editingMeta.name : "Widget") + " settings saved");
+    }
+
+    function updateSchemaField(key, val, autoSave) {
+        const next = Object.assign({}, schemaDraft || {});
+        next[key] = val;
+        schemaDraft = next;
+        if (autoSave) saveSchemaDraft(false);
+    }
 
     readonly property var folderPresets: [
         { label: "Desktop",   path: Config.homeDir + "/Desktop",   icon: "󰟀" },
@@ -24,6 +56,25 @@ Item {
         { label: "Pictures",  path: Config.homeDir + "/Pictures",  icon: "󰉏" },
         { label: "Projects",  path: Config.homeDir + "/Projects",  icon: "󰲂" }
     ]
+
+    readonly property int activeWidgetCount: {
+        const _rev = Config.desktopLayoutRevision;
+        let c = 0;
+        for (let i = 0; i < Catalog.WIDGETS.length; i++) {
+            if (Config.getWidgetConfig(Catalog.WIDGETS[i].id).enabled) c++;
+        }
+        return c;
+    }
+
+    readonly property int activeFolderCount: {
+        const _rev = Config.desktopLayoutRevision;
+        const list = Array.isArray(Config.desktopFolders) ? Config.desktopFolders : [];
+        let c = 0;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].enabled) c++;
+        }
+        return c;
+    }
 
     function closeEditor() {
         editingTarget = "";
@@ -74,6 +125,19 @@ Item {
                 fLabelIn.text = String(f.label || "");
                 fPathIn.text = String(f.path || "");
             }
+        } else {
+            const meta = Catalog.byId(target);
+            if (meta && Array.isArray(meta.settingsSchema)) {
+                const saved = Config.getWidgetData(target + "_cfg", {});
+                const draft = {};
+                for (let i = 0; i < meta.settingsSchema.length; i++) {
+                    const fld = meta.settingsSchema[i];
+                    draft[fld.key] = (saved && typeof saved === "object" && saved.hasOwnProperty(fld.key))
+                                     ? saved[fld.key]
+                                     : fld.fallback;
+                }
+                schemaDraft = draft;
+            }
         }
     }
 
@@ -107,6 +171,17 @@ Item {
         customFolderIn.text = "";
     }
 
+    function categoryLabel(cat) {
+        if (cat === "Active") {
+            const total = view.activeWidgetCount + view.activeFolderCount;
+            return total > 0 ? ("Active (" + total + ")") : "Active";
+        }
+        if (cat === "Folders") {
+            return view.activeFolderCount > 0 ? ("Folders (" + view.activeFolderCount + ")") : "Folders";
+        }
+        return cat;
+    }
+
     readonly property var filteredWidgets: {
         const _rev = Config.desktopLayoutRevision;
         if (activeCategory === "Folders") return [];
@@ -129,11 +204,15 @@ Item {
         return out;
     }
 
+    // Folders live cleanly on the Folders tab (plus Active tab for enabled folders,
+    // and search results when the user actively searches for a folder).
     readonly property var filteredFolders: {
         const _rev = Config.desktopLayoutRevision;
         const list = Array.isArray(Config.desktopFolders) ? Config.desktopFolders : [];
-        if (activeCategory !== "All" && activeCategory !== "Folders" && activeCategory !== "Active") return [];
         const q = searchQuery.trim().toLowerCase();
+        if (activeCategory !== "Folders" && activeCategory !== "Active" && !(activeCategory === "All" && q.length > 0)) {
+            return [];
+        }
         return list.filter(f => {
             if (activeCategory === "Active" && !f.enabled) return false;
             if (q.length > 0) {
@@ -146,111 +225,256 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 10
-        spacing: 8
+        anchors.margins: 12
+        spacing: 10
 
-        // ---- Top Controls & Category Bar (hidden while editing a specific widget's settings)
-        ColumnLayout {
+        // ---- Single Clean Top Bar (Tabs on left, Master switch + Reset on right)
+        RowLayout {
             visible: !view.isEditing
             Layout.fillWidth: true
-            spacing: 7
+            spacing: 10
 
-            // Compact global toggles row
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 6
-
-                // Desktop widgets master visibility
-                Rectangle {
-                    width: mRow.implicitWidth + 14; height: 24; radius: 0
-                    color: Config.desktopWidgetsEnabled ? Theme.alpha(Theme.primary, 0.18) : Theme.surface_variant
-                    border.width: 1; border.color: Config.desktopWidgetsEnabled ? Theme.primary : Theme.outline_variant
-                    Row {
-                        id: mRow; anchors.centerIn: parent; spacing: 5
-                        Text { text: Config.desktopWidgetsEnabled ? "󰈈" : "󰈉"; color: Config.desktopWidgetsEnabled ? Theme.primary : Theme.outline; font.family: Theme.fontFamily; font.pixelSize: 11 }
-                        Text { text: Config.desktopWidgetsEnabled ? "Widgets On" : "Widgets Off"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10 }
-                    }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Config.set("desktopWidgetsEnabled", !Config.desktopWidgetsEnabled) }
-                }
-
-                // Hide/show bottom-right desktop "Widgets" button
-                Rectangle {
-                    width: bRow.implicitWidth + 14; height: 24; radius: 0
-                    color: Config.showDesktopWidgetsButton ? Theme.alpha(Theme.secondary, 0.16) : Theme.surface_variant
-                    border.width: 1; border.color: Config.showDesktopWidgetsButton ? Theme.secondary : Theme.outline_variant
-                    Row {
-                        id: bRow; anchors.centerIn: parent; spacing: 5
-                        Text { text: "󰕮"; color: Config.showDesktopWidgetsButton ? Theme.secondary : Theme.outline; font.family: Theme.fontFamily; font.pixelSize: 11 }
-                        Text { text: Config.showDesktopWidgetsButton ? "Desk Btn: Shown" : "Desk Btn: Hidden"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10 }
-                    }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Config.set("showDesktopWidgetsButton", !Config.showDesktopWidgetsButton) }
-                }
-
-                // Auto-hide top bar toggle
-                Rectangle {
-                    width: aRow.implicitWidth + 14; height: 24; radius: 0
-                    color: Config.autoHideBar ? Theme.alpha(Theme.color6, 0.18) : Theme.surface_variant
-                    border.width: 1; border.color: Config.autoHideBar ? Theme.color6 : Theme.outline_variant
-                    Row {
-                        id: aRow; anchors.centerIn: parent; spacing: 5
-                        Text { text: "󰘔"; color: Config.autoHideBar ? Theme.color6 : Theme.outline; font.family: Theme.fontFamily; font.pixelSize: 11 }
-                        Text { text: Config.autoHideBar ? "Bar: Auto-Hide" : "Bar: Pinned"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10 }
-                    }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Config.set("autoHideBar", !Config.autoHideBar) }
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Rectangle {
-                    width: rstRow.implicitWidth + 12; height: 24; radius: 0
-                    color: rstM.containsMouse ? Theme.surface_variant : "transparent"
-                    border.width: 1; border.color: Theme.outline_variant
-                    Row {
-                        id: rstRow; anchors.centerIn: parent; spacing: 4
-                        Text { text: "󰑐"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 11 }
-                        Text { text: "Reset"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 10 }
-                    }
-                    MouseArea { id: rstM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Config.resetDesktopLayout() }
-                }
-            }
-
-            // Category filter pills
             Flickable {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 26
+                Layout.preferredHeight: 28
                 contentWidth: catStrip.implicitWidth
                 contentHeight: height
                 clip: true
 
                 Row {
                     id: catStrip
-                    spacing: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+
                     Repeater {
                         model: Catalog.CATEGORIES
                         delegate: Rectangle {
                             id: cPill
                             required property string modelData
                             readonly property bool sel: view.activeCategory === modelData
-                            width: cLbl.implicitWidth + 14
-                            height: 24
-                            color: sel ? Theme.alpha(Theme.primary, 0.22) : Theme.surface_variant
-                            border.width: 1
-                            border.color: sel ? Theme.primary : Theme.outline_variant
+
+                            width: cLbl.implicitWidth + 16
+                            height: 26
+                            radius: Config.cornerRadius
+                            color: sel
+                                   ? Theme.alpha(Theme.primary, 0.16)
+                                   : (cMouse.containsMouse ? Theme.alpha(Theme.foreground, 0.06) : "transparent")
+
+                            Behavior on color { ColorAnimation { duration: 100 } }
+
                             Text {
                                 id: cLbl
                                 anchors.centerIn: parent
-                                text: cPill.modelData
+                                text: view.categoryLabel(cPill.modelData)
                                 color: cPill.sel ? Theme.primary : Theme.on_surface_variant
-                                font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: cPill.sel
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 11
+                                font.bold: cPill.sel
                             }
-                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: view.activeCategory = cPill.modelData }
+
+                            MouseArea {
+                                id: cMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: view.activeCategory = cPill.modelData
+                            }
                         }
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 1
+                height: 16
+                color: Theme.outline_variant
+            }
+
+            // Compact master widgets toggle
+            Row {
+                spacing: 6
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: Config.desktopWidgetsEnabled ? "On" : "Off"
+                    color: Config.desktopWidgetsEnabled ? Theme.foreground : Theme.on_surface_variant
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
+                    font.bold: true
+                }
+
+                ToggleSwitch {
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: Config.desktopWidgetsEnabled
+                    onToggled: Config.set("desktopWidgetsEnabled", !Config.desktopWidgetsEnabled)
+                }
+            }
+
+            // Subtle ghost reset button
+            Rectangle {
+                width: 26
+                height: 26
+                radius: Config.cornerRadius
+                color: rstM.containsMouse ? Theme.surface_variant : "transparent"
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "󰑐"
+                    color: rstM.containsMouse ? Theme.foreground : Theme.on_surface_variant
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 13
+                }
+
+                MouseArea {
+                    id: rstM
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        Config.resetDesktopLayout();
+                        Notify.status("Widget layout reset");
                     }
                 }
             }
         }
 
-        // ---- Main Scrollable Listing (Widgets + Desktop Folders)
+        Rectangle {
+            visible: !view.isEditing
+            Layout.fillWidth: true
+            height: 1
+            color: Theme.outline_variant
+        }
+
+        // ---- Layout Controls Strip (Layout Presets, Snap Guides, Save Custom, Reset Layout)
+        RowLayout {
+            visible: !view.isEditing
+            Layout.fillWidth: true
+            spacing: 6
+
+            Text {
+                text: "LAYOUT"
+                color: Theme.on_surface_variant
+                font.family: Theme.fontFamily
+                font.pixelSize: 10
+                font.bold: true
+            }
+
+            Repeater {
+                model: {
+                    const _rev = Config.desktopLayoutRevision;
+                    return Config.presetNames();
+                }
+                delegate: Rectangle {
+                    id: presetBtn
+                    required property string modelData
+                    readonly property bool isCur: Config.activeLayoutPreset === modelData
+                    implicitWidth: pbLbl.implicitWidth + 14
+                    height: 24
+                    radius: Config.cornerRadius
+                    color: isCur ? Theme.primary : (pbM.containsMouse ? Theme.surface_variant : Theme.alpha(Theme.surface_variant, 0.5))
+                    border.width: 1
+                    border.color: isCur ? Theme.primary : Theme.outline_variant
+
+                    Text {
+                        id: pbLbl
+                        anchors.centerIn: parent
+                        text: presetBtn.modelData
+                        color: presetBtn.isCur ? Theme.on_primary : Theme.foreground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                        font.bold: presetBtn.isCur
+                    }
+                    MouseArea {
+                        id: pbM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            Config.applyLayoutPreset(presetBtn.modelData, "");
+                            Notify.status("Applied layout: " + presetBtn.modelData);
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                implicitWidth: savePBtnLbl.implicitWidth + 12
+                height: 24
+                radius: Config.cornerRadius
+                color: savePM.containsMouse ? Theme.surface_variant : "transparent"
+                border.width: 1
+                border.color: Theme.outline_variant
+                Text {
+                    id: savePBtnLbl
+                    anchors.centerIn: parent
+                    text: "󰆓 Save"
+                    color: Theme.on_surface_variant
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
+                }
+                MouseArea {
+                    id: savePM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        Config.saveLayoutPreset("Custom", "");
+                        Notify.status("Saved current layout as 'Custom'");
+                    }
+                }
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Rectangle {
+                implicitWidth: snapBtnLbl.implicitWidth + 14
+                height: 24
+                radius: Config.cornerRadius
+                color: Config.desktopGridSnap ? Theme.alpha(Theme.primary, 0.2) : (snapPM.containsMouse ? Theme.surface_variant : "transparent")
+                border.width: 1
+                border.color: Config.desktopGridSnap ? Theme.primary : Theme.outline_variant
+                Text {
+                    id: snapBtnLbl
+                    anchors.centerIn: parent
+                    text: Config.desktopGridSnap ? "󰋁 Snap: On" : "󰋁 Snap: Off"
+                    color: Config.desktopGridSnap ? Theme.primary : Theme.on_surface_variant
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
+                    font.bold: Config.desktopGridSnap
+                }
+                MouseArea {
+                    id: snapPM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: Config.set("desktopGridSnap", !Config.desktopGridSnap)
+                }
+            }
+
+            Rectangle {
+                implicitWidth: resetBtnLbl.implicitWidth + 14
+                height: 24
+                radius: Config.cornerRadius
+                color: resetPM.containsMouse ? Theme.alpha(Theme.error, 0.2) : "transparent"
+                border.width: 1
+                border.color: Theme.outline_variant
+                Text {
+                    id: resetBtnLbl
+                    anchors.centerIn: parent
+                    text: "󰑐 Reset"
+                    color: resetPM.containsMouse ? Theme.error : Theme.on_surface_variant
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
+                }
+                MouseArea {
+                    id: resetPM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        Config.resetDesktopLayout();
+                        Notify.status("Widget layout reset");
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            visible: !view.isEditing
+            Layout.fillWidth: true
+            height: 1
+            color: Theme.outline_variant
+        }
+
+        // ---- Main Scrollable Content
         Flickable {
             visible: !view.isEditing
             Layout.fillWidth: true
@@ -263,23 +487,17 @@ Item {
             ColumnLayout {
                 id: listCol
                 width: parent.width
-                spacing: 8
+                spacing: 12
 
-                // Desktop Folders quick-add bar (shown on Folders or All tab)
+                // ---- Dedicated Folders Add Bar (only shown on the Folders tab)
                 ColumnLayout {
-                    visible: view.activeCategory === "Folders" || (view.activeCategory === "All" && view.searchQuery.trim().length === 0)
+                    visible: view.activeCategory === "Folders"
                     Layout.fillWidth: true
-                    spacing: 6
-
-                    Text {
-                        text: "DESKTOP FOLDERS  (CLICK ON DESKTOP TO OPEN IN FILES · RIGHT-CLICK OR 󰏫 TO CHANGE ICON)"
-                        color: Theme.on_surface_variant
-                        font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true; font.letterSpacing: 0.5
-                    }
+                    spacing: 8
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 5
+                        spacing: 6
 
                         Repeater {
                             model: view.folderPresets
@@ -287,99 +505,113 @@ Item {
                                 id: preChip
                                 required property var modelData
                                 readonly property bool pinned: view.isPresetPinned(modelData.path)
-                                width: preRow.implicitWidth + 12
-                                height: 24
-                                color: pinned ? Theme.alpha(Theme.primary, 0.2) : Theme.surface_variant
-                                border.width: 1; border.color: pinned ? Theme.primary : Theme.outline_variant
+
+                                width: preRow.implicitWidth + 14
+                                height: 28
+                                radius: Config.cornerRadius
+                                color: pinned
+                                       ? Theme.alpha(Theme.primary, 0.16)
+                                       : (preM.containsMouse ? Theme.surface_variant : Theme.alpha(Theme.surface_variant, 0.45))
+                                border.width: 1
+                                border.color: pinned ? Theme.alpha(Theme.primary, 0.5) : Theme.outline_variant
+
                                 Row {
-                                    id: preRow; anchors.centerIn: parent; spacing: 4
-                                    Text { text: preChip.modelData.icon; color: preChip.pinned ? Theme.primary : Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 11 }
-                                    Text { text: preChip.modelData.label; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10 }
-                                }
-                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: view.togglePresetFolder(preChip.modelData) }
-                            }
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true; height: 24
-                            color: Theme.surface_variant
-                            border.width: 1; border.color: customFolderIn.activeFocus ? Theme.primary : Theme.outline_variant
-                            TextInput {
-                                id: customFolderIn
-                                anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 6
-                                verticalAlignment: Text.AlignVCenter
-                                color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10
-                                selectByMouse: true; clip: true
-                                onAccepted: view.submitCustomFolder()
-                                Text { anchors.fill: parent; verticalAlignment: Text.AlignVCenter; visible: parent.text.length === 0; text: "Add ~/path…"; color: Theme.outline; font: parent.font }
-                            }
-                        }
-
-                        Rectangle {
-                            width: 34; height: 24
-                            color: addFM.containsMouse ? Theme.primary : Theme.alpha(Theme.primary, 0.2)
-                            border.width: 1; border.color: Theme.primary
-                            Text { anchors.centerIn: parent; text: "+"; color: addFM.containsMouse ? Theme.on_primary : Theme.foreground; font.bold: true }
-                            MouseArea { id: addFM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: view.submitCustomFolder() }
-                        }
-                    }
-
-                    // Active / configured folder rows
-                    Repeater {
-                        model: view.filteredFolders
-                        delegate: Rectangle {
-                            id: fCard
-                            required property var modelData
-                            Layout.fillWidth: true
-                            implicitHeight: 42
-                            color: Theme.alpha(Theme.surface_variant, fCard.modelData.enabled ? 0.85 : 0.42)
-                            border.width: 1; border.color: fCard.modelData.enabled ? Theme.alpha(Theme.primary, 0.5) : Theme.outline_variant
-
-                            RowLayout {
-                                anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 10
-                                Text {
-                                    text: String(fCard.modelData.icon || "󰉋")
-                                    color: Theme.primary
-                                    font.family: Theme.fontFamily; font.pixelSize: 17
-                                }
-                                ColumnLayout {
-                                    Layout.fillWidth: true; spacing: 0
-                                    Text { text: String(fCard.modelData.label || "Folder"); color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true }
-                                    Text { text: Config.tildePath(fCard.modelData.path); color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 9; elide: Text.ElideMiddle; Layout.fillWidth: true }
-                                }
-                                // Pen icon to edit folder icon, color & label
-                                Rectangle {
-                                    width: 26; height: 26
-                                    color: fPenM.containsMouse ? Theme.alpha(Theme.primary, 0.25) : Theme.surface
-                                    border.width: 1; border.color: fPenM.containsMouse ? Theme.primary : Theme.outline_variant
-                                    Text { anchors.centerIn: parent; text: "󰏫"; color: Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 12 }
-                                    MouseArea {
-                                        id: fPenM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                        onClicked: view.openFolderSettings(fCard.modelData.id)
+                                    id: preRow
+                                    anchors.centerIn: parent
+                                    spacing: 5
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: preChip.modelData.icon
+                                        color: preChip.pinned ? Theme.primary : Theme.on_surface_variant
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 12
+                                    }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: preChip.modelData.label
+                                        color: preChip.pinned ? Theme.foreground : Theme.on_surface_variant
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 10
+                                        font.bold: preChip.pinned
                                     }
                                 }
-                                ToggleSwitch {
-                                    checked: !!fCard.modelData.enabled
-                                    onToggled: Config.updateDesktopFolder(fCard.modelData.id, { enabled: !fCard.modelData.enabled })
+
+                                MouseArea {
+                                    id: preM
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: view.togglePresetFolder(preChip.modelData)
                                 }
-                                Rectangle {
-                                    width: 24; height: 24
-                                    color: fDelM.containsMouse ? Theme.alpha(Theme.error, 0.22) : "transparent"
-                                    Text { anchors.centerIn: parent; text: "󰆴"; color: fDelM.containsMouse ? Theme.error : Theme.outline; font.family: Theme.fontFamily; font.pixelSize: 12 }
-                                    MouseArea { id: fDelM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Config.removeDesktopFolder(fCard.modelData.id) }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 28
+                            radius: Config.cornerRadius
+                            color: Theme.alpha(Theme.surface_variant, 0.55)
+                            border.width: 1
+                            border.color: customFolderIn.activeFocus ? Theme.primary : Theme.outline_variant
+
+                            TextInput {
+                                id: customFolderIn
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                verticalAlignment: Text.AlignVCenter
+                                color: Theme.foreground
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 11
+                                selectByMouse: true
+                                clip: true
+                                onAccepted: view.submitCustomFolder()
+
+                                Text {
+                                    anchors.fill: parent
+                                    verticalAlignment: Text.AlignVCenter
+                                    visible: parent.text.length === 0
+                                    text: "Add ~/path…"
+                                    color: Theme.outline
+                                    font: parent.font
                                 }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 30
+                            height: 28
+                            radius: Config.cornerRadius
+                            color: addFM.containsMouse ? Theme.primary : Theme.alpha(Theme.primary, 0.16)
+                            border.width: 1
+                            border.color: Theme.alpha(Theme.primary, 0.5)
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "+"
+                                color: addFM.containsMouse ? Theme.on_primary : Theme.primary
+                                font.bold: true
+                                font.pixelSize: 14
+                            }
+
+                            MouseArea {
+                                id: addFM
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: view.submitCustomFolder()
                             }
                         }
                     }
                 }
 
-                // Widgets 2-column grid
+                // ---- Widgets 2-Column Grid (Primary Focus)
                 GridLayout {
                     visible: view.filteredWidgets.length > 0
                     Layout.fillWidth: true
                     columns: 2
-                    columnSpacing: 8
-                    rowSpacing: 8
+                    columnSpacing: 10
+                    rowSpacing: 10
 
                     Repeater {
                         model: view.filteredWidgets
@@ -392,64 +624,126 @@ Item {
                             readonly property bool configurable: !!modelData.hasSettings
 
                             Layout.fillWidth: true
-                            implicitHeight: wCol.implicitHeight + 16
-                            color: isOn ? Theme.alpha(Theme.surface_variant, 0.88) : Theme.alpha(Theme.surface_variant, 0.42)
+                            Layout.preferredWidth: 1
+                            implicitHeight: wCol.implicitHeight + 20
+                            radius: Config.cornerRadius
+                            color: isOn
+                                   ? Theme.alpha(Theme.surface_variant, wCardMouse.containsMouse ? 0.85 : 0.68)
+                                   : Theme.alpha(Theme.surface_variant, wCardMouse.containsMouse ? 0.50 : 0.28)
                             border.width: 1
-                            border.color: isOn ? Theme.alpha(Theme.primary, 0.55) : Theme.outline_variant
+                            border.color: isOn ? Theme.alpha(Theme.primary, 0.40) : Theme.outline_variant
+
+                            Behavior on color { ColorAnimation { duration: 100 } }
+                            Behavior on border.color { ColorAnimation { duration: 100 } }
+
+                            // Clicking the card body toggles the widget
+                            MouseArea {
+                                id: wCardMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: Config.toggleWidget(wCard.modelData.id)
+                            }
 
                             ColumnLayout {
                                 id: wCol
-                                anchors.fill: parent
-                                anchors.margins: 8
-                                spacing: 5
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 10
+                                spacing: 7
 
                                 RowLayout {
                                     Layout.fillWidth: true
-                                    spacing: 8
+                                    spacing: 10
 
                                     Rectangle {
-                                        width: 28; height: 28
-                                        color: wCard.isOn ? Theme.alpha(Theme.primary, 0.18) : Theme.surface
-                                        border.width: 1; border.color: wCard.isOn ? Theme.alpha(Theme.primary, 0.45) : Theme.outline_variant
-                                        Text { anchors.centerIn: parent; text: wCard.modelData.icon; color: wCard.isOn ? Theme.primary : Theme.outline; font.family: Theme.fontFamily; font.pixelSize: 15 }
+                                        Layout.preferredWidth: 32
+                                        Layout.preferredHeight: 32
+                                        radius: Config.cornerRadius
+                                        color: wCard.isOn
+                                               ? Theme.alpha(Theme.primary, 0.16)
+                                               : Theme.alpha(Theme.foreground, 0.05)
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: wCard.modelData.icon
+                                            color: wCard.isOn ? Theme.primary : Theme.on_surface_variant
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 16
+                                        }
                                     }
 
                                     ColumnLayout {
-                                        Layout.fillWidth: true; spacing: 0
+                                        Layout.fillWidth: true
+                                        spacing: 1
+
                                         Text {
+                                            Layout.fillWidth: true
                                             text: wCard.modelData.name
-                                            color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true
-                                            elide: Text.ElideRight; Layout.fillWidth: true
+                                            color: Theme.foreground
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.fontSizeSmall
+                                            font.bold: true
+                                            elide: Text.ElideRight
                                         }
+
                                         Text {
+                                            Layout.fillWidth: true
                                             text: wCard.modelData.category + (wCard.isOn ? (wCard.isExp ? " · Expanded" : " · Compact") : "")
                                             color: wCard.isOn ? Theme.primary : Theme.outline
-                                            font.family: Theme.fontFamily; font.pixelSize: 9
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 9
+                                            elide: Text.ElideRight
                                         }
                                     }
 
-                                    // Pen icon indicator when this widget has specific settings
+                                    // Ghost settings button (only for configurable widgets)
                                     Rectangle {
                                         visible: wCard.configurable
-                                        width: 24; height: 24
-                                        color: penM.containsMouse ? Theme.alpha(Theme.primary, 0.25) : Theme.surface
-                                        border.width: 1; border.color: penM.containsMouse ? Theme.primary : Theme.outline_variant
-                                        Text { anchors.centerIn: parent; text: "󰏫"; color: Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 11 }
+                                        width: 24
+                                        height: 24
+                                        radius: Config.cornerRadius
+                                        color: penM.containsMouse ? Theme.alpha(Theme.primary, 0.20) : "transparent"
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰏫"
+                                            color: penM.containsMouse ? Theme.primary : Theme.on_surface_variant
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 12
+                                        }
+
                                         MouseArea {
-                                            id: penM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            id: penM
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
                                             onClicked: view.openWidgetSettings(wCard.modelData.id)
                                         }
                                     }
 
-                                    // Compact / Expand quick switch when enabled
+                                    // Ghost compact/expand button (only when enabled)
                                     Rectangle {
                                         visible: wCard.isOn
-                                        width: 24; height: 24
-                                        color: expM.containsMouse ? Theme.alpha(Theme.primary, 0.2) : Theme.surface
-                                        border.width: 1; border.color: Theme.outline_variant
-                                        Text { anchors.centerIn: parent; text: wCard.isExp ? "󰊔" : "󰊓"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 11 }
+                                        width: 24
+                                        height: 24
+                                        radius: Config.cornerRadius
+                                        color: expM.containsMouse ? Theme.alpha(Theme.foreground, 0.10) : "transparent"
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: wCard.isExp ? "󰊔" : "󰊓"
+                                            color: expM.containsMouse ? Theme.foreground : Theme.on_surface_variant
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 12
+                                        }
+
                                         MouseArea {
-                                            id: expM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            id: expM
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
                                             onClicked: {
                                                 const def = Config.defaultWidgetConfig(wCard.modelData.id);
                                                 const nextE = !wCard.isExp;
@@ -474,10 +768,159 @@ Item {
                                     wrapMode: Text.Wrap
                                     maximumLineCount: 2
                                     elide: Text.ElideRight
-                                    color: Theme.on_surface_variant
-                                    font.family: Theme.fontFamily; font.pixelSize: 10
+                                    color: Theme.alpha(Theme.on_surface_variant, 0.88)
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 10
                                 }
                             }
+                        }
+                    }
+                }
+
+                // ---- Folders 2-Column Grid (Folders tab, Active tab, or matching search)
+                ColumnLayout {
+                    visible: view.filteredFolders.length > 0
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        visible: view.activeCategory !== "Folders"
+                        text: "PINNED FOLDERS"
+                        color: Theme.on_surface_variant
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                        font.bold: true
+                        font.letterSpacing: 0.6
+                    }
+
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 2
+                        columnSpacing: 10
+                        rowSpacing: 8
+
+                        Repeater {
+                            model: view.filteredFolders
+                            delegate: Rectangle {
+                                id: fCard
+                                required property var modelData
+                                readonly property bool isOn: !!modelData.enabled
+
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                implicitHeight: 54
+                                radius: Config.cornerRadius
+                                color: isOn ? Theme.alpha(Theme.surface_variant, 0.68) : Theme.alpha(Theme.surface_variant, 0.28)
+                                border.width: 1
+                                border.color: isOn ? Theme.alpha(Theme.primary, 0.40) : Theme.outline_variant
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    spacing: 8
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 30
+                                        Layout.preferredHeight: 30
+                                        radius: Config.cornerRadius
+                                        color: fCard.isOn ? Theme.alpha(Theme.primary, 0.16) : Theme.alpha(Theme.foreground, 0.05)
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: String(fCard.modelData.icon || "󰉋")
+                                            color: fCard.isOn ? Theme.primary : Theme.on_surface_variant
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 15
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 1
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: String(fCard.modelData.label || "Folder")
+                                            color: Theme.foreground
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.fontSizeSmall
+                                            font.bold: true
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: Config.tildePath(fCard.modelData.path)
+                                            color: Theme.on_surface_variant
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 9
+                                            elide: Text.ElideMiddle
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        width: 24; height: 24; radius: Config.cornerRadius
+                                        color: fPenM.containsMouse ? Theme.alpha(Theme.primary, 0.20) : "transparent"
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰏫"
+                                            color: fPenM.containsMouse ? Theme.primary : Theme.on_surface_variant
+                                            font.family: Theme.fontFamily; font.pixelSize: 12
+                                        }
+                                        MouseArea {
+                                            id: fPenM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: view.openFolderSettings(fCard.modelData.id)
+                                        }
+                                    }
+
+                                    ToggleSwitch {
+                                        checked: fCard.isOn
+                                        onToggled: Config.updateDesktopFolder(fCard.modelData.id, { enabled: !fCard.isOn })
+                                    }
+
+                                    Rectangle {
+                                        width: 22; height: 22; radius: Config.cornerRadius
+                                        color: fDelM.containsMouse ? Theme.alpha(Theme.error, 0.20) : "transparent"
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰆴"
+                                            color: fDelM.containsMouse ? Theme.error : Theme.outline
+                                            font.family: Theme.fontFamily; font.pixelSize: 12
+                                        }
+                                        MouseArea {
+                                            id: fDelM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: Config.removeDesktopFolder(fCard.modelData.id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Calm empty state
+                Item {
+                    visible: view.filteredWidgets.length === 0 && view.filteredFolders.length === 0
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 160
+
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: view.activeCategory === "Folders" ? "󰉋" : "󰕮"
+                            color: Theme.outline
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 28
+                        }
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: view.activeCategory === "Active"
+                                  ? "No widgets or folders enabled"
+                                  : (view.activeCategory === "Folders" ? "No desktop folders pinned" : "No matching widgets")
+                            color: Theme.on_surface_variant
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontSizeSmall
                         }
                     }
                 }
@@ -489,8 +932,10 @@ Item {
             visible: view.isEditing
             Layout.fillWidth: true
             Layout.fillHeight: true
-            color: Theme.alpha(Theme.surface_variant, 0.55)
-            border.width: 1; border.color: Theme.outline_variant
+            radius: Config.cornerRadius
+            color: Theme.alpha(Theme.surface_variant, 0.45)
+            border.width: 1
+            border.color: Theme.outline_variant
 
             ColumnLayout {
                 anchors.fill: parent
@@ -498,14 +943,35 @@ Item {
                 spacing: 12
 
                 RowLayout {
-                    Layout.fillWidth: true; spacing: 10
+                    Layout.fillWidth: true
+                    spacing: 10
+
                     Rectangle {
-                        width: backLbl.implicitWidth + 14; height: 26
-                        color: backM.containsMouse ? Theme.alpha(Theme.primary, 0.2) : Theme.surface
-                        border.width: 1; border.color: Theme.outline_variant
-                        Text { id: backLbl; anchors.centerIn: parent; text: "󰁍 Back"; color: Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 11; font.bold: true }
-                        MouseArea { id: backM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: view.closeEditor() }
+                        width: backLbl.implicitWidth + 16
+                        height: 26
+                        radius: Config.cornerRadius
+                        color: backM.containsMouse ? Theme.alpha(Theme.primary, 0.18) : Theme.surface
+                        border.width: 1
+                        border.color: Theme.outline_variant
+
+                        Text {
+                            id: backLbl
+                            anchors.centerIn: parent
+                            text: "󰁍 Back"
+                            color: Theme.primary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
+                        MouseArea {
+                            id: backM
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: view.closeEditor()
+                        }
                     }
+
                     Text {
                         Layout.fillWidth: true
                         text: {
@@ -513,7 +979,10 @@ Item {
                             const meta = Catalog.byId(view.editingTarget);
                             return meta ? (meta.name + " Settings") : "Widget Settings";
                         }
-                        color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeLarge; font.bold: true
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSizeLarge
+                        font.bold: true
                     }
                 }
 
@@ -527,11 +996,11 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true; spacing: 8
                         Rectangle {
-                            Layout.fillWidth: true; height: 32; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant
+                            Layout.fillWidth: true; height: 32; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant
                             TextInput { id: wCityIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; selectByMouse: true }
                         }
                         Rectangle {
-                            width: 72; height: 32; color: Theme.primary
+                            width: 72; height: 32; radius: Config.cornerRadius; color: Theme.primary
                             Text { anchors.centerIn: parent; text: "Save"; color: Theme.on_primary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true }
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { Config.set("desktopWeatherCity", wCityIn.text.trim()); Notify.status("Weather location saved"); } }
                         }
@@ -540,12 +1009,12 @@ Item {
                         spacing: 8
                         Text { text: "Temperature units:"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall }
                         Rectangle {
-                            width: 48; height: 28; color: Config.desktopWeatherUnits === "c" ? Theme.primary : Theme.surface; border.width: 1; border.color: Theme.outline_variant
+                            width: 48; height: 28; radius: Config.cornerRadius; color: Config.desktopWeatherUnits === "c" ? Theme.primary : Theme.surface; border.width: 1; border.color: Theme.outline_variant
                             Text { anchors.centerIn: parent; text: "°C"; color: Config.desktopWeatherUnits === "c" ? Theme.on_primary : Theme.foreground; font.bold: true }
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Config.set("desktopWeatherUnits", "c") }
                         }
                         Rectangle {
-                            width: 48; height: 28; color: Config.desktopWeatherUnits === "f" ? Theme.primary : Theme.surface; border.width: 1; border.color: Theme.outline_variant
+                            width: 48; height: 28; radius: Config.cornerRadius; color: Config.desktopWeatherUnits === "f" ? Theme.primary : Theme.surface; border.width: 1; border.color: Theme.outline_variant
                             Text { anchors.centerIn: parent; text: "°F"; color: Config.desktopWeatherUnits === "f" ? Theme.on_primary : Theme.foreground; font.bold: true }
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Config.set("desktopWeatherUnits", "f") }
                         }
@@ -562,21 +1031,21 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 4
                             Text { text: "Focus"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10 }
-                            Rectangle { Layout.fillWidth: true; height: 32; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: pFocusIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily } }
+                            Rectangle { Layout.fillWidth: true; height: 32; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: pFocusIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily } }
                         }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 4
                             Text { text: "Short Break"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10 }
-                            Rectangle { Layout.fillWidth: true; height: 32; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: pShortIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily } }
+                            Rectangle { Layout.fillWidth: true; height: 32; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: pShortIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily } }
                         }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 4
                             Text { text: "Long Break"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10 }
-                            Rectangle { Layout.fillWidth: true; height: 32; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: pLongIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily } }
+                            Rectangle { Layout.fillWidth: true; height: 32; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: pLongIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily } }
                         }
                     }
                     Rectangle {
-                        width: 110; height: 30; color: Theme.primary
+                        width: 110; height: 30; radius: Config.cornerRadius; color: Theme.primary
                         Text { anchors.centerIn: parent; text: "Save Durations"; color: Theme.on_primary; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
                         MouseArea {
                             anchors.fill: parent; cursorShape: Qt.PointingHandCursor
@@ -598,11 +1067,11 @@ Item {
                     Layout.fillWidth: true; spacing: 10
                     Text { text: "Habit names (comma-separated, up to 6)"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall }
                     Rectangle {
-                        Layout.fillWidth: true; height: 34; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant
+                        Layout.fillWidth: true; height: 34; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant
                         TextInput { id: habitsIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; selectByMouse: true }
                     }
                     Rectangle {
-                        width: 100; height: 30; color: Theme.primary
+                        width: 100; height: 30; radius: Config.cornerRadius; color: Theme.primary
                         Text { anchors.centerIn: parent; text: "Save Habits"; color: Theme.on_primary; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
                         MouseArea {
                             anchors.fill: parent; cursorShape: Qt.PointingHandCursor
@@ -624,10 +1093,10 @@ Item {
                     Text { text: "Event Title & Target Date (YYYY-MM-DD)"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall }
                     RowLayout {
                         Layout.fillWidth: true; spacing: 8
-                        Rectangle { Layout.fillWidth: true; height: 32; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: cdLabelIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; selectByMouse: true } }
-                        Rectangle { Layout.preferredWidth: 130; height: 32; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: cdDateIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; selectByMouse: true } }
+                        Rectangle { Layout.fillWidth: true; height: 32; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: cdLabelIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; selectByMouse: true } }
+                        Rectangle { Layout.preferredWidth: 130; height: 32; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: cdDateIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; selectByMouse: true } }
                         Rectangle {
-                            width: 72; height: 32; color: Theme.primary
+                            width: 72; height: 32; radius: Config.cornerRadius; color: Theme.primary
                             Text { anchors.centerIn: parent; text: "Save"; color: Theme.on_primary; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
                             MouseArea {
                                 anchors.fill: parent; cursorShape: Qt.PointingHandCursor
@@ -649,9 +1118,9 @@ Item {
                     Text { text: "Local Git Repository Path"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall }
                     RowLayout {
                         Layout.fillWidth: true; spacing: 8
-                        Rectangle { Layout.fillWidth: true; height: 32; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: gitRepoIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; selectByMouse: true } }
+                        Rectangle { Layout.fillWidth: true; height: 32; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: gitRepoIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; selectByMouse: true } }
                         Rectangle {
-                            width: 72; height: 32; color: Theme.primary
+                            width: 72; height: 32; radius: Config.cornerRadius; color: Theme.primary
                             Text { anchors.centerIn: parent; text: "Save"; color: Theme.on_primary; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { Config.setWidgetData("git_repo", gitRepoIn.text.trim()); Notify.status("Git repo path updated"); } }
                         }
@@ -665,9 +1134,9 @@ Item {
                     Text { text: "Daily Hydration Goal (number of 250ml glasses)"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall }
                     RowLayout {
                         spacing: 8
-                        Rectangle { Layout.preferredWidth: 100; height: 32; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: waterGoalIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; selectByMouse: true } }
+                        Rectangle { Layout.preferredWidth: 100; height: 32; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: waterGoalIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; selectByMouse: true } }
                         Rectangle {
-                            width: 72; height: 32; color: Theme.primary
+                            width: 72; height: 32; radius: Config.cornerRadius; color: Theme.primary
                             Text { anchors.centerIn: parent; text: "Save"; color: Theme.on_primary; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { Config.setWidgetData("water_goal", Math.max(1, Math.min(20, parseInt(waterGoalIn.text) || 8))); Notify.status("Hydration goal updated"); } }
                         }
@@ -684,10 +1153,10 @@ Item {
 
                     RowLayout {
                         Layout.fillWidth: true; spacing: 8
-                        Rectangle { Layout.preferredWidth: 180; height: 30; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: fLabelIn; anchors.fill: parent; anchors.margins: 6; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; selectByMouse: true } }
-                        Rectangle { Layout.fillWidth: true; height: 30; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: fPathIn; anchors.fill: parent; anchors.margins: 6; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; selectByMouse: true } }
+                        Rectangle { Layout.preferredWidth: 180; height: 30; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: fLabelIn; anchors.fill: parent; anchors.margins: 6; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; selectByMouse: true } }
+                        Rectangle { Layout.fillWidth: true; height: 30; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: fPathIn; anchors.fill: parent; anchors.margins: 6; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; selectByMouse: true } }
                         Rectangle {
-                            width: 64; height: 30; color: Theme.primary
+                            width: 64; height: 30; radius: Config.cornerRadius; color: Theme.primary
                             Text { anchors.centerIn: parent; text: "Save"; color: Theme.on_primary; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
                             MouseArea {
                                 anchors.fill: parent; cursorShape: Qt.PointingHandCursor
@@ -712,7 +1181,7 @@ Item {
                             delegate: Rectangle {
                                 required property var modelData
                                 readonly property bool sel: !!folderSettingsBox.folderObj && folderSettingsBox.folderObj.icon === modelData.glyph
-                                Layout.fillWidth: true; height: 36
+                                Layout.fillWidth: true; height: 36; radius: Config.cornerRadius
                                 color: sel ? Theme.alpha(Theme.primary, 0.25) : Theme.surface
                                 border.width: 1; border.color: sel ? Theme.primary : Theme.outline_variant
                                 Text { anchors.centerIn: parent; text: parent.modelData.glyph; color: parent.sel ? Theme.primary : Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 18 }
@@ -726,22 +1195,15 @@ Item {
 
                     Text { text: "Choose Folder Accent Color"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
                     RowLayout {
-                        spacing: 10
+                        spacing: 8
                         Repeater {
                             model: Catalog.FOLDER_COLORS
                             delegate: Rectangle {
                                 required property string modelData
-                                readonly property color cVal: {
-                                    if (modelData === "secondary") return Theme.secondary;
-                                    if (modelData === "warning") return Theme.warning;
-                                    if (modelData === "success") return Theme.success;
-                                    if (modelData === "color6") return Theme.color6;
-                                    if (modelData === "error") return Theme.error;
-                                    if (modelData === "foreground") return Theme.foreground;
-                                    return Theme.primary;
-                                }
-                                readonly property bool sel: !!folderSettingsBox.folderObj && folderSettingsBox.folderObj.colorKey === modelData
-                                width: 26; height: 26; radius: 13
+                                readonly property color cVal: Catalog.resolveFolderColor(modelData)
+                                readonly property bool sel: !!folderSettingsBox.folderObj
+                                    && Catalog.resolveFolderColor(folderSettingsBox.folderObj.colorKey).toLowerCase() === modelData.toLowerCase()
+                                width: 26; height: 26; radius: Config.cornerRadius
                                 color: cVal
                                 border.width: sel ? 2 : 1; border.color: sel ? Theme.foreground : Theme.outline_variant
                                 MouseArea {
@@ -753,7 +1215,185 @@ Item {
                     }
                 }
 
-                Item { Layout.fillHeight: true }
+                // 8. Generic Schema-Driven Widget Settings Editor
+                Flickable {
+                    visible: view.editingSchema.length > 0
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    contentWidth: width
+                    contentHeight: schemaCol.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    ColumnLayout {
+                        id: schemaCol
+                        width: parent.width
+                        spacing: 12
+
+                        Repeater {
+                            model: view.editingSchema
+                            delegate: ColumnLayout {
+                                id: sField
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    visible: sField.modelData.type === "toggle"
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: sField.modelData.label
+                                        color: Theme.foreground
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.fontSizeSmall
+                                    }
+
+                                    ToggleSwitch {
+                                        checked: !!(view.schemaDraft && view.schemaDraft.hasOwnProperty(sField.modelData.key)
+                                                    ? view.schemaDraft[sField.modelData.key]
+                                                    : sField.modelData.fallback)
+                                        onToggled: view.updateSchemaField(sField.modelData.key, !checked, true)
+                                    }
+                                }
+
+                                Text {
+                                    visible: sField.modelData.type !== "toggle"
+                                    text: sField.modelData.label
+                                    color: Theme.on_surface_variant
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.fontSizeSmall
+                                }
+
+                                Rectangle {
+                                    visible: sField.modelData.type === "text" || sField.modelData.type === "number"
+                                    Layout.fillWidth: true
+                                    height: 32
+                                    radius: Config.cornerRadius
+                                    color: Theme.surface
+                                    border.width: 1
+                                    border.color: sfInput.activeFocus ? Theme.primary : Theme.outline_variant
+
+                                    TextInput {
+                                        id: sfInput
+                                        anchors.fill: parent
+                                        anchors.margins: 8
+                                        verticalAlignment: Text.AlignVCenter
+                                        color: Theme.foreground
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.fontSize
+                                        selectByMouse: true
+                                        clip: true
+                                        text: String(view.schemaDraft && view.schemaDraft.hasOwnProperty(sField.modelData.key)
+                                                     ? view.schemaDraft[sField.modelData.key]
+                                                     : (sField.modelData.fallback !== undefined ? sField.modelData.fallback : ""))
+                                        onTextEdited: view.updateSchemaField(sField.modelData.key, text, false)
+                                        onAccepted: view.saveSchemaDraft(true)
+                                    }
+                                }
+
+                                Flow {
+                                    visible: sField.modelData.type === "choice"
+                                    Layout.fillWidth: true
+                                    spacing: 6
+
+                                    Repeater {
+                                        model: Array.isArray(sField.modelData.choices) ? sField.modelData.choices : []
+                                        delegate: Rectangle {
+                                            id: chBtn
+                                            required property string modelData
+                                            readonly property bool sel: String(view.schemaDraft && view.schemaDraft.hasOwnProperty(sField.modelData.key)
+                                                                               ? view.schemaDraft[sField.modelData.key]
+                                                                               : sField.modelData.fallback) === modelData
+                                            height: 28
+                                            width: chLbl.implicitWidth + 18
+                                            radius: Config.cornerRadius
+                                            color: sel ? Theme.primary : Theme.surface
+                                            border.width: 1
+                                            border.color: sel ? Theme.primary : Theme.outline_variant
+
+                                            Text {
+                                                id: chLbl
+                                                anchors.centerIn: parent
+                                                text: chBtn.modelData
+                                                color: chBtn.sel ? Theme.on_primary : Theme.foreground
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 10
+                                                font.bold: chBtn.sel
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: view.updateSchemaField(sField.modelData.key, chBtn.modelData, true)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Rectangle {
+                                width: 112
+                                height: 32
+                                radius: Config.cornerRadius
+                                color: saveSchemaM.containsMouse ? Qt.lighter(Theme.primary, 1.1) : Theme.primary
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Save Settings"
+                                    color: Theme.on_primary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
+                                MouseArea {
+                                    id: saveSchemaM
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: view.saveSchemaDraft(true)
+                                }
+                            }
+
+                            Rectangle {
+                                width: 96
+                                height: 32
+                                radius: Config.cornerRadius
+                                color: defSchemaM.containsMouse ? Theme.surface_variant : Theme.surface
+                                border.width: 1
+                                border.color: Theme.outline_variant
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Defaults"
+                                    color: Theme.on_surface_variant
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 10
+                                }
+                                MouseArea {
+                                    id: defSchemaM
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        const defs = {};
+                                        for (let i = 0; i < view.editingSchema.length; i++) {
+                                            defs[view.editingSchema[i].key] = view.editingSchema[i].fallback;
+                                        }
+                                        view.schemaDraft = defs;
+                                        view.saveSchemaDraft(true);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item { Layout.fillHeight: true; visible: view.editingSchema.length === 0 }
             }
         }
     }

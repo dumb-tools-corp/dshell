@@ -19,11 +19,19 @@ Singleton {
     readonly property int moduleRadius: 0
     readonly property int popupRadius: Config.cornerRadius
 
-    // Theme mode tracked from ~/.config/hypr/theme-mode written by update_theme.
+    // Theme mode tracked from ~/.config/theme/state/mode (symlinked at ~/.config/hypr/theme-mode).
     readonly property string updateThemeBin: Quickshell.env("HOME") + "/.local/bin/update_theme"
-    readonly property string themeModePath: Quickshell.env("HOME") + "/.config/hypr/theme-mode"
+    readonly property string themeModePath: Quickshell.env("HOME") + "/.config/theme/state/mode"
     property string mode: "dark"
     readonly property bool isDark: mode !== "light"
+
+    // Live smart-contrast telemetry updated by Bar when transparent mode is active
+    property var barSmartState: ({
+        active: false,
+        leftLight: false, leftScore: 0.0,
+        centerLight: false, centerScore: 0.0,
+        rightLight: false, rightScore: 0.0
+    })
 
     // Defaults mirror palette.json so there is no flash of another theme at startup.
     property color background: "#050505"

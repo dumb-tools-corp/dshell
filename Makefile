@@ -1,23 +1,26 @@
 # Native helpers used by the shell. `make install` puts them in ~/.local/bin.
-#   update_theme  - wallpaper-derived palette generator (writes palette.json, applies GTK/Hyprland colours)
-#   prgnotifier   - volume / brightness / mic notifier (talks to SwayNC)
-# update_theme needs stb_image.h (Arch: `pacman -S stb`).
-PREFIX ?= $(HOME)/.local
-CC     ?= cc
-CFLAGS ?= -O2 -Wall -Wextra
+#   prgnotifier   - volume / brightness / mic notifier (local C helper)
+#   update_theme  - centralised in ~/.config/theme (delegated below)
+PREFIX    ?= $(HOME)/.local
+THEME_DIR ?= $(HOME)/.config/theme
+CC        ?= cc
+CFLAGS    ?= -O2 -Wall -Wextra
 
-TOOLS := update_theme prgnotifier
+LOCAL_TOOLS := prgnotifier
 
-all: $(addprefix build/,$(TOOLS))
+all: $(addprefix build/,$(LOCAL_TOOLS))
+	@if [ -f "$(THEME_DIR)/Makefile" ]; then $(MAKE) -C "$(THEME_DIR)" all; fi
 
 build/%: scripts/%.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ $< -lm
 
-install: all
-	@for t in $(TOOLS); do install -Dm755 build/$$t $(PREFIX)/bin/$$t; done
+install: $(addprefix build/,$(LOCAL_TOOLS))
+	@for t in $(LOCAL_TOOLS); do install -Dm755 build/$$t $(PREFIX)/bin/$$t; done
+	@if [ -f "$(THEME_DIR)/Makefile" ]; then $(MAKE) -C "$(THEME_DIR)" PREFIX="$(PREFIX)" install; fi
 
 clean:
 	rm -rf build
+	@if [ -f "$(THEME_DIR)/Makefile" ]; then $(MAKE) -C "$(THEME_DIR)" clean; fi
 
 .PHONY: all install clean

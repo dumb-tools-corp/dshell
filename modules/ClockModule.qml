@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import ".."
@@ -9,13 +8,17 @@ Rectangle {
 
     property var parentBar: null
     property string popupName: "calendar"
+    property color fgColor: Theme.foreground
+    property color hoverColor: Theme.alpha(Theme.foreground, 0.08)
+    property bool textHalo: false
+    property color haloColor: "transparent"
 
     readonly property bool isHovered: hoverHandler.hovered && (!parentBar || parentBar.pointerInsideBar)
-    readonly property bool isActive: !!parentBar && parentBar.activePopup === popupName
+    readonly property bool isActive: !!parentBar && (parentBar.activePopup === popupName || parentBar.activePopup === "clockformat")
 
     height: Theme.barHeight
     width: clockText.implicitWidth + 22
-    color: (isHovered || isActive) ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
+    color: (isHovered || isActive) ? root.hoverColor : "transparent"
     radius: Theme.moduleRadius
 
     Process {
@@ -29,7 +32,9 @@ Rectangle {
     }
 
     readonly property var dayNames: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    readonly property var shortDayNames: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     readonly property var monthNames: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    readonly property var shortMonthNames: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     function ordinal(day) {
         const mod100 = day % 100;
@@ -51,6 +56,8 @@ Rectangle {
 
         if (Config.clockFormat === "long")
             return weekday + ", " + root.ordinal(now.getDate()) + " " + root.monthNames[now.getMonth()] + ", " + time;
+        if (Config.clockFormat === "short")
+            return root.shortDayNames[now.getDay()] + ", " + now.getDate() + " " + root.shortMonthNames[now.getMonth()] + " · " + time;
         if (Config.clockFormat === "time")
             return time;
         return weekday + " " + time;
@@ -63,31 +70,10 @@ Rectangle {
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize
         font.bold: true
-        color: Theme.foreground
-    }
-
-    Menu {
-        id: formatMenu
-        title: "Date and time format"
-
-        MenuItem {
-            text: "Current  ·  Sunday 00:31"
-            checkable: true
-            checked: Config.clockFormat === "weekday"
-            onTriggered: Config.set("clockFormat", "weekday")
-        }
-        MenuItem {
-            text: "Long  ·  Sunday, 12th November, 00:31"
-            checkable: true
-            checked: Config.clockFormat === "long"
-            onTriggered: Config.set("clockFormat", "long")
-        }
-        MenuItem {
-            text: "Time only  ·  00:31"
-            checkable: true
-            checked: Config.clockFormat === "time"
-            onTriggered: Config.set("clockFormat", "time")
-        }
+        color: root.fgColor
+        style: root.textHalo ? Text.Outline : Text.Normal
+        styleColor: root.haloColor
+        Behavior on color { ColorAnimation { duration: 200 } }
     }
 
     HoverHandler {
@@ -102,9 +88,10 @@ Rectangle {
         acceptedButtons: Qt.LeftButton | Qt.RightButton
 
         onClicked: (mouse) => {
+            if (!parentBar) return;
             if (mouse.button === Qt.RightButton) {
-                formatMenu.popup();
-            } else if (parentBar) {
+                parentBar.activePopup = (parentBar.activePopup === "clockformat" ? "" : "clockformat");
+            } else {
                 parentBar.activePopup = (parentBar.activePopup === root.popupName ? "" : root.popupName);
             }
         }

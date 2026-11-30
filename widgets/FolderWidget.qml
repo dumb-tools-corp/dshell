@@ -16,7 +16,7 @@ Item {
     property string rootPath: Config.homeDir + "/Desktop"
     property string folderLabel: "Desktop"
     property string folderIcon: "󰉋"
-    property string folderColorKey: "primary"
+    property string folderColorKey: "#4A90E2"
 
     property real boundsWidth: parent ? parent.width : 1920
     property real boundsHeight: parent ? parent.height : 1080
@@ -31,27 +31,28 @@ Item {
     property bool dragging: false
     property bool resizing: false
     property bool customizerOpen: false
+    property var snapCallback: null
 
     signal activated()
     signal closeRequested()
     signal geometryCommitted(real gx, real gy, real gw, real gh, bool gExpanded)
+    signal dragEnded()
 
     width: 96
     height: 102
 
-    readonly property color accentColor: {
-        if (folderColorKey === "secondary") return Theme.secondary;
-        if (folderColorKey === "warning") return Theme.warning;
-        if (folderColorKey === "success") return Theme.success;
-        if (folderColorKey === "color6") return Theme.color6;
-        if (folderColorKey === "error") return Theme.error;
-        if (folderColorKey === "foreground") return Theme.foreground;
-        return Theme.primary;
-    }
+    // Wallpaper-independent fixed folder color (legacy theme keys auto-map to stable hex).
+    readonly property color accentColor: Catalog.resolveFolderColor(folderColorKey)
+    readonly property color glyphOnFolder: (accentColor.r * 0.299 + accentColor.g * 0.587 + accentColor.b * 0.114) > 0.65
+        ? "#111318"
+        : "#FFFFFF"
 
     function clampPosition(nx, ny, nw, nh) {
-        const bw = Math.max(400, root.boundsWidth || 1920);
-        const bh = Math.max(300, root.boundsHeight || 1080);
+        if (!root.boundsWidth || root.boundsWidth < 200 || !root.boundsHeight || root.boundsHeight < 200) {
+            return { x: Math.round(Number(nx) || 0), y: Math.round(Number(ny) || 0) };
+        }
+        const bw = root.boundsWidth;
+        const bh = root.boundsHeight;
         const cx = Math.max(root.edgeMargin, Math.min(nx, bw - nw - root.edgeMargin));
         const cy = Math.max(root.topSafeMargin, Math.min(ny, bh - nh - root.edgeMargin));
         return { x: Math.round(cx), y: Math.round(cy) };
@@ -66,18 +67,16 @@ Item {
         ]);
     }
 
-    // Hover / selection highlight tile
+    // Hover / selection highlight tile (transparent background so folder text never gets a backdrop)
     Rectangle {
         id: tileBg
         anchors.fill: parent
-        radius: Math.max(6, Theme.popupRadius)
-        color: (iconHover.hovered || root.dragging || root.customizerOpen)
-            ? Theme.alpha(Theme.surface, 0.72)
-            : "transparent"
+        radius: Config.cornerRadius
+        color: "transparent"
         border.width: (iconHover.hovered || root.dragging || root.customizerOpen) ? 1 : 0
         border.color: root.dragging || root.customizerOpen ? root.accentColor : Theme.alpha(Theme.outline, 0.75)
 
-        Behavior on color { ColorAnimation { duration: 110 } }
+        Behavior on border.color { ColorAnimation { duration: 110 } }
 
         Column {
             anchors.centerIn: parent
@@ -96,7 +95,7 @@ Item {
                     y: 2
                     width: 24
                     height: 11
-                    radius: 3
+                    radius: Config.cornerRadius
                     color: Qt.darker(root.accentColor, 1.32)
                 }
 
@@ -106,7 +105,7 @@ Item {
                     y: 8
                     width: 56
                     height: 38
-                    radius: 5
+                    radius: Config.cornerRadius
                     color: Qt.darker(root.accentColor, 1.25)
                 }
 
@@ -116,8 +115,8 @@ Item {
                     y: 11
                     width: 46
                     height: 4
-                    radius: 1
-                    color: Theme.alpha(Theme.on_primary, 0.45)
+                    radius: Config.cornerRadius
+                    color: Qt.rgba(root.glyphOnFolder.r, root.glyphOnFolder.g, root.glyphOnFolder.b, 0.45)
                 }
 
                 // Front folder body
@@ -126,10 +125,10 @@ Item {
                     y: 14
                     width: 56
                     height: 34
-                    radius: 5
+                    radius: Config.cornerRadius
                     color: root.accentColor
                     border.width: 1
-                    border.color: Theme.alpha(Theme.on_primary, 0.22)
+                    border.color: Qt.rgba(root.glyphOnFolder.r, root.glyphOnFolder.g, root.glyphOnFolder.b, 0.22)
 
                     // Top sheen accent
                     Rectangle {
@@ -138,41 +137,35 @@ Item {
                         anchors.right: parent.right
                         anchors.margins: 1
                         height: 2
-                        radius: 1
-                        color: Theme.alpha(Theme.on_primary, 0.25)
+                        radius: Config.cornerRadius
+                        color: Qt.rgba(root.glyphOnFolder.r, root.glyphOnFolder.g, root.glyphOnFolder.b, 0.25)
                     }
 
                     // Customizable icon glyph embedded on the folder face
                     Text {
                         anchors.centerIn: parent
                         text: root.folderIcon
-                        color: Theme.on_primary
+                        color: root.glyphOnFolder
                         font.family: Theme.fontFamily
                         font.pixelSize: 20
                     }
                 }
             }
 
-            // Readable label pill over any wallpaper
-            Rectangle {
+            // Clean desktop label directly on the wallpaper (no background box)
+            Text {
+                id: labelText
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(parent.width, labelText.implicitWidth + 10)
-                height: labelText.implicitHeight + 4
-                radius: 3
-                color: Theme.alpha(Theme.background, iconHover.hovered ? 0.55 : 0.42)
-
-                Text {
-                    id: labelText
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width - 6, implicitWidth)
-                    text: root.folderLabel
-                    elide: Text.ElideRight
-                    horizontalAlignment: Text.AlignHCenter
-                    color: Theme.foreground
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSizeSmall
-                    font.bold: true
-                }
+                width: parent.width
+                text: root.folderLabel
+                elide: Text.ElideRight
+                horizontalAlignment: Text.AlignHCenter
+                color: Theme.foreground
+                style: Text.Raised
+                styleColor: Qt.rgba(0, 0, 0, 0.55)
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSmall
+                font.bold: true
             }
         }
     }
@@ -218,7 +211,16 @@ Item {
                 root.dragging = true;
             }
             if (moved) {
-                const c = root.clampPosition(startX + dx, startY + dy, root.width, root.height);
+                let tx = startX + dx;
+                let ty = startY + dy;
+                if (!(mouse.modifiers & Qt.AltModifier) && Config.desktopGridSnap && typeof root.snapCallback === "function") {
+                    const snapped = root.snapCallback(root, tx, ty, root.width, root.height);
+                    if (snapped) {
+                        tx = snapped.x;
+                        ty = snapped.y;
+                    }
+                }
+                const c = root.clampPosition(tx, ty, root.width, root.height);
                 root.x = c.x;
                 root.y = c.y;
             }
@@ -228,6 +230,7 @@ Item {
             if (mouse.button !== Qt.LeftButton) return;
             if (moved) {
                 root.dragging = false;
+                root.dragEnded();
                 root.geometryCommitted(root.x, root.y, root.width, root.height, false);
             } else {
                 root.openInFileManager();
@@ -244,7 +247,7 @@ Item {
         height: popCol.implicitHeight + 16
         x: (root.x + root.width + width + 16 > root.boundsWidth) ? (-width - 8) : (root.width + 8)
         y: Math.max(-root.y + root.topSafeMargin, Math.min(0, root.boundsHeight - root.y - height - 12))
-        radius: Math.max(4, Theme.popupRadius)
+        radius: Config.cornerRadius
         color: Theme.surface
         border.width: 1
         border.color: Theme.outline_variant
@@ -287,7 +290,7 @@ Item {
                         readonly property bool sel: root.folderIcon === modelData.glyph
                         Layout.fillWidth: true
                         height: 30
-                        radius: 3
+                        radius: Config.cornerRadius
                         color: sel ? Theme.alpha(root.accentColor, 0.25) : Theme.alpha(Theme.surface_variant, 0.7)
                         border.width: 1
                         border.color: sel ? root.accentColor : Theme.outline_variant
@@ -310,25 +313,17 @@ Item {
                 }
             }
 
-            // Color accent row
+            // Color accent row (fixed wallpaper-independent colors)
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: 5
                 Repeater {
                     model: Catalog.FOLDER_COLORS
                     delegate: Rectangle {
                         required property string modelData
-                        readonly property color cVal: {
-                            if (modelData === "secondary") return Theme.secondary;
-                            if (modelData === "warning") return Theme.warning;
-                            if (modelData === "success") return Theme.success;
-                            if (modelData === "color6") return Theme.color6;
-                            if (modelData === "error") return Theme.error;
-                            if (modelData === "foreground") return Theme.foreground;
-                            return Theme.primary;
-                        }
-                        readonly property bool sel: root.folderColorKey === modelData
-                        width: 20; height: 20; radius: 10
+                        readonly property color cVal: Catalog.resolveFolderColor(modelData)
+                        readonly property bool sel: Catalog.resolveFolderColor(root.folderColorKey).toLowerCase() === modelData.toLowerCase()
+                        width: 19; height: 19; radius: Config.cornerRadius
                         color: cVal
                         border.width: sel ? 2 : 1
                         border.color: sel ? Theme.foreground : Theme.outline_variant
@@ -346,7 +341,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 6
                 Rectangle {
-                    Layout.fillWidth: true; height: 24; radius: 3
+                    Layout.fillWidth: true; height: 24; radius: Config.cornerRadius
                     color: opM.containsMouse ? Theme.alpha(Theme.primary, 0.2) : Theme.surface_variant
                     Text { anchors.centerIn: parent; text: "󰏌 Open"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10 }
                     MouseArea {
@@ -355,7 +350,7 @@ Item {
                     }
                 }
                 Rectangle {
-                    Layout.fillWidth: true; height: 24; radius: 3
+                    Layout.fillWidth: true; height: 24; radius: Config.cornerRadius
                     color: rmM.containsMouse ? Theme.alpha(Theme.error, 0.25) : Theme.surface_variant
                     Text { anchors.centerIn: parent; text: "󰆴 Hide"; color: rmM.containsMouse ? Theme.error : Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10 }
                     MouseArea {

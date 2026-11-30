@@ -28,6 +28,11 @@ WidgetFrame {
     }
 
     readonly property int doneCount: tasks.filter(t => t && t.done).length
+    wantsKeyboardFocus: newTaskInput.activeFocus || taskInputHover.hovered
+
+    function releaseFocus() {
+        newTaskInput.focus = false;
+    }
 
     function persist(next) {
         tasks = next;
@@ -89,6 +94,7 @@ WidgetFrame {
                 Layout.fillWidth: true; height: 26; radius: 3
                 color: Theme.alpha(Theme.surface_variant, 0.75)
                 border.width: 1; border.color: newTaskInput.activeFocus ? Theme.primary : Theme.outline_variant
+                HoverHandler { id: taskInputHover }
                 TextInput {
                     id: newTaskInput
                     anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
@@ -96,6 +102,7 @@ WidgetFrame {
                     color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall
                     selectByMouse: true; clip: true
                     onAccepted: root.addTask()
+                    Keys.onEscapePressed: newTaskInput.focus = false
                     Text {
                         anchors.fill: parent; verticalAlignment: Text.AlignVCenter
                         visible: parent.text.length === 0

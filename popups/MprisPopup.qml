@@ -16,7 +16,12 @@ PopupBase {
 
     Rectangle {
         id: bg
-        anchors.fill: parent
+        width: parent.width
+        height: parent.height
+        y: Math.round((1.0 - root.animProgress) * -8)
+        opacity: root.animProgress
+        scale: 0.98 + 0.02 * root.animProgress
+        transformOrigin: Item.Top
         color: Theme.surface
         border.color: Theme.outline_variant
         border.width: 1
@@ -58,7 +63,7 @@ PopupBase {
                 Rectangle {
                     width: 56
                     height: 56
-                    radius: 4
+                    radius: Config.cornerRadius
                     color: Theme.surface_variant
                     clip: true
 
@@ -118,14 +123,14 @@ PopupBase {
             Rectangle {
                 Layout.fillWidth: true
                 height: 4
-                radius: 2
+                radius: Config.cornerRadius
                 color: Theme.surface_variant
                 visible: !!root.player && root.player.lengthSupported && root.player.length > 0
 
                 Rectangle {
                     width: (root.player && root.player.length > 0) ? Math.min(parent.width, parent.width * (root.player.position / root.player.length)) : 0
                     height: parent.height
-                    radius: 2
+                    radius: Config.cornerRadius
                     color: Theme.primary
                 }
             }
@@ -139,7 +144,7 @@ PopupBase {
                 Rectangle {
                     width: 32
                     height: 32
-                    radius: 4
+                    radius: Config.cornerRadius
                     color: prevMouse.containsMouse ? Theme.surface_variant : "transparent"
 
                     Text {
@@ -163,7 +168,7 @@ PopupBase {
                 Rectangle {
                     width: 38
                     height: 38
-                    radius: 19
+                    radius: Config.cornerRadius
                     color: playMouse.containsMouse ? Theme.primary : Theme.surface_variant
                     border.color: Theme.outline
                     border.width: 1
@@ -189,7 +194,7 @@ PopupBase {
                 Rectangle {
                     width: 32
                     height: 32
-                    radius: 4
+                    radius: Config.cornerRadius
                     color: nextMouse.containsMouse ? Theme.surface_variant : "transparent"
 
                     Text {

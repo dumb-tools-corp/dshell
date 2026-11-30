@@ -8,6 +8,11 @@ Rectangle {
 
     property var parentBar: null
     property string popupName: "mpris"
+    property color fgColor: Theme.foreground
+    property color mutedColor: Theme.color7
+    property color hoverColor: Theme.alpha(Theme.foreground, 0.08)
+    property bool textHalo: false
+    property color haloColor: "transparent"
 
     // Find the primary or active player
     readonly property var activePlayer: {
@@ -25,7 +30,7 @@ Rectangle {
     visible: hasMedia
     height: Theme.barHeight
     width: visible ? (contentRow.implicitWidth + 14) : 0
-    color: (isHovered || isActive) ? Theme.alpha(Theme.foreground, 0.08) : "transparent"
+    color: (isHovered || isActive) ? root.hoverColor : "transparent"
     radius: Theme.moduleRadius
 
     Row {
@@ -45,7 +50,10 @@ Rectangle {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSize
             font.bold: true
-            color: (root.activePlayer && root.activePlayer.isPlaying) ? Theme.foreground : Theme.color7
+            color: (root.activePlayer && root.activePlayer.isPlaying) ? root.fgColor : root.mutedColor
+            style: root.textHalo ? Text.Outline : Text.Normal
+            styleColor: root.haloColor
+            Behavior on color { ColorAnimation { duration: 200 } }
         }
 
         // Title text (truncated to 27 chars like waybar)
@@ -65,7 +73,10 @@ Rectangle {
             font.pixelSize: Theme.fontSize
             font.bold: true
             font.italic: root.activePlayer && !root.activePlayer.isPlaying
-            color: (root.activePlayer && root.activePlayer.isPlaying) ? Theme.foreground : Theme.color7
+            color: (root.activePlayer && root.activePlayer.isPlaying) ? root.fgColor : root.mutedColor
+            style: root.textHalo ? Text.Outline : Text.Normal
+            styleColor: root.haloColor
+            Behavior on color { ColorAnimation { duration: 200 } }
         }
     }
 

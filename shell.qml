@@ -4,8 +4,13 @@ import Quickshell.Wayland
 import Quickshell.Io
 import Quickshell.Hyprland
 import "."
-import "./widgets"
+import "services"
+import "bar"
+import "widgets"
+import "launcher"
+import "overlays"
 
+// Entry point for the desktop shell (see docs/ARCHITECTURE.md).
 ShellRoot {
     id: root
     property bool barVisible: true
@@ -81,6 +86,12 @@ ShellRoot {
         function toggle() { root.barVisible = !root.barVisible; }
         function toggleAutoHide() { Config.set("autoHideBar", !Config.autoHideBar); }
         function setAutoHide(enabled: bool) { Config.set("autoHideBar", enabled); }
+        function toggleTransparent() {
+            const next = !Config.barTransparent;
+            Config.set("barTransparent", next);
+            if (next && Config.barOpacity >= 0.85) Config.set("barOpacity", 0.0);
+            else if (!next && Config.barOpacity < 0.5) Config.set("barOpacity", 1.0);
+        }
     }
 
     IpcHandler {
@@ -131,10 +142,36 @@ ShellRoot {
         function openPicker(): void { root.callLauncher("present", ["widgets"]); }
         function toggle(): void { Config.set("desktopWidgetsEnabled", !Config.desktopWidgetsEnabled); }
         function toggleButton(): void { Config.set("showDesktopWidgetsButton", !Config.showDesktopWidgetsButton); }
+        function toggleSnap(): void { Config.set("desktopGridSnap", !Config.desktopGridSnap); }
+        function preset(name: string): void { Config.applyLayoutPreset(name, ""); }
+        function savePreset(name: string): void { Config.saveLayoutPreset(name || "Custom", ""); }
         function reset(): void { Config.resetDesktopLayout(); }
     }
 
-    NotificationDaemon {}
+    IpcHandler {
+        target: "nightlight"
+        function toggle(): void { NightLight.toggle(); }
+        function set(enabled: bool): void { NightLight.setEnabled(enabled); }
+        function temp(k: string): void { NightLight.setTemp(k); }
+    }
+
+    NotificationDaemon {
+        id: notificationDaemon
+        Component.onCompleted: ShellState.notificationDaemon = notificationDaemon
+    }
+
+    BatteryMonitor {
+        notifications: notificationDaemon
+    }
+
+    LockScreen {
+        id: lockScreen
+    }
+
+    PolkitDialog {}
+    WindowSwitcher {}
+    CaptureStudio {}
+    KeybindsOverlay {}
 
     // Desktop layer: widgets sit above the wallpaper and below normal windows.
     Variants {
@@ -149,6 +186,9 @@ ShellRoot {
     Variants {
         id: bars
         model: Quickshell.screens
-        Bar { visible: root.barVisible }
+        Bar {
+            visible: root.barVisible
+            notifications: notificationDaemon
+        }
     }
 }

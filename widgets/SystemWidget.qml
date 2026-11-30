@@ -132,10 +132,12 @@ WidgetFrame {
         const miscLines = sections[3].trim().split("\n");
         if (miscLines[0]) root.loadText = miscLines[0].trim();
         if (miscLines[1]) root.uptimeText = formatUptime(parseFloat(miscLines[1]));
-        if (miscLines[2]) {
+        if (miscLines[2] !== undefined) {
             const rawTemp = parseFloat(miscLines[2]);
             if (!isNaN(rawTemp) && rawTemp > 0) {
                 root.tempC = rawTemp > 1000 ? rawTemp / 1000.0 : rawTemp;
+            } else {
+                root.tempC = -1;
             }
         }
 
@@ -151,12 +153,51 @@ WidgetFrame {
         }
     }
 
+    readonly property string cpuTempSnippet:
+        "t=''; " +
+        "for d in /sys/class/hwmon/hwmon*; do " +
+        "  [ -r \"$d/name\" ] || continue; " +
+        "  case \"$(cat \"$d/name\" 2>/dev/null)\" in " +
+        "    coretemp|k10temp|zenpower|zenergy|cpu_thermal|soc_thermal|cputemp) " +
+        "      for lf in \"$d\"/temp*_label; do " +
+        "        [ -r \"$lf\" ] || continue; " +
+        "        case \"$(cat \"$lf\" 2>/dev/null)\" in " +
+        "          'Package id 0'|Tctl|Tdie|*Package*|*CPU*) " +
+        "            tf=\"${lf%_label}_input\"; " +
+        "            [ -r \"$tf\" ] && t=$(cat \"$tf\" 2>/dev/null) && [ -n \"$t\" ] && [ \"$t\" -gt 0 ] 2>/dev/null && break 2 ;; " +
+        "        esac; " +
+        "      done; " +
+        "      for tf in \"$d\"/temp1_input \"$d\"/temp*_input; do " +
+        "        [ -r \"$tf\" ] && t=$(cat \"$tf\" 2>/dev/null) && [ -n \"$t\" ] && [ \"$t\" -gt 0 ] 2>/dev/null && break 2; " +
+        "      done ;; " +
+        "  esac; " +
+        "done; " +
+        "if [ -z \"$t\" ]; then " +
+        "  for z in /sys/class/thermal/thermal_zone*; do " +
+        "    [ -r \"$z/type\" ] && [ -r \"$z/temp\" ] || continue; " +
+        "    case \"$(cat \"$z/type\" 2>/dev/null)\" in " +
+        "      x86_pkg_temp|TCPU|TCPU_PCI|cpu-thermal|cpu_thermal|coretemp|k10temp|soc_thermal) " +
+        "        t=$(cat \"$z/temp\" 2>/dev/null) && [ -n \"$t\" ] && [ \"$t\" -gt 0 ] 2>/dev/null && break ;; " +
+        "    esac; " +
+        "  done; " +
+        "fi; " +
+        "if [ -z \"$t\" ]; then " +
+        "  for d in /sys/class/hwmon/hwmon*; do " +
+        "    [ -r \"$d/name\" ] || continue; " +
+        "    case \"$(cat \"$d/name\" 2>/dev/null)\" in " +
+        "      acpitz|iwlwifi*|nvme|spd5118|BAT*|ucsi*|ACAD) continue ;; " +
+        "    esac; " +
+        "    [ -r \"$d/temp1_input\" ] && t=$(cat \"$d/temp1_input\" 2>/dev/null) && [ -n \"$t\" ] && [ \"$t\" -gt 0 ] 2>/dev/null && break; " +
+        "  done; " +
+        "fi; " +
+        "printf '%s\\n' \"${t:-0}\""
+
     readonly property string sampleCmd:
         "grep '^cpu' /proc/stat; printf '\\n===SEP===\\n'; " +
         "grep -E '^(MemTotal|MemAvailable):' /proc/meminfo; printf '\\n===SEP===\\n'; " +
         "df -B1 / | tail -n 1; printf '\\n===SEP===\\n'; " +
         "cut -d' ' -f1-3 /proc/loadavg; cut -d' ' -f1 /proc/uptime; " +
-        "(for f in /sys/class/hwmon/hwmon*/temp1_input /sys/class/thermal/thermal_zone0/temp; do [ -r \"$f\" ] && cat \"$f\" && break; done); " +
+        cpuTempSnippet + "; " +
         "printf '\\n===SEP===\\n'; " +
         "ps -eo comm,%cpu,%mem --no-headers --sort=-%cpu | head -n 4"
 

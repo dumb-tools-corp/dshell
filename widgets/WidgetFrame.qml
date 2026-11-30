@@ -17,8 +17,11 @@ Rectangle {
     property int maxHeight: 720
     property int compactWidth: 292
     property int compactHeight: 136
-    property int expandedWidth: 360
+    property int expandedWidth: 380
     property int expandedHeight: 280
+    // Universal expanded dimensions shared by all widgets for a consistent grid
+    readonly property int generalExpandedWidth: 380
+    readonly property int generalExpandedHeight: 280
 
     property real boundsWidth: parent ? parent.width : 1920
     property real boundsHeight: parent ? parent.height : 1080
@@ -28,6 +31,10 @@ Rectangle {
     property bool dragging: false
     property bool resizing: false
     property bool hovered: hoverTracker.hovered
+    property bool wantsKeyboardFocus: false
+    property var snapCallback: null
+
+    function releaseFocus() {}
 
     // Size-awareness properties exposed to child widgets
     readonly property int contentWidth: bodyContainer.width
@@ -43,6 +50,7 @@ Rectangle {
     signal geometryCommitted(real gx, real gy, real gw, real gh, bool gExpanded)
     signal closeRequested()
     signal activated()
+    signal dragEnded()
 
     radius: Theme.popupRadius
     color: Theme.alpha(Theme.surface, hovered || dragging || resizing ? 0.93 : 0.86)
@@ -74,8 +82,8 @@ Rectangle {
     function toggleExpanded() {
         frame.activated();
         const nextExpanded = !frame.expanded;
-        const targetW = nextExpanded ? frame.expandedWidth : frame.compactWidth;
-        const targetH = nextExpanded ? frame.expandedHeight : frame.compactHeight;
+        const targetW = nextExpanded ? frame.generalExpandedWidth : frame.compactWidth;
+        const targetH = nextExpanded ? frame.generalExpandedHeight : frame.compactHeight;
         const clamped = clampPosition(frame.x, frame.y, targetW, targetH);
         frame.expanded = nextExpanded;
         frame.x = clamped.x;
@@ -89,25 +97,49 @@ Rectangle {
         id: hoverTracker
     }
 
+    function applyDraggedPosition(nx, ny, disableSnap) {
+        let tx = nx;
+        let ty = ny;
+        if (!disableSnap && Config.desktopGridSnap && typeof frame.snapCallback === "function") {
+            const snapped = frame.snapCallback(frame, tx, ty, frame.width, frame.height);
+            if (snapped) {
+                tx = snapped.x;
+                ty = snapped.y;
+            }
+        }
+        const c = frame.clampPosition(tx, ty, frame.width, frame.height);
+        frame.x = c.x;
+        frame.y = c.y;
+    }
+
     // Background drag handler (low z so interactive children receive clicks normally)
     MouseArea {
         id: bgDragArea
         anchors.fill: parent
         z: 0
         acceptedButtons: Qt.LeftButton
-        cursorShape: drag.active ? Qt.ClosedHandCursor : Qt.ArrowCursor
-        drag.target: frame
-        drag.axis: Drag.XAndYAxis
-        drag.minimumX: frame.edgeMargin
-        drag.maximumX: Math.max(frame.edgeMargin, frame.boundsWidth - frame.width - frame.edgeMargin)
-        drag.minimumY: frame.topSafeMargin
-        drag.maximumY: Math.max(frame.topSafeMargin, frame.boundsHeight - frame.height - frame.edgeMargin)
-        onPressed: {
+        cursorShape: frame.dragging ? Qt.ClosedHandCursor : Qt.ArrowCursor
+        property real pressX: 0
+        property real pressY: 0
+        property real startX: 0
+        property real startY: 0
+        onPressed: (mouse) => {
             frame.activated();
             frame.dragging = true;
+            const pt = mapToItem(frame.parent, mouse.x, mouse.y);
+            pressX = pt.x;
+            pressY = pt.y;
+            startX = frame.x;
+            startY = frame.y;
+        }
+        onPositionChanged: (mouse) => {
+            if (!frame.dragging || !(mouse.buttons & Qt.LeftButton)) return;
+            const pt = mapToItem(frame.parent, mouse.x, mouse.y);
+            frame.applyDraggedPosition(startX + (pt.x - pressX), startY + (pt.y - pressY), (mouse.modifiers & Qt.AltModifier));
         }
         onReleased: {
             frame.dragging = false;
+            frame.dragEnded();
             const c = frame.clampPosition(frame.x, frame.y, frame.width, frame.height);
             frame.x = c.x;
             frame.y = c.y;
@@ -132,20 +164,29 @@ Rectangle {
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton
-                cursorShape: drag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                drag.target: frame
-                drag.axis: Drag.XAndYAxis
-                drag.minimumX: frame.edgeMargin
-                drag.maximumX: Math.max(frame.edgeMargin, frame.boundsWidth - frame.width - frame.edgeMargin)
-                drag.minimumY: frame.topSafeMargin
-                drag.maximumY: Math.max(frame.topSafeMargin, frame.boundsHeight - frame.height - frame.edgeMargin)
-                onPressed: {
+                cursorShape: frame.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                property real pressX: 0
+                property real pressY: 0
+                property real startX: 0
+                property real startY: 0
+                onPressed: (mouse) => {
                     frame.activated();
                     frame.dragging = true;
+                    const pt = mapToItem(frame.parent, mouse.x, mouse.y);
+                    pressX = pt.x;
+                    pressY = pt.y;
+                    startX = frame.x;
+                    startY = frame.y;
+                }
+                onPositionChanged: (mouse) => {
+                    if (!frame.dragging || !(mouse.buttons & Qt.LeftButton)) return;
+                    const pt = mapToItem(frame.parent, mouse.x, mouse.y);
+                    frame.applyDraggedPosition(startX + (pt.x - pressX), startY + (pt.y - pressY), (mouse.modifiers & Qt.AltModifier));
                 }
                 onDoubleClicked: frame.toggleExpanded()
                 onReleased: {
                     frame.dragging = false;
+                    frame.dragEnded();
                     const c = frame.clampPosition(frame.x, frame.y, frame.width, frame.height);
                     frame.x = c.x;
                     frame.y = c.y;
@@ -187,7 +228,7 @@ Rectangle {
                 Rectangle {
                     width: 20
                     height: 20
-                    radius: 3
+                    radius: Config.cornerRadius
                     opacity: frame.hovered || frame.expanded ? 1.0 : 0.45
                     color: expandMouse.containsMouse ? Theme.alpha(Theme.primary, 0.22) : "transparent"
 
@@ -214,7 +255,7 @@ Rectangle {
                 Rectangle {
                     width: 20
                     height: 20
-                    radius: 3
+                    radius: Config.cornerRadius
                     opacity: frame.hovered ? 0.95 : 0.0
                     visible: opacity > 0.02
                     color: closeMouse.containsMouse ? Theme.alpha(Theme.error, 0.22) : "transparent"
@@ -310,14 +351,16 @@ Rectangle {
                 const pt = mapToItem(frame.parent, mouse.x, mouse.y);
                 const dx = pt.x - startGlobalX;
                 const dy = pt.y - startGlobalY;
-                const maxAllowedW = Math.min(frame.maxWidth, Math.max(frame.minWidth, frame.boundsWidth - frame.x - frame.edgeMargin));
-                const maxAllowedH = Math.min(frame.maxHeight, Math.max(frame.minHeight, frame.boundsHeight - frame.y - frame.edgeMargin));
+                const effMaxW = Math.max(frame.maxWidth, frame.generalExpandedWidth);
+                const effMaxH = Math.max(frame.maxHeight, frame.generalExpandedHeight);
+                const maxAllowedW = Math.min(effMaxW, Math.max(frame.minWidth, frame.boundsWidth - frame.x - frame.edgeMargin));
+                const maxAllowedH = Math.min(effMaxH, Math.max(frame.minHeight, frame.boundsHeight - frame.y - frame.edgeMargin));
                 frame.width = Math.round(Math.max(frame.minWidth, Math.min(maxAllowedW, startW + dx)));
                 frame.height = Math.round(Math.max(frame.minHeight, Math.min(maxAllowedH, startH + dy)));
             }
             onReleased: {
                 frame.resizing = false;
-                const isNowExpanded = (frame.width >= frame.expandedWidth - 28 || frame.height >= frame.expandedHeight - 36);
+                const isNowExpanded = (frame.width >= frame.generalExpandedWidth - 28 || frame.height >= frame.generalExpandedHeight - 36);
                 frame.expanded = isNowExpanded;
                 frame.geometryCommitted(frame.x, frame.y, frame.width, frame.height, frame.expanded);
             }

@@ -4,13 +4,9 @@ import Quickshell.Wayland
 import Quickshell.Hyprland
 import ".."
 
-// Shared popup shell: placed under a bar module, takes keyboard focus, and dismisses
-// itself when you click anywhere outside it (or the bar).
-//
-// This is a layer-shell PanelWindow rather than a PopupWindow. HyprlandFocusGrab only
-// recognises real windows / layer surfaces; an xdg_popup is not one, so every click
-// *inside* a PopupWindow counted as "outside" and closed it immediately. A layer surface
-// with keyboardFocus OnDemand is also what lets TextInputs and toggles receive input.
+// Shared popup shell: placed under a bar module, takes keyboard focus, animates smoothly
+// in/out (supporting both pre-loaded popups via `open` and LazyLoader popups), and dismisses
+// itself when clicking anywhere outside it (or the bar).
 PanelWindow {
     id: root
 
@@ -25,9 +21,23 @@ PanelWindow {
     // password prompt) binds this to false while that behaviour is active.
     property bool escapeCloses: true
 
+    // For pre-loaded popups (like SettingsPopup), bind `open` to toggle visibility with
+    // smooth enter/exit animations and zero lazy-load lag. LazyLoader popups leave `open: true`.
+    property bool open: true
+    property bool _animShown: false
+    property bool _closing: false
+
+    property real animProgress: _animShown ? 1.0 : 0.0
+    Behavior on animProgress {
+        NumberAnimation {
+            duration: root._animShown ? 175 : 130
+            easing.type: root._animShown ? Easing.OutCubic : Easing.InCubic
+        }
+    }
+
+    visible: root.open || root._closing
     screen: parentBar ? parentBar.screen : null
 
-    // Sits just above the bottom bar
     anchors {
         top: true
         left: true
@@ -40,13 +50,17 @@ PanelWindow {
 
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "quickshell-popup"
-    // Exclusive while open so the popup reliably receives Escape; the focus grab below
-    // still releases it as soon as you click anywhere outside.
-    WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: (root.open && root.visible) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+    Timer {
+        id: closeAnimTimer
+        interval: 140
+        repeat: false
+        onTriggered: root._closing = false
+    }
 
     function reposition() {
         if (!anchorItem || !parentBar) return;
-        // bar-window coordinates -> screen coordinates (the bar has a left margin)
         const p = anchorItem.mapToItem(null, 0, 0);
         const px = p.x + parentBar.margins.left;
         const screenW = parentBar.width + parentBar.margins.left + parentBar.margins.right;
@@ -61,10 +75,28 @@ PanelWindow {
         margins.left = Math.round(Math.max(6, Math.min(maxX, x)));
     }
 
+    onOpenChanged: {
+        if (open) {
+            closeAnimTimer.stop();
+            _closing = false;
+            reposition();
+            Qt.callLater(() => { if (root.open) root._animShown = true; });
+        } else {
+            _animShown = false;
+            _closing = true;
+            closeAnimTimer.restart();
+        }
+    }
+
     onVisibleChanged: if (visible) reposition()
     onAnchorItemChanged: if (visible) reposition()
     onImplicitWidthChanged: if (visible) reposition()
-    Component.onCompleted: if (visible) reposition()
+    Component.onCompleted: {
+        if (root.open) {
+            reposition();
+            Qt.callLater(() => { if (root.open) root._animShown = true; });
+        }
+    }
 
     function dismiss() {
         if (root.parentBar && root.parentBar.activePopup === root.popupName)
@@ -73,14 +105,14 @@ PanelWindow {
 
     Shortcut {
         sequence: "Escape"
-        enabled: root.visible && root.escapeCloses
+        enabled: root.open && root.visible && root.escapeCloses
         onActivated: root.dismiss()
     }
 
     // Clicks inside the popup or on the bar are kept; anything else clears the grab.
     HyprlandFocusGrab {
         windows: root.parentBar ? [root, root.parentBar] : [root]
-        active: root.visible
+        active: root.open && root.visible
         onCleared: root.dismiss()
     }
 }

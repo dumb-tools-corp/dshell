@@ -35,6 +35,12 @@ WidgetFrame {
     readonly property int hours: Math.floor((diffSecs % 86400) / 3600)
     readonly property int mins: Math.floor((diffSecs % 3600) / 60)
     readonly property int secs: diffSecs % 60
+    wantsKeyboardFocus: lblIn.activeFocus || dateIn.activeFocus || targetEditorHover.hovered || dateEditorHover.hovered
+
+    function releaseFocus() {
+        lblIn.focus = false;
+        dateIn.focus = false;
+    }
 
     function saveTarget() {
         const lbl = lblIn.text.trim() || "Target";
@@ -108,18 +114,22 @@ WidgetFrame {
                 Layout.fillWidth: true; spacing: 6
                 Rectangle {
                     Layout.fillWidth: true; height: 24; radius: 3; color: Theme.surface_variant; border.width: 1; border.color: Theme.outline_variant
+                    HoverHandler { id: targetEditorHover }
                     TextInput {
                         id: lblIn; anchors.fill: parent; anchors.margins: 5; verticalAlignment: Text.AlignVCenter
                         text: String(root.cfg.label || ""); color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10
                         onAccepted: root.saveTarget()
+                        Keys.onEscapePressed: lblIn.focus = false
                     }
                 }
                 Rectangle {
                     Layout.preferredWidth: 88; height: 24; radius: 3; color: Theme.surface_variant; border.width: 1; border.color: Theme.outline_variant
+                    HoverHandler { id: dateEditorHover }
                     TextInput {
                         id: dateIn; anchors.fill: parent; anchors.margins: 5; verticalAlignment: Text.AlignVCenter
                         text: String(root.cfg.targetIso || ""); color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10
                         onAccepted: root.saveTarget()
+                        Keys.onEscapePressed: dateIn.focus = false
                     }
                 }
                 Rectangle {

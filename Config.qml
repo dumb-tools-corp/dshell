@@ -22,46 +22,75 @@ Singleton {
     property int barHeight: 22
     property int barMargin: 0
     property bool autoHideBar: false
+    property bool barTransparent: false
+    property real barOpacity: 1.0
+    property bool barSmartContrast: true
     property bool showWorkspaces: true
     property bool showMpris: true
     property bool showDictation: true
     property bool showCaffeine: true
     property bool showDsearch: true
     property bool showTray: true
+    property bool trayCollapsible: false
+    property var trayHiddenApps: []
     property bool showNetwork: true
     property bool showBluetooth: true
     property bool showBattery: true
     property bool showClock: true
+    property bool showNotificationsBell: true
+    property bool showActivityPill: true
     property string clockFormat: "weekday"
+
+    // Launcher file search filters (synced alongside dsearch config)
+    property var launcherExcludedExtensions: ["bak", "backup", "fos", "tmp", "part", "swp", "lock"]
+    property var launcherAllowedExtensions: []
 
     // Desktop widgets (legacy coordinates kept for backwards compatibility)
     property bool desktopWidgetsEnabled: true
     property bool showDesktopWidgetsButton: true
+    property bool desktopGridSnap: true
     property int desktopClockX: 36
     property int desktopClockY: 84
     property int desktopSystemX: 36
     property int desktopSystemY: 232
 
-    // Modular desktop widget configs & pinned folders
+    // Modular desktop widget configs, per-monitor maps, named presets & pinned folders
     property var desktopWidgets: ({})
+    property var desktopWidgetsByMonitor: ({})
+    property var desktopLayoutPresets: ({})
+    property string activeLayoutPreset: ""
     property var desktopWidgetData: ({})
     property var desktopFolders: []
     property string desktopWeatherCity: ""
     property string desktopWeatherUnits: "c"
     property int desktopLayoutRevision: 0
 
-    // Apps & Wallpaper
+    // Apps, Wallpaper, Capture & Auto Day/Night Cycle
     property string terminalCmd: "ghostty"
     property string wallpaperDir: homeDir + "/Pictures/Wallpapers"
+    property string captureSaveDir: homeDir + "/Pictures/Screenshots"
+    property string recordingSaveDir: homeDir + "/Videos/Recordings"
+    property bool nightLightEnabled: false
+    property string nightLightTemp: "3400K"
+    property bool autoThemeSchedule: false
+    property int dayThemeHour: 7
+    property int nightThemeHour: 19
+    property string dayWallpaper: ""
+    property string nightWallpaper: ""
 
     readonly property var persistedKeys: [
         "fontFamily", "fontScale", "cornerRadius",
-        "barHeight", "barMargin", "autoHideBar",
+        "barHeight", "barMargin", "autoHideBar", "barTransparent", "barOpacity", "barSmartContrast",
         "showWorkspaces", "showMpris", "showDictation", "showCaffeine", "showDsearch", "showTray",
-        "showNetwork", "showBluetooth", "showBattery", "showClock", "clockFormat",
-        "desktopWidgetsEnabled", "showDesktopWidgetsButton", "desktopClockX", "desktopClockY", "desktopSystemX", "desktopSystemY",
-        "desktopWidgets", "desktopWidgetData", "desktopFolders", "desktopWeatherCity", "desktopWeatherUnits",
-        "terminalCmd", "wallpaperDir"
+        "trayCollapsible", "trayHiddenApps",
+        "showNetwork", "showBluetooth", "showBattery", "showClock", "showNotificationsBell", "showActivityPill", "clockFormat",
+        "launcherExcludedExtensions", "launcherAllowedExtensions",
+        "desktopWidgetsEnabled", "showDesktopWidgetsButton", "desktopGridSnap", "desktopClockX", "desktopClockY", "desktopSystemX", "desktopSystemY",
+        "desktopWidgets", "desktopWidgetsByMonitor", "desktopLayoutPresets", "activeLayoutPreset",
+        "desktopWidgetData", "desktopFolders", "desktopWeatherCity", "desktopWeatherUnits",
+        "terminalCmd", "wallpaperDir", "captureSaveDir", "recordingSaveDir",
+        "nightLightEnabled", "nightLightTemp",
+        "autoThemeSchedule", "dayThemeHour", "nightThemeHour", "dayWallpaper", "nightWallpaper"
     ]
 
     function expandHome(p) {
@@ -130,7 +159,7 @@ Singleton {
             label: "Desktop",
             path: root.homeDir + "/Desktop",
             icon: "󰟀",
-            colorKey: "primary",
+            colorKey: "#4A90E2",
             enabled: true,
             x: 360,
             y: 236,
@@ -148,11 +177,35 @@ Singleton {
         return Object.assign({}, base, saved);
     }
 
-    function updateWidget(id, patch) {
-        const next = Object.assign({}, desktopWidgets || {});
-        const cur = getWidgetConfig(id);
+    // Per-monitor widget lookup: uses screen-specific map when present, falling back to shared desktopWidgets.
+    function getWidgetConfigForScreen(screenName, id) {
+        const base = defaultWidgetConfig(id);
+        const sName = String(screenName || "");
+        const byMon = (desktopWidgetsByMonitor && typeof desktopWidgetsByMonitor === "object")
+            ? desktopWidgetsByMonitor
+            : {};
+        const monMap = (sName.length > 0 && byMon[sName] && typeof byMon[sName] === "object")
+            ? byMon[sName]
+            : null;
+        if (monMap && monMap[id]) {
+            return Object.assign({}, base, monMap[id]);
+        }
+        // Fallback to global map (preserves existing single-monitor layouts seamlessly)
+        const saved = (desktopWidgets && typeof desktopWidgets === "object" && desktopWidgets[id])
+            ? desktopWidgets[id]
+            : {};
+        return Object.assign({}, base, saved);
+    }
+
+    function updateWidgetForScreen(screenName, id, patch) {
+        const sName = String(screenName || "");
+        if (!sName) {
+            updateWidget(id, patch);
+            return;
+        }
+        const cur = getWidgetConfigForScreen(sName, id);
         const merged = Object.assign({}, cur, patch || {});
-        next[id] = {
+        const entry = {
             enabled: !!merged.enabled,
             x: Math.round(Number(merged.x) || 0),
             y: Math.round(Number(merged.y) || 0),
@@ -160,12 +213,172 @@ Singleton {
             height: Math.round(Number(merged.height) || cur.compactHeight),
             expanded: !!merged.expanded
         };
+        const nextByMon = Object.assign({}, desktopWidgetsByMonitor || {});
+        const prevMonMap = (nextByMon[sName] && typeof nextByMon[sName] === "object")
+            ? Object.assign({}, nextByMon[sName])
+            : Object.assign({}, desktopWidgets || {});
+        prevMonMap[id] = entry;
+        nextByMon[sName] = prevMonMap;
+        root.desktopWidgetsByMonitor = nextByMon;
+
+        // Also keep shared map in sync for primary/legacy consumers (widget picker, etc.)
+        const nextGlobal = Object.assign({}, desktopWidgets || {});
+        nextGlobal[id] = entry;
         if (id === "clock") {
-            root.desktopClockX = next[id].x;
-            root.desktopClockY = next[id].y;
+            root.desktopClockX = entry.x;
+            root.desktopClockY = entry.y;
         } else if (id === "system") {
-            root.desktopSystemX = next[id].x;
-            root.desktopSystemY = next[id].y;
+            root.desktopSystemX = entry.x;
+            root.desktopSystemY = entry.y;
+        }
+        root.desktopWidgets = nextGlobal;
+        root.desktopLayoutRevision++;
+        save();
+    }
+
+    // ---- Built-in & Custom Named Desktop Layout Presets ----
+    readonly property var builtinPresets: ({
+        "Dashboard": {
+            widgets: {
+                clock:    { enabled: true, x: 36,  y: 72,  width: 288, height: 136, expanded: false },
+                system:   { enabled: true, x: 36,  y: 220, width: 288, height: 156, expanded: false },
+                weather:  { enabled: true, x: 36,  y: 388, width: 288, height: 148, expanded: false },
+                media:    { enabled: true, x: 336, y: 72,  width: 300, height: 136, expanded: false },
+                todo:     { enabled: true, x: 336, y: 220, width: 300, height: 220, expanded: false }
+            }
+        },
+        "Focus": {
+            widgets: {
+                clock:    { enabled: true, x: 36, y: 72,  width: 288, height: 136, expanded: false },
+                pomodoro: { enabled: true, x: 36, y: 220, width: 288, height: 152, expanded: false },
+                todo:     { enabled: true, x: 36, y: 384, width: 288, height: 210, expanded: false }
+            }
+        },
+        "Minimal": {
+            widgets: {
+                clock:    { enabled: true, x: 36, y: 72, width: 288, height: 136, expanded: false }
+            }
+        }
+    })
+
+    function presetNames() {
+        const names = ["Dashboard", "Focus", "Minimal"];
+        const custom = (desktopLayoutPresets && typeof desktopLayoutPresets === "object") ? desktopLayoutPresets : {};
+        const keys = Object.keys(custom).sort();
+        for (let i = 0; i < keys.length; i++) {
+            if (names.indexOf(keys[i]) === -1) names.push(keys[i]);
+        }
+        return names;
+    }
+
+    function saveLayoutPreset(name, screenName) {
+        const clean = String(name || "").trim();
+        if (!clean) return false;
+        const snapshot = {};
+        for (let i = 0; i < Catalog.WIDGETS.length; i++) {
+            const id = Catalog.WIDGETS[i].id;
+            const cfg = screenName ? getWidgetConfigForScreen(screenName, id) : getWidgetConfig(id);
+            if (cfg.enabled) {
+                snapshot[id] = {
+                    enabled: true,
+                    x: cfg.x, y: cfg.y, width: cfg.width, height: cfg.height, expanded: !!cfg.expanded
+                };
+            }
+        }
+        const nextPresets = Object.assign({}, desktopLayoutPresets || {});
+        nextPresets[clean] = { widgets: snapshot, savedAt: Date.now() };
+        root.desktopLayoutPresets = nextPresets;
+        root.activeLayoutPreset = clean;
+        root.desktopLayoutRevision++;
+        save();
+        return true;
+    }
+
+    function deleteLayoutPreset(name) {
+        const clean = String(name || "").trim();
+        if (!clean || builtinPresets[clean]) return false;
+        const nextPresets = Object.assign({}, desktopLayoutPresets || {});
+        delete nextPresets[clean];
+        root.desktopLayoutPresets = nextPresets;
+        if (root.activeLayoutPreset === clean) root.activeLayoutPreset = "";
+        root.desktopLayoutRevision++;
+        save();
+        return true;
+    }
+
+    function applyLayoutPreset(name, screenName) {
+        const clean = String(name || "").trim();
+        const custom = (desktopLayoutPresets && typeof desktopLayoutPresets === "object") ? desktopLayoutPresets : {};
+        const preset = custom[clean] || builtinPresets[clean];
+        if (!preset || !preset.widgets) return false;
+
+        const nextMap = {};
+        for (let i = 0; i < Catalog.WIDGETS.length; i++) {
+            const id = Catalog.WIDGETS[i].id;
+            const def = defaultWidgetConfig(id);
+            const target = preset.widgets[id];
+            if (target && target.enabled) {
+                nextMap[id] = {
+                    enabled: true,
+                    x: Math.round(Number(target.x) || def.x),
+                    y: Math.round(Number(target.y) || def.y),
+                    width: Math.round(Number(target.width) || def.compactWidth),
+                    height: Math.round(Number(target.height) || def.compactHeight),
+                    expanded: !!target.expanded
+                };
+            } else {
+                nextMap[id] = {
+                    enabled: false,
+                    x: def.x, y: def.y, width: def.compactWidth, height: def.compactHeight, expanded: false
+                };
+            }
+        }
+
+        if (screenName && String(screenName).length > 0) {
+            const nextByMon = Object.assign({}, desktopWidgetsByMonitor || {});
+            nextByMon[String(screenName)] = nextMap;
+            root.desktopWidgetsByMonitor = nextByMon;
+        } else {
+            root.desktopWidgetsByMonitor = {};
+        }
+        root.desktopWidgets = nextMap;
+        root.desktopWidgetsEnabled = true;
+        root.activeLayoutPreset = clean;
+        root.desktopLayoutRevision++;
+        save();
+        return true;
+    }
+
+    function updateWidget(id, patch) {
+        const next = Object.assign({}, desktopWidgets || {});
+        const cur = getWidgetConfig(id);
+        const merged = Object.assign({}, cur, patch || {});
+        const entry = {
+            enabled: !!merged.enabled,
+            x: Math.round(Number(merged.x) || 0),
+            y: Math.round(Number(merged.y) || 0),
+            width: Math.round(Number(merged.width) || cur.compactWidth),
+            height: Math.round(Number(merged.height) || cur.compactHeight),
+            expanded: !!merged.expanded
+        };
+        next[id] = entry;
+        // Propagate toggle/updates into any per-monitor maps too so widget picker toggles take immediate effect
+        if (desktopWidgetsByMonitor && typeof desktopWidgetsByMonitor === "object") {
+            const nextByMon = Object.assign({}, desktopWidgetsByMonitor);
+            const mons = Object.keys(nextByMon);
+            for (let i = 0; i < mons.length; i++) {
+                const m = Object.assign({}, nextByMon[mons[i]] || {});
+                m[id] = Object.assign({}, m[id] || entry, patch || {});
+                nextByMon[mons[i]] = m;
+            }
+            root.desktopWidgetsByMonitor = nextByMon;
+        }
+        if (id === "clock") {
+            root.desktopClockX = entry.x;
+            root.desktopClockY = entry.y;
+        } else if (id === "system") {
+            root.desktopSystemX = entry.x;
+            root.desktopSystemY = entry.y;
         }
         root.desktopWidgets = next;
         root.desktopLayoutRevision++;
@@ -208,7 +421,7 @@ Singleton {
             label: (customLabel && String(customLabel).trim().length > 0) ? String(customLabel).trim() : fallbackLabel,
             path: normalized,
             icon: (customIcon && String(customIcon).length > 0) ? String(customIcon) : "󰉋",
-            colorKey: (customColorKey && String(customColorKey).length > 0) ? String(customColorKey) : "primary",
+            colorKey: (customColorKey && String(customColorKey).length > 0) ? String(customColorKey) : "#4A90E2",
             enabled: true,
             x: 360 + col * 108,
             y: 236 + row * 112,
@@ -232,7 +445,7 @@ Singleton {
                 merged.width = Math.round(Number(merged.width) || 96);
                 merged.height = Math.round(Number(merged.height) || 102);
                 merged.icon = String(merged.icon || "󰉋");
-                merged.colorKey = String(merged.colorKey || "primary");
+                merged.colorKey = String(merged.colorKey || "#4A90E2");
                 merged.enabled = !!merged.enabled;
                 merged.expanded = !!merged.expanded;
                 list[i] = merged;
@@ -273,6 +486,8 @@ Singleton {
             }
         }
         root.desktopWidgets = next;
+        root.desktopWidgetsByMonitor = {};
+        root.activeLayoutPreset = "";
         const list = (Array.isArray(desktopFolders) && desktopFolders.length > 0)
             ? desktopFolders.slice()
             : defaultDesktopFolders();
@@ -311,6 +526,31 @@ Singleton {
     function set(key, value) {
         if (root[key] === value) return;
         root[key] = value;
+        save();
+    }
+
+    function isTrayAppHidden(appKey) {
+        const k = String(appKey || "").trim().toLowerCase();
+        if (!k || !Array.isArray(root.trayHiddenApps)) return false;
+        for (let i = 0; i < root.trayHiddenApps.length; i++) {
+            if (String(root.trayHiddenApps[i] || "").trim().toLowerCase() === k) return true;
+        }
+        return false;
+    }
+
+    function hideTrayApp(appKey) {
+        const k = String(appKey || "").trim();
+        if (!k || isTrayAppHidden(k)) return;
+        const next = Array.isArray(root.trayHiddenApps) ? root.trayHiddenApps.slice() : [];
+        next.push(k);
+        root.trayHiddenApps = next;
+        save();
+    }
+
+    function unhideTrayApp(appKey) {
+        const k = String(appKey || "").trim().toLowerCase();
+        if (!k || !Array.isArray(root.trayHiddenApps)) return;
+        root.trayHiddenApps = root.trayHiddenApps.filter(x => String(x || "").trim().toLowerCase() !== k);
         save();
     }
 

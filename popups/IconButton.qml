@@ -10,7 +10,7 @@ Rectangle {
 
     implicitWidth: 26
     implicitHeight: 26
-    radius: 4
+    radius: Config.cornerRadius
     color: mouse.containsMouse ? Theme.surface_variant : "transparent"
     border.color: Theme.outline_variant
     border.width: 1

@@ -23,7 +23,7 @@ Item {
         Rectangle {
             Layout.preferredWidth: 30
             Layout.preferredHeight: 30
-            radius: 6
+            radius: Config.cornerRadius
             color: glyphMouse.containsMouse ? Theme.surface_variant : "transparent"
             border.color: Theme.outline_variant
             border.width: 1
@@ -55,13 +55,13 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width
                 height: 4
-                radius: 2
+                radius: Config.cornerRadius
                 color: Theme.outline_variant
 
                 Rectangle {
                     width: parent.width * track.shown
                     height: parent.height
-                    radius: 2
+                    radius: Config.cornerRadius
                     color: Theme.primary
                 }
             }
@@ -69,7 +69,7 @@ Item {
             Rectangle {
                 width: 14
                 height: 14
-                radius: 7
+                radius: Config.cornerRadius
                 anchors.verticalCenter: parent.verticalCenter
                 x: (track.width - width) * track.shown
                 color: Theme.foreground

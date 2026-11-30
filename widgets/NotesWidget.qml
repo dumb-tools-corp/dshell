@@ -19,6 +19,11 @@ WidgetFrame {
     expandedHeight: 320
 
     property string noteText: String(Config.getWidgetData("notes", ""))
+    wantsKeyboardFocus: noteEdit.activeFocus || noteInputHover.hovered
+
+    function releaseFocus() {
+        noteEdit.focus = false;
+    }
 
     Timer {
         id: saveDebounce
@@ -64,6 +69,8 @@ WidgetFrame {
             border.color: noteEdit.activeFocus ? Theme.primary : Theme.outline_variant
             clip: true
 
+            HoverHandler { id: noteInputHover }
+
             Flickable {
                 anchors.fill: parent
                 anchors.margins: 8
@@ -84,6 +91,7 @@ WidgetFrame {
                     font.pixelSize: Theme.fontSizeSmall
                     selectByMouse: true
                     onTextChanged: saveDebounce.restart()
+                    Keys.onEscapePressed: noteEdit.focus = false
 
                     Text {
                         visible: noteEdit.text.length === 0

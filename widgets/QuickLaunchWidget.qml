@@ -24,9 +24,9 @@ WidgetFrame {
         { label: "Files",  icon: "󰉋", cmd: ["nautilus"] },
         { label: "Search", icon: "󰍉", cmd: ["quickshell", "ipc", "call", "launcher", "toggle", "all"] },
         { label: "Walls",  icon: "󰸉", cmd: ["quickshell", "ipc", "call", "wallpaper", "toggle"] },
-        { label: "Snip",   icon: "󰄀", cmd: ["omasnap", "--capture-region"] },
+        { label: "Snip",   icon: "󰄀", cmd: ["quickshell", "ipc", "call", "capture", "toggle", "smart"] },
         { label: "Theme",  icon: "󰏘", cmd: ["quickshell", "ipc", "call", "theme", "toggle"] },
-        { label: "Lock",   icon: "󰌾", cmd: ["hyprlock"] }
+        { label: "Lock",   icon: "󰌾", cmd: ["quickshell", "ipc", "call", "lockscreen", "lock"] }
     ]
 
     GridLayout {

@@ -18,7 +18,7 @@ Rectangle {
     Layout.fillWidth: true
     Layout.preferredWidth: 1            // equal column widths
     implicitHeight: 52
-    radius: 8
+    radius: Config.cornerRadius
     color: active ? (bodyMouse.containsMouse ? Qt.lighter(Theme.primary, 1.1) : Theme.primary)
                   : (bodyMouse.containsMouse ? Theme.alpha(Theme.foreground, 0.10) : Theme.surface_variant)
     border.color: active ? "transparent" : Theme.outline_variant
@@ -82,7 +82,7 @@ Rectangle {
                 anchors.centerIn: parent
                 width: 22
                 height: 30
-                radius: 6
+                radius: Config.cornerRadius
                 color: detailMouse.containsMouse ? Theme.alpha(Theme.foreground, 0.15) : "transparent"
             }
             Text {

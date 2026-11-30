@@ -4,14 +4,15 @@ Personal Linux desktop configuration built around **Hyprland** and **Quickshell*
 
 ## Overview
 
-- `shell.qml` is the shell entry point. It creates the bar instances, launcher, and IPC handlers.
-- `Bar.qml` and related components provide the panel and status indicators. Heavy popup windows and the launcher are lazy-loaded and released after closing to reduce idle memory.
-- `Desktop.qml` provides a wallpaper-level desktop surface with draggable, persisted clock and system widgets plus a right-click context menu.
-- `Launcher.qml` provides application/command search, hybrid file and image search, clipboard history, emoji selection, snippets, calculator and unit conversion, configurable bangs, and file OCR.
-- `Config.qml` and `Theme.qml` provide persisted preferences and appearance configuration.
-- `popups/` and other QML components provide focused system controls.
-- `scripts/` contains the native C helpers (`update_theme`, `prgnotifier`); build them with `make`.
-- `docs/` contains feature-specific guides.
+- Root keeps only the core entry and appearance files: `shell.qml`, `qmldir`, `Config.qml`, and `Theme.qml`.
+- `services/` holds all reactive domain singletons (`Battery`, `Audio`, `WifiState`, `BluetoothPower`, `Caffeine`, `Brightness`, `NightLight`, `FocusModes`, `Notify`, `ShellState`) and background daemons (`NotificationDaemon`, `BatteryMonitor`).
+- `bar/` (`Bar.qml`) and `modules/` (`BarIconModule` base + status/workspace modules) provide the top panel with optional hover auto-hide and smart contrast.
+- `popups/panels/` holds the reusable domain views (`BatteryPanel`, `WifiPanel`, `BluetoothPanel`, `AudioPanel`, `GeneralSettingsPanel`), composed identically by both the direct bar popups (`popups/*Popup.qml`) and the unified Control Center (`popups/SettingsPopup.qml`).
+- `widgets/` (`Desktop.qml` + widget catalog) provides a wallpaper-level surface with draggable, persisted desktop widgets plus a right-click context menu.
+- `launcher/` (`Launcher.qml` + subviews) provides application/command search, hybrid file and image search, clipboard history, emoji selection, snippets, calculator and unit conversion, configurable bangs, and file OCR.
+- `overlays/` holds fullscreen/modal overlays: `LockScreen.qml` (replicated by the synced SDDM `quickshell-lock` theme), `CaptureStudio.qml`, `WindowSwitcher.qml`, `KeybindsOverlay.qml`, and `PolkitDialog.qml`.
+- `scripts/` contains shell helpers (`battery_history.py`, `battery_limit.sh`, `prgnotifier.c`, etc.); the centralised theme manager (`update_theme`) lives in `~/.config/theme/` and is delegated by `Makefile`.
+- `docs/` contains architecture, theming, launcher, notification, and performance guides.
 
 ## Launcher
 
@@ -87,7 +88,7 @@ dsearch stores its state under `~/.local/state/dsearch` by default. Search roots
 
 ## Notifications and status messages
 
-The shell intentionally does not run a notification server or OSD. SwayNC owns desktop notifications, avoiding two applications competing for `org.freedesktop.Notifications`. Short status messages ("Bluetooth enabled", ...) are sent with `notify-send`, and SwayNC can be controlled through `swaync-client`.
+Quickshell owns `org.freedesktop.Notifications` via `NotificationDaemon.qml` and renders notifications with `popups/NotificationCard.qml`. See [Notifications guide](docs/NOTIFICATIONS.md) for behaviour, OSD replacement keys, and DND integration.
 
 ## Desktop widgets and context menu
 
@@ -132,6 +133,8 @@ Do not commit personal tokens, API keys, private paths, or machine-specific secr
 
 ## Documentation
 
+- [Shell architecture & developer guide](docs/ARCHITECTURE.md)
+- [Theming guide](docs/THEMING.md) (centralised theme manager lives in `~/.config/theme/`)
 - [Launcher guide](docs/LAUNCHER.md)
 - [Bangs guide](docs/BANGS.md)
 - [Notifications guide](docs/NOTIFICATIONS.md)

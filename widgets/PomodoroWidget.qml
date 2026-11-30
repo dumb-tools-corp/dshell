@@ -47,6 +47,28 @@ WidgetFrame {
         return String(m).padStart(2, "0") + ":" + String(r).padStart(2, "0");
     }
 
+    function syncShellTimer() {
+        if (root.running) {
+            ShellState.timerSource = "pomodoro";
+            ShellState.timerLabel = root.presets[root.modeIdx].label;
+            ShellState.timerTotalSecs = root.totalSecs;
+            ShellState.timerRemainingSecs = root.remainingSecs;
+            ShellState.timerRunning = true;
+        } else {
+            ShellState.clearTimerIfSource("pomodoro");
+        }
+    }
+
+    onRunningChanged: syncShellTimer()
+    Component.onDestruction: ShellState.clearTimerIfSource("pomodoro")
+
+    Connections {
+        target: ShellState
+        function onToggleTimerRequested() {
+            if (ShellState.timerSource === "pomodoro") root.running = !root.running;
+        }
+    }
+
     Timer {
         interval: 1000
         running: root.visible && root.running
@@ -54,6 +76,7 @@ WidgetFrame {
         onTriggered: {
             if (root.remainingSecs > 0) {
                 root.remainingSecs--;
+                ShellState.timerRemainingSecs = root.remainingSecs;
             } else {
                 root.running = false;
                 if (root.modeIdx === 0) root.sessionsDone++;

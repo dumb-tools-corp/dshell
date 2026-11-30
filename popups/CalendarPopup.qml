@@ -132,19 +132,17 @@ PopupBase {
             root.statusText = "Time looks like 14:30 (leave empty for all-day)";
             return;
         }
-        scheduleProc.command = [dsearchBin, "calendar", "add",
-                                isoDate(viewYear, viewMonth, selectedDay), tm.length > 0 ? tm : "allday", title];
-        scheduleProc.running = true;
+        Quickshell.execDetached([dsearchBin, "calendar", "add",
+                                 isoDate(viewYear, viewMonth, selectedDay), tm.length > 0 ? tm : "allday", title]);
         titleField.text = "";
         root.dismiss();
     }
 
     function openCalendar(dayOrNone) {
-        openProc.command = dayOrNone > 0
+        const cmd = dayOrNone > 0
             ? [dsearchBin, "calendar", "open", isoDate(viewYear, viewMonth, dayOrNone)]
             : [dsearchBin, "calendar", "open"];
-        openProc.running = false;
-        openProc.running = true;
+        Quickshell.execDetached(cmd);
         root.dismiss();
     }
 
@@ -154,18 +152,26 @@ PopupBase {
             onStreamFinished: root.parseEvents(text)
         }
     }
-    Process { id: scheduleProc }
-    Process { id: openProc }
 
-    onVisibleChanged: {
-        if (visible) {
-            root.today = new Date();
-            root.viewYear = root.today.getFullYear();
-            root.viewMonth = root.today.getMonth();
-            root.selectedDay = -1;
-            root.statusText = "";
-            root.fetchEvents(root.viewYear, root.viewMonth);
+    function refreshCalendar() {
+        root.today = new Date();
+        root.viewYear = root.today.getFullYear();
+        root.viewMonth = root.today.getMonth();
+        root.selectedDay = -1;
+        root.statusText = "";
+        root.fetchEvents(root.viewYear, root.viewMonth);
+    }
+
+    Component.onCompleted: if (open) refreshCalendar()
+    Component.onDestruction: {
+        if (_eventsXhr) {
+            try { _eventsXhr.abort(); } catch (e) {}
+            _eventsXhr = null;
         }
+    }
+
+    onOpenChanged: {
+        if (open) refreshCalendar();
     }
 
     function shiftMonth(delta) {
@@ -182,7 +188,12 @@ PopupBase {
 
     // ---- UI ----------------------------------------------------------------------
     Rectangle {
-        anchors.fill: parent
+        width: parent.width
+        height: parent.height
+        y: Math.round((1.0 - root.animProgress) * -8)
+        opacity: root.animProgress
+        scale: 0.98 + 0.02 * root.animProgress
+        transformOrigin: Item.Top
         color: Theme.surface
         border.color: Theme.outline_variant
         border.width: 1
@@ -217,7 +228,7 @@ PopupBase {
                 Rectangle {
                     implicitWidth: 48
                     implicitHeight: 24
-                    radius: 4
+                    radius: Config.cornerRadius
                     color: todayMouse.containsMouse ? Theme.surface_variant : "transparent"
                     border.color: Theme.outline_variant
                     border.width: 1
@@ -326,7 +337,7 @@ PopupBase {
 
                         width: 36
                         height: 32
-                        radius: 6
+                        radius: Config.cornerRadius
                         color: isToday ? Theme.primary
                              : (isSelected ? Theme.alpha(Theme.primary, 0.3)
                              : (dayMouse.containsMouse && isCurrentMonth ? Theme.surface_variant : "transparent"))
@@ -352,7 +363,7 @@ PopupBase {
                             anchors.bottomMargin: 4
                             width: 4
                             height: 4
-                            radius: 2
+                            radius: Config.cornerRadius
                             color: cell.isToday ? Theme.on_primary : Theme.secondary
                         }
 
@@ -434,7 +445,7 @@ PopupBase {
                         required property var modelData
                         Layout.fillWidth: true
                         implicitHeight: 36
-                        radius: 6
+                        radius: Config.cornerRadius
                         color: Theme.surface_variant
 
                         Rectangle {
@@ -443,7 +454,7 @@ PopupBase {
                             anchors.bottom: parent.bottom
                             anchors.margins: 6
                             width: 3
-                            radius: 1.5
+                            radius: Config.cornerRadius
                             color: Theme.secondary
                         }
 
@@ -502,7 +513,7 @@ PopupBase {
                     Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: 30
-                        radius: 4
+                        radius: Config.cornerRadius
                         color: Theme.surface
                         border.color: titleField.activeFocus ? Theme.primary : Theme.outline_variant
                         border.width: 1
@@ -538,7 +549,7 @@ PopupBase {
                     Rectangle {
                         implicitWidth: 60
                         implicitHeight: 30
-                        radius: 4
+                        radius: Config.cornerRadius
                         color: Theme.surface
                         border.color: timeField.activeFocus ? Theme.primary : Theme.outline_variant
                         border.width: 1
