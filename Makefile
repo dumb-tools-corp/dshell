@@ -51,7 +51,7 @@ sync:
 	@mkdir -p fish
 	rsync $(RSYNC_COMMON) \
 		--exclude='fish_variables' \
-		--exclude='fish/' \
+		--exclude='/fish' \
 		--exclude='*.bak' \
 		"$(CONFIG_DIR)/fish/" fish/
 
