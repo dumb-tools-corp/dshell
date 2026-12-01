@@ -26,7 +26,7 @@ Rectangle {
     property real boundsWidth: parent ? parent.width : 1920
     property real boundsHeight: parent ? parent.height : 1080
     property int edgeMargin: 12
-    property int topSafeMargin: Config.barHeight + Config.barMargin + 10
+    property int topSafeMargin: Config.barHeight + Config.barMargin + Theme.popupGapTop
 
     property bool dragging: false
     property bool resizing: false

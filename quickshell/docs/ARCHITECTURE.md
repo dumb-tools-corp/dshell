@@ -61,6 +61,8 @@ System Services (UPower, PipeWire, NetworkManager, BlueZ, Hyprland, awww, dsearc
 │   ├── NightLight.qml          # hyprsunset colour temperature control
 │   ├── Display.qml             # Hyprland monitor topology, layout presets, scale/mode/DDC brightness
 │   ├── HyprSettings.qml        # Live Hyprland config engine, safe overrides & session undo stack
+│   ├── Keybinds.qml            # Categorized Hyprland-Lua keymap parser, conflict detection & custom binds
+│   ├── CalendarService.qml     # Proactive upcoming event reminders & Clock tooltip preview
 │   ├── RuntimeState.qml        # Persisted runtime state (timers, FocusModes, notifications)
 │   ├── FocusModes.qml          # Focus mode orchestration & day/night auto-theme scheduler
 │   ├── NotificationDaemon.qml  # org.freedesktop.Notifications server + history center

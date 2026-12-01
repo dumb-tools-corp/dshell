@@ -71,9 +71,9 @@ PanelWindow {
 
     function computeSnap(activeItem, rx, ry, w, h) {
         const snapDist = 9;
-        const gap = 12;
-        const margin = 12;
-        const topSafe = Config.barHeight + Config.barMargin + 10;
+        const gap = Math.max(8, Theme.popupGapLeft);
+        const margin = Math.max(8, Theme.popupGapLeft);
+        const topSafe = Config.barHeight + Config.barMargin + Theme.popupGapTop;
         const siblings = collectSiblingRects(activeItem);
 
         let bestX = rx;

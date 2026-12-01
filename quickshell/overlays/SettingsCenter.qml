@@ -25,17 +25,64 @@ Scope {
     property string activeSection: "overview"
     property string searchQuery: ""
 
+    property var dthemeStrengths: ({ global: 0.5, surfaces: 1.0, text: 1.0, accents: 0.0, semantic: 0.65 })
+    property var wallpapers: []
+    property string activeWallpaper: ""
+
+    readonly property var dthemePresets: [
+        "vercel-black", "nord", "catppuccin", "tokyo-night", "gruvbox",
+        "rose-pine", "dracula", "kanagawa", "everforest", "one-dark"
+    ]
+
     readonly property var sections: [
         { id: "overview",   glyph: "󰕮", label: "Overview",        desc: "System snapshot, quick actions & session undo" },
         { id: "hyprland",   glyph: "󰖲", label: "Hyprland",        desc: "Window gaps, borders, rounding, blur & animations" },
-        { id: "input",      glyph: "󰌌", label: "Input & Devices", desc: "Keyboard layout, repeat rate, pointer & touchpad" },
-        { id: "appearance", glyph: "󰏘", label: "Appearance",      desc: "Theme mode, typography, radius & Night Light" },
+        { id: "input",      glyph: "󰍽", label: "Input & Devices", desc: "Keyboard layout, repeat rate, pointer & touchpad" },
+        { id: "keybinds",   glyph: "󰌌", label: "Keybinds",        desc: "Categorized shortcuts, conflicts & custom bindings" },
+        { id: "appearance", glyph: "󰏘", label: "Appearance",      desc: "dtheme presets, strengths, wallpapers & Night Light" },
         { id: "bar",        glyph: "󱂬", label: "Bar & Desktop",   desc: "Top bar geometry, behaviour, modules & widgets" },
-        { id: "displays",   glyph: "󰍹", label: "Displays",        desc: "Multi-monitor presets, scale, modes & brightness" },
+        { id: "displays",   glyph: "󰍹", label: "Displays",        desc: "Multi-monitor presets, placement, scale & brightness" },
         { id: "network",    glyph: "󰤨", label: "Network & BT",    desc: "Wired Ethernet, Wi-Fi, VPN / Tailscale & Bluetooth" },
         { id: "power",      glyph: "󰕾", label: "Audio & Power",   desc: "Mixer, battery saver, power profiles & Focus modes" },
         { id: "launcher",   glyph: "󰍉", label: "Launcher",        desc: "Directories, file filters & dsearch search engine" }
     ]
+
+    function refreshAppearanceExtras() {
+        if (!dthemeStrengthProc.running) dthemeStrengthProc.running = true;
+        if (!wallListProc.running) {
+            wallListProc.command = ["python3", Quickshell.shellPath("scripts/list_wallpapers.py"), Config.expandHome(Config.wallpaperDir)];
+            wallListProc.running = true;
+        }
+    }
+
+    Process {
+        id: dthemeStrengthProc
+        command: ["sh", "-c", "\"$1\" strength list 2>/dev/null || true", "sh", Theme.dthemeBin]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const map = Object.assign({}, root.dthemeStrengths);
+                const lines = String(text || "").split("\n");
+                for (let i = 0; i < lines.length; i++) {
+                    const m = lines[i].match(/^\s*(global|surfaces|text|accents|semantic|ansi)\s*=\s*([0-9.]+)/);
+                    if (m) map[m[1]] = Number(m[2]);
+                }
+                root.dthemeStrengths = map;
+            }
+        }
+    }
+
+    Process {
+        id: wallListProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const obj = JSON.parse(String(text || "{}"));
+                    root.activeWallpaper = String(obj.active || "");
+                    root.wallpapers = Array.isArray(obj.items) ? obj.items.slice(0, 12) : [];
+                } catch (e) {}
+            }
+        }
+    }
 
     readonly property var targetScreen: {
         const fm = Hyprland.focusedMonitor;
@@ -56,10 +103,12 @@ Scope {
         }
         root.searchQuery = "";
         HyprSettings.refresh();
+        Keybinds.refresh();
         Display.refresh();
         WifiState.refreshDetails();
         Battery.refreshPowerProfile();
         Brightness.refresh();
+        root.refreshAppearanceExtras();
         root.open = true;
     }
 
@@ -597,8 +646,8 @@ Scope {
                                                             } else if (qaBtn.modelData.id === "theme") {
                                                                 Theme.toggleMode();
                                                             } else if (qaBtn.modelData.id === "keybinds") {
-                                                                root.closePanel();
-                                                                Quickshell.execDetached(["quickshell", "ipc", "call", "keybinds", "open"]);
+                                                                root.activeSection = "keybinds";
+                                                                detailFlick.contentY = 0;
                                                             } else if (qaBtn.modelData.id === "launcher") {
                                                                 root.activeSection = "launcher";
                                                                 detailFlick.contentY = 0;
@@ -846,7 +895,17 @@ Scope {
                                     }
 
                                     // ========================================
-                                    // 4. APPEARANCE & THEME
+                                    // 4. KEYBINDS (Categorized + Custom Overrides)
+                                    // ========================================
+                                    KeybindsPanel {
+                                        visible: win.showCard("keybinds", "keybinds shortcuts hotkeys super tab bindings conflict custom lua")
+                                        Layout.fillWidth: true
+                                        active: root.open && (root.activeSection === "keybinds" || win.searching)
+                                        searchQuery: win.searching ? root.searchQuery : ""
+                                    }
+
+                                    // ========================================
+                                    // 5. APPEARANCE & THEME
                                     // ========================================
                                     SettingCard {
                                         visible: win.showCard("appearance", "appearance theme dark light corner radius font scale typography dtheme")
@@ -886,6 +945,153 @@ Scope {
                                                 { label: "1.2×", value: 1.2 }
                                             ]
                                             onPicked: (v) => HyprSettings.setConfig("fontScale", v, "Font scale")
+                                        }
+                                    }
+
+                                    SettingCard {
+                                        visible: win.showCard("appearance", "dtheme preset inspiration palette nord catppuccin tokyo gruvbox dracula vercel strength wallpaper")
+                                        heading: "DTHEME INSPIRATION PRESETS"
+                                        detail: "Active: " + Theme.inspiration
+
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+
+                                            Repeater {
+                                                model: root.dthemePresets
+                                                delegate: Rectangle {
+                                                    id: preChip
+                                                    required property string modelData
+                                                    readonly property bool sel: Theme.inspiration === modelData
+                                                    width: preLbl.implicitWidth + 16
+                                                    height: 26; radius: Config.cornerRadius
+                                                    color: sel ? Theme.primary : (preM.containsMouse ? Theme.surface_variant : Theme.surface)
+                                                    border.width: 1; border.color: sel ? Theme.primary : Theme.outline_variant
+                                                    Text {
+                                                        id: preLbl; anchors.centerIn: parent
+                                                        text: preChip.modelData
+                                                        color: preChip.sel ? Theme.on_primary : Theme.foreground
+                                                        font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: preChip.sel
+                                                    }
+                                                    MouseArea {
+                                                        id: preM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                        onClicked: Theme.setPreset(preChip.modelData)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Divider {}
+
+                                        SettingChoiceRow {
+                                            title: "Surface preset strength"
+                                            subtitle: "0.0 = wallpaper-derived · 1.0 = pure preset"
+                                            currentValue: Number(root.dthemeStrengths.surfaces || 1.0).toFixed(2)
+                                            choices: [
+                                                { label: "0.0", value: "0.00" },
+                                                { label: "0.35", value: "0.35" },
+                                                { label: "0.65", value: "0.65" },
+                                                { label: "1.0", value: "1.00" }
+                                            ]
+                                            onPicked: (v) => {
+                                                Theme.setStrength("surfaces", v);
+                                                const next = Object.assign({}, root.dthemeStrengths); next.surfaces = Number(v); root.dthemeStrengths = next;
+                                            }
+                                        }
+                                        Divider {}
+                                        SettingChoiceRow {
+                                            title: "Accent preset strength"
+                                            subtitle: "Blend accent color between wallpaper and preset"
+                                            currentValue: Number(root.dthemeStrengths.accents || 0.0).toFixed(2)
+                                            choices: [
+                                                { label: "0.0", value: "0.00" },
+                                                { label: "0.35", value: "0.35" },
+                                                { label: "0.65", value: "0.65" },
+                                                { label: "1.0", value: "1.00" }
+                                            ]
+                                            onPicked: (v) => {
+                                                Theme.setStrength("accents", v);
+                                                const next = Object.assign({}, root.dthemeStrengths); next.accents = Number(v); root.dthemeStrengths = next;
+                                            }
+                                        }
+                                        Divider {}
+                                        SettingChoiceRow {
+                                            title: "Global blend strength"
+                                            currentValue: Number(root.dthemeStrengths.global || 0.5).toFixed(2)
+                                            choices: [
+                                                { label: "0.0", value: "0.00" },
+                                                { label: "0.50", value: "0.50" },
+                                                { label: "0.75", value: "0.75" },
+                                                { label: "1.0", value: "1.00" }
+                                            ]
+                                            onPicked: (v) => {
+                                                Theme.setStrength("global", v);
+                                                const next = Object.assign({}, root.dthemeStrengths); next.global = Number(v); root.dthemeStrengths = next;
+                                            }
+                                        }
+                                    }
+
+                                    SettingCard {
+                                        visible: win.showCard("appearance", "wallpaper background image picture theme awww")
+                                        heading: "QUICK WALLPAPER STRIP"
+                                        detail: root.wallpapers.length + " recent"
+
+                                        GridLayout {
+                                            visible: root.wallpapers.length > 0
+                                            Layout.fillWidth: true
+                                            columns: 4
+                                            columnSpacing: 8
+                                            rowSpacing: 8
+
+                                            Repeater {
+                                                model: root.wallpapers.slice(0, 8)
+                                                delegate: Rectangle {
+                                                    id: wpCard
+                                                    required property var modelData
+                                                    readonly property bool isCur: root.activeWallpaper === modelData.path
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 68
+                                                    radius: Config.cornerRadius
+                                                    color: Theme.background
+                                                    border.width: isCur ? 2 : 1
+                                                    border.color: isCur ? Theme.primary : (wpM.containsMouse ? Theme.foreground : Theme.outline_variant)
+                                                    clip: true
+
+                                                    Image {
+                                                        anchors.fill: parent
+                                                        source: (wpCard.modelData.thumb || wpCard.modelData.path) ? ("file://" + (wpCard.modelData.thumb || wpCard.modelData.path)) : ""
+                                                        fillMode: Image.PreserveAspectCrop
+                                                        asynchronous: true
+                                                        sourceSize.width: 220
+                                                        sourceSize.height: 124
+                                                    }
+
+                                                    Rectangle {
+                                                        visible: wpCard.isCur
+                                                        anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 4
+                                                        width: 16; height: 16; radius: Config.cornerRadius
+                                                        color: Theme.primary
+                                                        Text { anchors.centerIn: parent; text: "✓"; color: Theme.on_primary; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
+                                                    }
+
+                                                    MouseArea {
+                                                        id: wpM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                        onClicked: {
+                                                            root.activeWallpaper = wpCard.modelData.path;
+                                                            Theme.applyWallpaper(wpCard.modelData.path);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        FooterButton {
+                                            glyph: "󰸉"
+                                            label: "Open Full Wallpaper Picker…"
+                                            onClicked: {
+                                                root.closePanel();
+                                                Quickshell.execDetached(["quickshell", "ipc", "call", "wallpaper", "open"]);
+                                            }
                                         }
                                     }
 

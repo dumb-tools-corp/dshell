@@ -15,6 +15,27 @@ Rectangle {
 
     readonly property bool isHovered: hoverHandler.hovered && (!parentBar || parentBar.pointerInsideBar)
     readonly property bool isActive: !!parentBar && (parentBar.activePopup === popupName || parentBar.activePopup === "clockformat")
+    readonly property string tooltipText: {
+        const now = sysClock.date;
+        const fullDate = root.dayNames[now.getDay()] + ", " + root.ordinal(now.getDate()) + " "
+                       + root.monthNames[now.getMonth()] + " " + now.getFullYear();
+        if (CalendarService.nextEventSummary.length > 0) {
+            return fullDate + "\n" + CalendarService.nextEventSummary;
+        }
+        return fullDate + "\nClick for calendar · Right-click for format";
+    }
+
+    onIsHoveredChanged: {
+        if (!parentBar || !parentBar.showTooltip) return;
+        if (isHovered && !isActive && parentBar.activePopup === "") {
+            parentBar.showTooltip(root, tooltipText);
+        } else {
+            parentBar.hideTooltip(root);
+        }
+    }
+    onTooltipTextChanged: {
+        if (isHovered && parentBar && parentBar.updateTooltip) parentBar.updateTooltip(root, tooltipText);
+    }
 
     height: Theme.barHeight
     width: clockText.implicitWidth + 22

@@ -47,6 +47,11 @@ ColumnLayout {
         onBackClicked: root.backClicked()
 
         IconButton {
+            glyph: "󰆓"
+            onClicked: Display.saveLayout()
+        }
+
+        IconButton {
             glyph: "󰑐"
             active: Display.busy
             onClicked: {
@@ -115,6 +120,49 @@ ColumnLayout {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: Display.setPreset(presetBtn.modelData.id)
+                    }
+                }
+            }
+        }
+
+        // Relative External Display Placement (when Extended)
+        RowLayout {
+            visible: Display.activePreset === "extend"
+            Layout.fillWidth: true
+            spacing: 4
+
+            Text {
+                text: "EXTERNAL:"
+                font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true
+                color: Theme.on_surface_variant
+            }
+
+            Repeater {
+                model: [
+                    { id: "left",  label: "Left" },
+                    { id: "right", label: "Right" },
+                    { id: "above", label: "Above" },
+                    { id: "below", label: "Below" }
+                ]
+                delegate: Rectangle {
+                    id: plChip
+                    required property var modelData
+                    readonly property bool sel: Display.activePlacement === modelData.id
+                    Layout.fillWidth: true
+                    implicitHeight: 24
+                    radius: Config.cornerRadius
+                    color: sel ? Theme.primary : (plM.containsMouse ? Theme.surface_variant : "transparent")
+                    border.width: 1
+                    border.color: sel ? Theme.primary : Theme.outline_variant
+                    Text {
+                        anchors.centerIn: parent
+                        text: plChip.modelData.label
+                        font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: plChip.sel
+                        color: plChip.sel ? Theme.on_primary : Theme.foreground
+                    }
+                    MouseArea {
+                        id: plM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: Display.setRelativePlacement(plChip.modelData.id)
                     }
                 }
             }
@@ -378,6 +426,39 @@ ColumnLayout {
                     onGlyphClicked: { if (monCard.ddcInfo) Display.setExternalBrightness(monCard.ddcInfo.bus, monCard.ddcInfo.percent <= 25 ? 80 : 25); }
                     onMoved: (v) => { if (monCard.ddcInfo) Display.setExternalBrightness(monCard.ddcInfo.bus, Math.round(v * 100)); }
                 }
+            }
+        }
+    }
+
+    // Save / Reset persistent monitor layout bar
+    RowLayout {
+        visible: Display.monitors.length > 0
+        Layout.fillWidth: true
+        spacing: 6
+
+        FooterButton {
+            Layout.fillWidth: true
+            glyph: "󰆓"
+            label: "Save Layout"
+            onClicked: Display.saveLayout()
+        }
+
+        Rectangle {
+            Layout.preferredWidth: 82
+            Layout.preferredHeight: 32
+            radius: Config.cornerRadius
+            color: rstLM.containsMouse ? Theme.alpha(Theme.error, 0.2) : "transparent"
+            border.width: 1
+            border.color: Theme.outline_variant
+            Text {
+                anchors.centerIn: parent
+                text: "Reset"
+                color: rstLM.containsMouse ? Theme.error : Theme.on_surface_variant
+                font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+            }
+            MouseArea {
+                id: rstLM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                onClicked: Display.resetSavedLayout()
             }
         }
     }

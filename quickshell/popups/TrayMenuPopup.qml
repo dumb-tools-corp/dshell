@@ -32,17 +32,8 @@ PopupBase {
         menu: root.current
     }
 
-    Rectangle {
-        width: parent.width
-        height: parent.height
-        y: 0
-        opacity: root.animProgress
-        scale: 0.975 + 0.025 * root.animProgress
-        transformOrigin: Item.Top
-        color: Theme.surface
-        border.color: Theme.popupBorderColor
-        border.width: Theme.popupBorderWidth
-        radius: Theme.popupRadius
+    PopupSurface {
+        animProgress: root.animProgress
         clip: true
 
         Flickable {

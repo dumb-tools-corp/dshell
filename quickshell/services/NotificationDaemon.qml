@@ -455,8 +455,11 @@ Scope {
 
         root.recordHistory(data, isTransientOsd);
 
-        // Not tracking a notification makes Quickshell drop it, so DND needs nothing more.
-        if (root.dnd && !isOsd && urgency !== NotificationUrgency.Critical) return;
+        // Not tracking a notification makes Quickshell drop it, so DND & per-app mute need nothing more.
+        if (urgency !== NotificationUrgency.Critical) {
+            if (root.dnd && !isOsd) return;
+            if (!isOsd && data.appName && Config.isNotificationAppMuted(data.appName)) return;
+        }
 
         n.tracked = true;
 
@@ -636,7 +639,15 @@ Scope {
             property bool _animShown: false
             property bool _closing: false
             property int selectedIndex: -1
+            property int ageTick: 0
             readonly property bool open: root.centerOpen
+
+            Timer {
+                interval: 60000
+                running: centerWin.open && centerWin.visible
+                repeat: true
+                onTriggered: centerWin.ageTick++
+            }
 
             function clampSelection() {
                 if (historyModel.count === 0) selectedIndex = -1;
@@ -843,6 +854,42 @@ Scope {
 
                     Rectangle { width: parent.width; height: 1; color: Theme.outline_variant }
 
+                    // Muted Apps strip (shown when any app is muted, 1-click unmute)
+                    Flow {
+                        visible: Array.isArray(Config.mutedNotificationApps) && Config.mutedNotificationApps.length > 0
+                        width: parent.width
+                        spacing: 5
+
+                        Text {
+                            height: 22
+                            verticalAlignment: Text.AlignVCenter
+                            text: "Muted:"
+                            font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true
+                            color: Theme.warning
+                        }
+
+                        Repeater {
+                            model: Array.isArray(Config.mutedNotificationApps) ? Config.mutedNotificationApps : []
+                            delegate: Rectangle {
+                                id: mChip
+                                required property string modelData
+                                width: mLbl.implicitWidth + 14; height: 22; radius: Config.cornerRadius
+                                color: mChipM.containsMouse ? Theme.alpha(Theme.warning, 0.28) : Theme.alpha(Theme.warning, 0.14)
+                                border.width: 1; border.color: Theme.alpha(Theme.warning, 0.55)
+                                Text {
+                                    id: mLbl; anchors.centerIn: parent
+                                    text: "󰂛 " + mChip.modelData + " ×"
+                                    font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true
+                                    color: Theme.warning
+                                }
+                                MouseArea {
+                                    id: mChipM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    onClicked: Config.toggleMutedNotificationApp(mChip.modelData)
+                                }
+                            }
+                        }
+                    }
+
                     // Empty state
                     Item {
                         visible: historyModel.count === 0
@@ -924,7 +971,7 @@ Scope {
                                         color: Theme.on_surface_variant
                                     }
                                     Text {
-                                        text: "· " + root.formatAge(hCard.ts)
+                                        text: "· " + (centerWin.ageTick >= 0 ? root.formatAge(hCard.ts) : "")
                                         font.family: Theme.fontFamily; font.pixelSize: 9
                                         color: Theme.outline
                                     }
@@ -951,15 +998,31 @@ Scope {
                                 }
                             }
 
-                            Text {
+                            Row {
                                 anchors.top: parent.top; anchors.right: parent.right
                                 anchors.topMargin: 6; anchors.rightMargin: 8
-                                text: "×"
-                                font.family: Theme.fontFamily; font.pixelSize: 14
-                                color: rmHM.containsMouse ? Theme.error : Theme.outline
-                                MouseArea {
-                                    id: rmHM; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.removeHistory(hCard.hid)
+                                spacing: 8
+
+                                Text {
+                                    visible: hCard.appName.length > 0 && hCard.appName !== "System" && hCard.appName !== "Quickshell"
+                                    readonly property bool appMuted: Config.isNotificationAppMuted(hCard.appName)
+                                    text: appMuted ? "󰂛" : "󰂚"
+                                    font.family: Theme.fontFamily; font.pixelSize: 11
+                                    color: appMuted ? Theme.warning : (muteAppM.containsMouse ? Theme.primary : Theme.outline)
+                                    MouseArea {
+                                        id: muteAppM; anchors.fill: parent; anchors.margins: -3; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: Config.toggleMutedNotificationApp(hCard.appName)
+                                    }
+                                }
+
+                                Text {
+                                    text: "×"
+                                    font.family: Theme.fontFamily; font.pixelSize: 14
+                                    color: rmHM.containsMouse ? Theme.error : Theme.outline
+                                    MouseArea {
+                                        id: rmHM; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.removeHistory(hCard.hid)
+                                    }
                                 }
                             }
                         }

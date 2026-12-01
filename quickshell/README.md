@@ -104,7 +104,7 @@ The menu can hide/show widgets, launch Waypaper, open the Quickshell configurati
 
 - Hyprland (`hyprctl`) and Quickshell with Qt Quick
 - dsearch on `PATH`: launcher search, OCR and the calendar popup (`dsearch calendar list|add|open`)
-- SwayNC (`swaync-client`) and `notify-send` (libnotify)
+- `libnotify` (`notify-send`) — Quickshell's built-in `NotificationDaemon` owns `org.freedesktop.Notifications` directly (no SwayNC required)
 - `cliphist`, `wl-copy`, `wtype` for clipboard workflows
 - `~/.config/hypr/scripts/caffeine.sh` (toggle script; it must create/remove `/tmp/caffeine_on`)
 - `powerprofilesctl`, `hyprsunset`, `xdg-open`, `waypaper` (desktop wallpaper menu action), and a terminal (`terminalCmd`, default `ghostty`)

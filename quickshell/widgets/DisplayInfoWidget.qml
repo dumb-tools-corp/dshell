@@ -1,10 +1,10 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
-import Quickshell.Io
 import Quickshell.Hyprland
 import ".."
 
+// Desktop Display Spec widget driven directly by the event-driven `Display` singleton (zero polling).
 WidgetFrame {
     id: root
     widgetId: "displayinfo"
@@ -13,29 +13,18 @@ WidgetFrame {
     minWidth: 225; minHeight: 136; maxWidth: 440; maxHeight: 300
     compactWidth: 276; compactHeight: 156; expandedWidth: 356; expandedHeight: 236
 
-    property string monName: "—"
-    property string monRes: "—"
-    property string monScale: "—"
-    property string monModel: "—"
-
-    Process {
-        id: monProc
-        command: ["sh", "-c", "hyprctl monitors -j 2>/dev/null | jq -r '.[0] | \"\\(.name)|\\(.width)x\\(.height)@\\(.refreshRate | round)Hz|\\(.scale)|\\(.description)\"'"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const p = text.trim().split("|");
-                if (p.length >= 4) {
-                    root.monName = p[0];
-                    root.monRes = p[1];
-                    root.monScale = p[2] + "x";
-                    root.monModel = p[3];
-                }
-            }
+    readonly property var primaryMon: {
+        if (Display.monitors.length === 0) return null;
+        for (let i = 0; i < Display.monitors.length; i++) {
+            if (Display.monitors[i].focused) return Display.monitors[i];
         }
+        return Display.monitors[0];
     }
 
-    Timer { interval: 20000; running: root.visible; repeat: true; onTriggered: if (!monProc.running) monProc.running = true }
-    Component.onCompleted: monProc.running = true
+    readonly property string monName: primaryMon ? primaryMon.name : "—"
+    readonly property string monRes: primaryMon ? Display.formatMode(primaryMon) : "—"
+    readonly property string monScale: primaryMon ? (Number(primaryMon.scale || 1).toFixed(2).replace(/\.?0+$/, "") + "×") : "—"
+    readonly property string monModel: primaryMon ? primaryMon.description : "—"
 
     ColumnLayout {
         anchors.fill: parent

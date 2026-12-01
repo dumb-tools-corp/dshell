@@ -9,9 +9,13 @@ PopupBase {
 
     popupName: "calendar"
     popupGravity: Edges.Bottom          // centred under the clock
-    // Horizontal layout: month grid on the left, agenda on the right.
+    // Constant layer-shell height prevents Wayland resize jitter when opening the Add Event form.
     implicitWidth: 14 + 264 + 14 + 1 + 14 + 270 + 14
-    implicitHeight: calLayout.implicitHeight + 28
+    implicitHeight: 460
+
+    mask: Region {
+        item: surfaceCard
+    }
 
     property var today: new Date()
     property int viewYear: today.getFullYear()
@@ -187,17 +191,12 @@ PopupBase {
 
 
     // ---- UI ----------------------------------------------------------------------
-    Rectangle {
-        width: parent.width
-        height: parent.height
-        y: Math.round((1.0 - root.animProgress) * -8)
-        opacity: root.animProgress
-        scale: 0.98 + 0.02 * root.animProgress
-        transformOrigin: Item.Top
-        color: Theme.surface
-        border.color: Theme.popupBorderColor
-        border.width: Theme.popupBorderWidth
-        radius: Theme.popupRadius
+    PopupSurface {
+        id: surfaceCard
+        animProgress: root.animProgress
+        surfaceHeight: Math.min(460, Math.max(240, calLayout.implicitHeight + 28))
+        animateHeight: root.open && root._animShown
+        clip: true
 
         RowLayout {
             anchors.fill: parent

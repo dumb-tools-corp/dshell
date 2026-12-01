@@ -38,6 +38,7 @@ Singleton {
     property bool showBattery: true
     property bool showClock: true
     property bool showNotificationsBell: true
+    property var mutedNotificationApps: []
     property bool showActivityPill: true
     property string clockFormat: "weekday"
 
@@ -83,7 +84,7 @@ Singleton {
         "barHeight", "barMargin", "autoHideBar", "barTransparent", "barOpacity", "barSmartContrast",
         "showWorkspaces", "showMpris", "showDictation", "showCaffeine", "showDsearch", "showTray",
         "trayCollapsible", "trayHiddenApps",
-        "showNetwork", "showBluetooth", "showBattery", "showClock", "showNotificationsBell", "showActivityPill", "clockFormat",
+        "showNetwork", "showBluetooth", "showBattery", "showClock", "showNotificationsBell", "mutedNotificationApps", "showActivityPill", "clockFormat",
         "launcherExcludedExtensions", "launcherAllowedExtensions",
         "desktopWidgetsEnabled", "showDesktopWidgetsButton", "desktopGridSnap", "desktopClockX", "desktopClockY", "desktopSystemX", "desktopSystemY",
         "desktopWidgets", "desktopWidgetsByMonitor", "desktopLayoutPresets", "activeLayoutPreset",
@@ -567,6 +568,26 @@ Singleton {
         const k = String(appKey || "").trim().toLowerCase();
         if (!k || !Array.isArray(root.trayHiddenApps)) return;
         root.trayHiddenApps = root.trayHiddenApps.filter(x => String(x || "").trim().toLowerCase() !== k);
+        save();
+    }
+
+    function isNotificationAppMuted(appName) {
+        const k = String(appName || "").trim().toLowerCase();
+        if (!k || !Array.isArray(root.mutedNotificationApps)) return false;
+        for (let i = 0; i < root.mutedNotificationApps.length; i++) {
+            if (String(root.mutedNotificationApps[i] || "").trim().toLowerCase() === k) return true;
+        }
+        return false;
+    }
+
+    function toggleMutedNotificationApp(appName) {
+        const k = String(appName || "").trim();
+        if (!k) return;
+        const low = k.toLowerCase();
+        const cur = Array.isArray(root.mutedNotificationApps) ? root.mutedNotificationApps.slice() : [];
+        const filtered = cur.filter(x => String(x || "").trim().toLowerCase() !== low);
+        if (filtered.length === cur.length) filtered.push(k);
+        root.mutedNotificationApps = filtered;
         save();
     }
 

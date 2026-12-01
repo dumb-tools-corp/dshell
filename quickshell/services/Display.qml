@@ -9,11 +9,13 @@ import Quickshell.Hyprland
 Singleton {
     id: root
 
+    readonly property string savedLayoutPath: Quickshell.env("HOME") + "/.config/hypr/conf/dshell-monitors.lua"
     property var monitors: []          // Parsed from `hyprctl monitors all -j`
     property bool busy: false
     property bool ddcAvailable: false
     property var ddcMap: ({})          // monitorName -> { bus, percent }
     property string activePreset: ""   // "extend" | "mirror" | "external" | "internal" | ""
+    property string activePlacement: "right" // "left" | "right" | "above" | "below"
 
     readonly property int count: monitors.length
     readonly property int enabledCount: {
@@ -93,6 +95,10 @@ Singleton {
             root.activePreset = "internal";
         } else {
             root.activePreset = "extend";
+            if (ext.x < intr.x) root.activePlacement = "left";
+            else if (ext.y < intr.y) root.activePlacement = "above";
+            else if (ext.y > intr.y) root.activePlacement = "below";
+            else root.activePlacement = "right";
         }
     }
 
@@ -208,6 +214,81 @@ Singleton {
         root.busy = true;
         applyProc.command = ["sh", "-c", script];
         applyProc.running = true;
+    }
+
+    function setRelativePlacement(side) {
+        const intr = root.internalMonitor;
+        const ext = root.externalMonitor;
+        if (!intr || !ext) return;
+        const iName = escapeLua(intr.name);
+        const eName = escapeLua(ext.name);
+        const iScale = intr.scale > 0 ? intr.scale : 1.2;
+        const eScale = ext.scale > 0 ? ext.scale : 1.0;
+        const iW = Math.round(intr.width / iScale);
+        const iH = Math.round(intr.height / iScale);
+        const eW = Math.round(ext.width / eScale);
+        const eH = Math.round(ext.height / eScale);
+
+        let iPos = "0x0";
+        let ePos = iW + "x0";
+        if (side === "left") {
+            iPos = eW + "x0";
+            ePos = "0x0";
+        } else if (side === "above") {
+            iPos = "0x" + eH;
+            ePos = "0x0";
+        } else if (side === "below") {
+            iPos = "0x0";
+            ePos = "0x" + iH;
+        }
+        root.activePlacement = side;
+        const script =
+            "hyprctl eval \"hl.monitor({ output = '" + iName + "', mode = 'preferred', position = '" + iPos + "', scale = " + iScale + " })\" >/dev/null 2>&1 " +
+            "|| hyprctl keyword monitor \"" + intr.name + ",preferred," + iPos + "," + iScale + "\" >/dev/null 2>&1 || true; " +
+            "hyprctl eval \"hl.monitor({ output = '" + eName + "', mode = 'preferred', position = '" + ePos + "', scale = " + eScale + " })\" >/dev/null 2>&1 " +
+            "|| hyprctl keyword monitor \"" + ext.name + ",preferred," + ePos + "," + eScale + "\" >/dev/null 2>&1 || true";
+        root.busy = true;
+        applyProc.command = ["sh", "-c", script];
+        applyProc.running = true;
+    }
+
+    function saveLayout() {
+        if (!Array.isArray(root.monitors) || root.monitors.length === 0) return;
+        const lines = [
+            "-- Auto-managed by Quickshell Display Manager (dshell).",
+            "-- Saved monitor topology; conf/devices.lua is never modified."
+        ];
+        for (let i = 0; i < root.monitors.length; i++) {
+            const m = root.monitors[i];
+            const name = escapeLua(m.name);
+            if (m.disabled) {
+                lines.push("hl.monitor({ output = '" + name + "', disabled = true })");
+            } else {
+                const mode = m.width + "x" + m.height + "@" + Math.round(m.refreshRate);
+                const pos = Math.round(m.x) + "x" + Math.round(m.y);
+                const scale = Number(m.scale || 1).toFixed(2).replace(/\.?0+$/, "");
+                let extra = "";
+                if (m.transform) extra += ", transform = " + Number(m.transform);
+                if (m.mirrorOf && m.mirrorOf !== "none") extra += ", mirror = '" + escapeLua(m.mirrorOf) + "'";
+                lines.push("hl.monitor({ output = '" + name + "', mode = '" + mode + "', position = '" + pos + "', scale = " + scale + extra + " })");
+            }
+        }
+        savedLayoutFile.setText(lines.join("\n") + "\n");
+        Notify.status("Monitor layout saved to conf/dshell-monitors.lua");
+    }
+
+    function resetSavedLayout() {
+        savedLayoutFile.setText("-- Auto-managed by Quickshell Display Manager (dshell).\n-- No saved layout overrides.\n");
+        Quickshell.execDetached(["hyprctl", "reload"]);
+        refreshTimer.restart();
+        Notify.status("Saved monitor layout cleared");
+    }
+
+    FileView {
+        id: savedLayoutFile
+        path: root.savedLayoutPath
+        watchChanges: false
+        printErrors: false
     }
 
     function setExternalBrightness(bus, percent) {

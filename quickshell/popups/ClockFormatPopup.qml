@@ -50,17 +50,9 @@ PopupBase {
         return dayNames[now.getDay()] + " " + time;
     }
 
-    Rectangle {
-        width: parent.width
-        height: parent.height
-        y: Math.round((1.0 - root.animProgress) * -8)
-        opacity: root.animProgress
-        scale: 0.98 + 0.02 * root.animProgress
-        transformOrigin: Item.Top
-        color: Theme.surface
-        border.color: Theme.popupBorderColor
-        border.width: Theme.popupBorderWidth
-        radius: Theme.popupRadius
+    PopupSurface {
+        animProgress: root.animProgress
+        clip: true
 
         ColumnLayout {
             id: mainCol

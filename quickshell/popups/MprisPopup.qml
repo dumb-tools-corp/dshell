@@ -12,20 +12,18 @@ PopupBase {
     popupName: "mpris"
     popupGravity: Edges.Bottom | Edges.Right
     implicitWidth: 320
-    implicitHeight: mainLayout.implicitHeight + 28
+    implicitHeight: 300
 
-    Rectangle {
+    mask: Region {
+        item: bg
+    }
+
+    PopupSurface {
         id: bg
-        width: parent.width
-        height: parent.height
-        y: Math.round((1.0 - root.animProgress) * -8)
-        opacity: root.animProgress
-        scale: 0.98 + 0.02 * root.animProgress
-        transformOrigin: Item.Top
-        color: Theme.surface
-        border.color: Theme.popupBorderColor
-        border.width: Theme.popupBorderWidth
-        radius: Theme.popupRadius
+        animProgress: root.animProgress
+        surfaceHeight: Math.min(300, Math.max(120, mainLayout.implicitHeight + 28))
+        animateHeight: root.open && root._animShown
+        clip: true
 
         ColumnLayout {
             id: mainLayout
