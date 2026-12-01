@@ -31,7 +31,11 @@ Item {
     property bool expanded: false
     property bool dragging: false
     property bool resizing: false
+    property bool selected: false
     property bool customizerOpen: false
+    property bool adaptiveLightBg: !Theme.isDark
+    property bool adaptiveBusyBg: false
+    property bool adaptiveSplitBg: false
     property var snapCallback: null
 
     readonly property bool wantsKeyboardFocus: root.customizerOpen
@@ -39,6 +43,10 @@ Item {
     signal activated()
     signal closeRequested()
     signal removeRequested()
+    signal selectionToggled(bool additive)
+    signal groupDragStarted()
+    signal groupDragMoved(real dx, real dy)
+    signal groupDragEnded()
     signal geometryCommitted(real gx, real gy, real gw, real gh, bool gExpanded)
     signal dragEnded()
 
@@ -106,9 +114,9 @@ Item {
         id: tileBg
         anchors.fill: parent
         radius: Config.cornerRadius
-        color: "transparent"
-        border.width: (iconHover.hovered || root.dragging || root.customizerOpen) ? 1 : 0
-        border.color: root.dragging || root.customizerOpen ? root.accentColor : Theme.alpha(Theme.outline, 0.75)
+        color: root.selected ? Theme.alpha(Theme.primary, 0.16) : "transparent"
+        border.width: root.selected ? 2 : ((iconHover.hovered || root.dragging || root.customizerOpen) ? 1 : 0)
+        border.color: root.selected ? Theme.primary : (root.dragging || root.customizerOpen ? root.accentColor : Theme.alpha(Theme.outline, 0.75))
 
         Behavior on border.color { ColorAnimation { duration: 110 } }
 
@@ -206,20 +214,43 @@ Item {
                 }
             }
 
-            // Clean desktop label directly on the wallpaper
-            Text {
-                id: labelText
+            // Adaptive desktop label directly on the wallpaper (contrasts with pixels behind this folder)
+            Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: parent.width
-                text: root.folderLabel
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignHCenter
-                color: Theme.foreground
-                style: Text.Raised
-                styleColor: Qt.rgba(0, 0, 0, 0.55)
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSizeSmall
-                font.bold: true
+                height: labelText.implicitHeight + (root.adaptiveSplitBg ? 4 : 0)
+
+                // Subtle scrim pill ONLY when this folder's label straddles a stark dark/light seam
+                Rectangle {
+                    visible: root.adaptiveSplitBg
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width, labelText.implicitWidth + 10)
+                    height: parent.height
+                    radius: Config.cornerRadius
+                    color: Theme.isDark ? Qt.rgba(0.05, 0.05, 0.08, 0.74) : Qt.rgba(0.97, 0.97, 0.99, 0.82)
+                    border.width: 1
+                    border.color: Theme.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.14)
+                    Behavior on color { ColorAnimation { duration: 180 } }
+                }
+
+                Text {
+                    id: labelText
+                    anchors.centerIn: parent
+                    width: parent.width - (root.adaptiveSplitBg ? 8 : 0)
+                    text: root.folderLabel
+                    elide: Text.ElideRight
+                    horizontalAlignment: Text.AlignHCenter
+                    readonly property bool useDarkInk: root.adaptiveSplitBg ? !Theme.isDark : root.adaptiveLightBg
+                    color: useDarkInk ? "#101016" : "#f8f8fc"
+                    style: root.adaptiveSplitBg ? Text.Normal : Text.Raised
+                    styleColor: useDarkInk
+                        ? Qt.rgba(1, 1, 1, root.adaptiveBusyBg ? 0.90 : 0.74)
+                        : Qt.rgba(0, 0, 0, root.adaptiveBusyBg ? 0.94 : 0.82)
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSizeSmall
+                    font.bold: true
+                    Behavior on color { ColorAnimation { duration: 180 } }
+                }
             }
         }
     }
@@ -239,11 +270,18 @@ Item {
         property real startX: 0
         property real startY: 0
         property bool moved: false
+        property bool toggledOnly: false
 
         onPressed: (mouse) => {
             root.activated();
+            toggledOnly = false;
             if (mouse.button === Qt.RightButton) {
                 root.customizerOpen = !root.customizerOpen;
+                return;
+            }
+            if ((mouse.modifiers & Qt.ShiftModifier) || (mouse.modifiers & Qt.ControlModifier)) {
+                toggledOnly = true;
+                root.selectionToggled(true);
                 return;
             }
             root.customizerOpen = false;
@@ -253,10 +291,11 @@ Item {
             startX = root.x;
             startY = root.y;
             moved = false;
+            if (root.selected) root.groupDragStarted();
         }
 
         onPositionChanged: (mouse) => {
-            if (!(mouse.buttons & Qt.LeftButton)) return;
+            if (toggledOnly || !(mouse.buttons & Qt.LeftButton)) return;
             const pt = mapToItem(root.parent, mouse.x, mouse.y);
             const dx = pt.x - pressX;
             const dy = pt.y - pressY;
@@ -277,15 +316,17 @@ Item {
                 const c = root.clampPosition(tx, ty, root.width, root.height);
                 root.x = c.x;
                 root.y = c.y;
+                if (root.selected) root.groupDragMoved(root.x - startX, root.y - startY);
             }
         }
 
         onReleased: (mouse) => {
-            if (mouse.button !== Qt.LeftButton) return;
+            if (mouse.button !== Qt.LeftButton || toggledOnly) return;
             if (moved) {
                 root.dragging = false;
                 root.dragEnded();
-                root.geometryCommitted(root.x, root.y, root.width, root.height, false);
+                if (root.selected) root.groupDragEnded();
+                else root.geometryCommitted(root.x, root.y, root.width, root.height, false);
             } else {
                 root.openInFileManager();
             }

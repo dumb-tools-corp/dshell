@@ -34,6 +34,38 @@ WidgetFrame {
 
     readonly property bool showExpandedDetails: expanded || isTall
     readonly property string unitSuffix: Config.desktopWeatherUnits === "f" ? "°F" : "°C"
+    readonly property int cacheTtlMs: 1200000 // 20 min
+    readonly property string cacheSignature: String(Config.desktopWeatherCity || "").trim().toLowerCase() + "|" + String(Config.desktopWeatherUnits || "c")
+    property bool _hydrated: false
+
+    function applyWeatherSnapshot(snap, updatedAtMs) {
+        if (!snap || typeof snap !== "object") return false;
+        root.tempText = String(snap.tempText || "--");
+        root.feelsLikeText = String(snap.feelsLikeText || "--");
+        root.conditionText = String(snap.conditionText || "Clear");
+        root.glyph = String(snap.glyph || "󰖐");
+        root.humidityText = String(snap.humidityText || "--");
+        root.windText = String(snap.windText || "--");
+        root.uvText = String(snap.uvText || "--");
+        root.locationName = String(snap.locationName || "");
+        root.forecastDays = Array.isArray(snap.forecastDays) ? snap.forecastDays : [];
+        root.updatedAt = updatedAtMs > 0 ? Qt.formatTime(new Date(updatedAtMs), "HH:mm") : String(snap.updatedAt || "");
+        root.errorText = "";
+        return true;
+    }
+
+    function hydrateAndMaybeFetch(force) {
+        if (!visible) return;
+        if (!RuntimeState.isLoaded && !force) return;
+        const entry = RuntimeState.getCache("weather", root.cacheTtlMs, root.cacheSignature);
+        if (entry.hit) {
+            applyWeatherSnapshot(entry.data, entry.updatedAtMs);
+            root._hydrated = true;
+        }
+        if (force || !entry.hit || entry.stale) {
+            fetchWeather();
+        }
+    }
 
     function weatherGlyph(code) {
         const c = Number(code) || 0;
@@ -113,6 +145,18 @@ WidgetFrame {
                     };
                 });
                 root.updatedAt = Qt.formatTime(new Date(), "HH:mm");
+                RuntimeState.setCache("weather", {
+                    tempText: root.tempText,
+                    feelsLikeText: root.feelsLikeText,
+                    conditionText: root.conditionText,
+                    glyph: root.glyph,
+                    humidityText: root.humidityText,
+                    windText: root.windText,
+                    uvText: root.uvText,
+                    locationName: root.locationName,
+                    forecastDays: root.forecastDays,
+                    updatedAt: root.updatedAt
+                }, root.cacheSignature);
             } catch (e) {
                 root.errorText = "Parse error";
             }
@@ -130,18 +174,25 @@ WidgetFrame {
 
     Connections {
         target: Config
-        function onDesktopWeatherCityChanged() { root.fetchWeather(); }
-        function onDesktopWeatherUnitsChanged() { root.fetchWeather(); }
+        function onDesktopWeatherCityChanged() { root.hydrateAndMaybeFetch(true); }
+        function onDesktopWeatherUnitsChanged() { root.hydrateAndMaybeFetch(true); }
+    }
+
+    Connections {
+        target: RuntimeState
+        function onIsLoadedChanged() {
+            if (RuntimeState.isLoaded && !root._hydrated) root.hydrateAndMaybeFetch(false);
+        }
     }
 
     Timer {
-        interval: 1200000 // 20 min
+        interval: 60000 // check staleness every 1 min; refreshes when cache age >= 20 min
         running: root.visible
         repeat: true
-        onTriggered: root.fetchWeather()
+        onTriggered: root.hydrateAndMaybeFetch(false)
     }
 
-    Component.onCompleted: fetchWeather()
+    Component.onCompleted: hydrateAndMaybeFetch(false)
 
     headerActions: [
         Rectangle {

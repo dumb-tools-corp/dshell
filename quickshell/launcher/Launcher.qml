@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Wayland
 import Quickshell.Io
 import Quickshell.Hyprland
+import "LauncherHelpers.js" as Helpers
 import ".."
 
 // Launcher: apps, dsearch HTTP/SSE lexical/OCR/web/calendar/RAG search, modular preview pane, clipboard, emoji, calculator, unit conversion, configurable !bangs, and dmenu IPC.
@@ -71,6 +72,7 @@ PanelWindow {
         { id: "fullshot",  title: "Capture Fullscreen (Ctrl+A)",          kw: "fullscreen screenshot capture monitor all", glyph: "󰍹", cmd: ["quickshell", "ipc", "call", "capture", "fullscreen"] },
         { id: "scroll",    title: "Capture Scrolling Screenshot",         kw: "scroll screenshot long page stitch capture", glyph: "󰹑", cmd: ["quickshell", "ipc", "call", "capture", "scroll"] },
         { id: "record",    title: "Record Screen (MP4)",                  kw: "record video screen mp4 wf-recorder",      glyph: "󰑋", cmd: ["quickshell", "ipc", "call", "capture", "record"] },
+        { id: "color",     title: "Screen Color Picker (Eyedropper)",     kw: "color picker eyedropper hex rgb oklch swatch", glyph: "󰈊", cmd: ["quickshell", "ipc", "call", "capture", "colorpicker"] },
         { id: "mode-foc",  title: "Toggle Focus Mode",                    kw: "focus mode dnd pomodoro work",             glyph: "󰔟", cmd: ["quickshell", "ipc", "call", "mode", "toggle", "focus"] },
         { id: "mode-pre",  title: "Toggle Presentation Mode",             kw: "presentation screen share dnd caffeine",   glyph: "󰐨", cmd: ["quickshell", "ipc", "call", "mode", "toggle", "presentation"] },
         { id: "mode-ngt",  title: "Toggle Night Mode",                    kw: "night mode dark warm light dnd",           glyph: "󰖔", cmd: ["quickshell", "ipc", "call", "mode", "toggle", "night"] },
@@ -87,16 +89,6 @@ PanelWindow {
         { id: "m-clip",    title: "Clipboard History",                 kw: "clipboard history paste copy",             glyph: "󰅌", mode: "clipboard" },
         { id: "m-emoji",   title: "Emoji Picker",                      kw: "emoji emoticon smiley",                       glyph: "󰞅", mode: "emoji" }
     ]
-
-    readonly property var unitTable: ({
-        length: { m: 1, meter: 1, meters: 1, km: 1000, cm: 0.01, mm: 0.001, mi: 1609.344, mile: 1609.344, miles: 1609.344,
-                  ft: 0.3048, foot: 0.3048, feet: 0.3048, "in": 0.0254, inch: 0.0254, inches: 0.0254, yd: 0.9144 },
-        mass:   { kg: 1, g: 0.001, mg: 0.000001, lb: 0.45359237, lbs: 0.45359237, oz: 0.028349523125, t: 1000 },
-        volume: { l: 1, ml: 0.001, gal: 3.785411784, qt: 0.946352946, pt: 0.473176473, cup: 0.2365882365, floz: 0.0295735295625 },
-        data:   { b: 1, kb: 1000, mb: 1e6, gb: 1e9, tb: 1e12, kib: 1024, mib: 1048576, gib: 1073741824, tib: 1099511627776 },
-        time:   { s: 1, sec: 1, min: 60, h: 3600, hr: 3600, d: 86400, day: 86400, days: 86400, wk: 604800, week: 604800 },
-        speed:  { "m/s": 1, "km/h": 0.2777777778, kph: 0.2777777778, mph: 0.44704, kn: 0.5144444444 }
-    })
 
     // ------------------------------------------------------------------ state
     property bool open: false
@@ -119,7 +111,7 @@ PanelWindow {
     property bool wallpaperSearchActive: false
 
     property var targetScreen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
-    property var store: ({ apps: ({}), emoji: [], hidden: [] })
+    property var store: ({ apps: ({}), emoji: [], hidden: [], pinned: [] })
     property var emojiData: []
     property var clipLines: []
 
@@ -210,7 +202,8 @@ PanelWindow {
                 root.store = {
                     apps: s.apps || ({}),
                     emoji: s.emoji || [],
-                    hidden: Array.isArray(s.hidden) ? s.hidden : []
+                    hidden: Array.isArray(s.hidden) ? s.hidden : [],
+                    pinned: Array.isArray(s.pinned) ? s.pinned : []
                 };
             } catch (e) { /* first run */ }
             root.loadDsearchConfig();
@@ -223,20 +216,25 @@ PanelWindow {
     }
 
     function saveStore() {
-        sh("mkdir -p \"$1\" && printf '%s' \"$2\" > \"$1/state.json\"", [stateDir, JSON.stringify({ apps: store.apps, emoji: store.emoji, hidden: store.hidden })]);
+        sh("mkdir -p \"$1\" && printf '%s' \"$2\" > \"$1/state.json\"", [stateDir, JSON.stringify({
+            apps: store.apps,
+            emoji: store.emoji,
+            hidden: store.hidden,
+            pinned: store.pinned || []
+        })]);
     }
 
     function bumpApp(id) {
         const apps = Object.assign({}, store.apps);
         const r = apps[id] || { n: 0, t: 0 };
         apps[id] = { n: r.n + 1, t: Date.now() };
-        store = { apps: apps, emoji: store.emoji, hidden: store.hidden };
+        store = { apps: apps, emoji: store.emoji, hidden: store.hidden, pinned: store.pinned || [] };
         saveStore();
     }
 
     function bumpEmoji(g) {
         const list = [g].concat(store.emoji.filter(x => x !== g)).slice(0, 32);
-        store = { apps: store.apps, emoji: list, hidden: store.hidden };
+        store = { apps: store.apps, emoji: list, hidden: store.hidden, pinned: store.pinned || [] };
         saveStore();
     }
 
@@ -247,8 +245,24 @@ PanelWindow {
     function setAppHidden(id, hide) {
         let list = store.hidden.filter(x => x !== id);
         if (hide) list.push(id);
-        store = { apps: store.apps, emoji: store.emoji, hidden: list };
+        store = { apps: store.apps, emoji: store.emoji, hidden: list, pinned: store.pinned || [] };
         saveStore();
+    }
+
+    function isPinned(key) {
+        const list = store.pinned || [];
+        return list.indexOf(String(key || "")) >= 0;
+    }
+
+    function togglePinned(key) {
+        const k = String(key || "");
+        if (!k) return;
+        const cur = Array.isArray(store.pinned) ? store.pinned : [];
+        const exists = cur.indexOf(k) >= 0;
+        const next = exists ? cur.filter(x => x !== k) : cur.concat([k]);
+        store = { apps: store.apps, emoji: store.emoji, hidden: store.hidden, pinned: next };
+        saveStore();
+        Notify.status(exists ? "Unpinned from Launcher" : "Pinned to Launcher top");
     }
 
     function copyDesktopPath(id) {
@@ -650,64 +664,10 @@ PanelWindow {
         onTriggered: if (root.open && root.mode === "clipboard") root.loadClipboard()
     }
 
-    // ------------------------------------------------------------------ text scoring / highlight
-    function scoreText(text, terms, fuzzy) {
-        const lower = String(text).toLowerCase();
-        let total = 0;
-        const hits = [];
-        for (let t = 0; t < terms.length; t++) {
-            const q = terms[t];
-            const i = lower.indexOf(q);
-            if (i >= 0) {
-                let s = 300 - Math.min(i, 60);
-                if (lower === q) s = 1000;
-                else if (i === 0) s = 700;
-                else {
-                    const c = lower.charAt(i - 1);
-                    if (c === " " || c === "-" || c === "_" || c === "." || c === "/" || c === "(") s = 500;
-                }
-                total += s;
-                for (let k = 0; k < q.length; k++) hits.push(i + k);
-            } else if (fuzzy && q.length >= 2) {
-                let pos = -1, gaps = 0, last = -2;
-                const idx = [];
-                for (let k = 0; k < q.length; k++) {
-                    const j = lower.indexOf(q.charAt(k), pos + 1);
-                    if (j < 0) return null;
-                    if (j !== last + 1) gaps++;
-                    idx.push(j);
-                    last = j;
-                    pos = j;
-                }
-                total += Math.max(20, 160 - gaps * 20);
-                for (let k = 0; k < idx.length; k++) hits.push(idx[k]);
-            } else {
-                return null;
-            }
-        }
-        return { s: terms.length > 0 ? total / terms.length : 0, hits: hits };
-    }
-
-    function esc(s) {
-        return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    }
-
-    function highlight(text, hits, color) {
-        const str = String(text);
-        if (!hits || hits.length === 0) return esc(str);
-        const set = {};
-        for (let i = 0; i < hits.length; i++) set[hits[i]] = true;
-        let out = "";
-        let on = false;
-        for (let i = 0; i < str.length; i++) {
-            const h = set[i] === true;
-            if (h && !on) { out += "<font color=\"" + color + "\"><b>"; on = true; }
-            if (!h && on) { out += "</b></font>"; on = false; }
-            out += esc(str.charAt(i));
-        }
-        if (on) out += "</b></font>";
-        return out;
-    }
+    // ------------------------------------------------------------------ text scoring / highlight / math (delegated to LauncherHelpers.js)
+    function scoreText(text, terms, fuzzy) { return Helpers.scoreText(text, terms, fuzzy); }
+    function esc(s) { return Helpers.esc(s); }
+    function highlight(text, hits, color) { return Helpers.highlight(text, hits, color); }
 
     function iconSrc(name, fallback) {
         if (name && name.charAt(0) === "/") return "file://" + name;
@@ -723,165 +683,10 @@ PanelWindow {
         return "";
     }
 
-    function fmtNum(v) {
-        if (!isFinite(v)) return "∞";
-        if (Math.abs(v) < 1e15 && Math.round(v) === v) return String(v);
-        return String(parseFloat(v.toPrecision(12)));
-    }
-
-    function humanSize(b) {
-        const u = ["B", "KB", "MB", "GB", "TB"];
-        let i = 0;
-        let v = b;
-        while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
-        return (i === 0 ? String(v) : v.toFixed(1)) + " " + u[i];
-    }
-
-    function tilde(p) {
-        return p.indexOf(homeDir) === 0 ? "~" + p.slice(homeDir.length) : p;
-    }
-
-    // ------------------------------------------------------------------ calculator
-    function calcEval(src) {
-        const s = src.toLowerCase().replace(/×/g, "*").replace(/÷/g, "/").replace(/\*\*/g, "^");
-        const toks = [];
-        let i = 0;
-        const isDigit = (c) => c >= "0" && c <= "9";
-        const isAlpha = (c) => c >= "a" && c <= "z";
-        while (i < s.length) {
-            const c = s.charAt(i);
-            if (c === " ") { i++; continue; }
-            if (isDigit(c) || c === ".") {
-                let j = i;
-                while (j < s.length && (isDigit(s.charAt(j)) || s.charAt(j) === ".")) j++;
-                if (s.charAt(j) === "e") {
-                    let k = j + 1;
-                    if (s.charAt(k) === "+" || s.charAt(k) === "-") k++;
-                    if (isDigit(s.charAt(k))) {
-                        while (k < s.length && isDigit(s.charAt(k))) k++;
-                        j = k;
-                    }
-                }
-                const v = parseFloat(s.slice(i, j));
-                if (isNaN(v)) return NaN;
-                toks.push({ t: "n", v: v });
-                i = j;
-                continue;
-            }
-            if (isAlpha(c)) {
-                let j = i;
-                while (j < s.length && (isAlpha(s.charAt(j)) || isDigit(s.charAt(j)) || s.charAt(j) === "_")) j++;
-                toks.push({ t: "id", v: s.slice(i, j) });
-                i = j;
-                continue;
-            }
-            if ("+-*/^%(),".indexOf(c) >= 0) { toks.push({ t: "o", v: c }); i++; continue; }
-            return NaN;
-        }
-
-        let p = 0;
-        const isOp = (v) => p < toks.length && toks[p].t === "o" && toks[p].v === v;
-        const startsOperand = (k) => {
-            const t = toks[k];
-            return !!t && (t.t === "n" || t.t === "id" || (t.t === "o" && (t.v === "(" || t.v === "-")));
-        };
-        function callFn(name, a) {
-            const x = a[0];
-            switch (name) {
-            case "sqrt": return Math.sqrt(x);
-            case "cbrt": return Math.cbrt(x);
-            case "sin": return Math.sin(x);
-            case "cos": return Math.cos(x);
-            case "tan": return Math.tan(x);
-            case "asin": return Math.asin(x);
-            case "acos": return Math.acos(x);
-            case "atan": return Math.atan(x);
-            case "ln": return Math.log(x);
-            case "log": return Math.log10(x);
-            case "log2": return Math.log2(x);
-            case "exp": return Math.exp(x);
-            case "abs": return Math.abs(x);
-            case "round": return Math.round(x);
-            case "floor": return Math.floor(x);
-            case "ceil": return Math.ceil(x);
-            case "min": return Math.min.apply(null, a);
-            case "max": return Math.max.apply(null, a);
-            }
-            throw new Error("fn");
-        }
-        function primary() {
-            const t = toks[p++];
-            if (!t) throw new Error("eof");
-            if (t.t === "n") return t.v;
-            if (t.t === "o" && t.v === "(") {
-                const v = expr();
-                if (!isOp(")")) throw new Error(")");
-                p++;
-                return v;
-            }
-            if (t.t === "id") {
-                if (isOp("(")) {
-                    p++;
-                    const args = [];
-                    if (!isOp(")")) {
-                        args.push(expr());
-                        while (isOp(",")) { p++; args.push(expr()); }
-                    }
-                    if (!isOp(")")) throw new Error(")");
-                    p++;
-                    return callFn(t.v, args);
-                }
-                if (t.v === "pi") return Math.PI;
-                if (t.v === "e") return Math.E;
-                if (t.v === "tau") return Math.PI * 2;
-            }
-            throw new Error("tok");
-        }
-        function postfix() {
-            let v = primary();
-            while (isOp("%") && !startsOperand(p + 1)) { p++; v = v / 100; }
-            return v;
-        }
-        function power() {
-            const b = postfix();
-            if (isOp("^")) { p++; return Math.pow(b, unary()); }
-            return b;
-        }
-        function unary() {
-            if (isOp("-")) { p++; return -unary(); }
-            if (isOp("+")) { p++; return unary(); }
-            return power();
-        }
-        function term() {
-            let v = unary();
-            for (;;) {
-                if (isOp("*") || isOp("/")) {
-                    const o = toks[p++].v;
-                    const r = unary();
-                    v = o === "*" ? v * r : v / r;
-                } else if (isOp("%") && startsOperand(p + 1)) {
-                    p++;
-                    v = v % unary();
-                } else break;
-            }
-            return v;
-        }
-        function expr() {
-            let v = term();
-            while (isOp("+") || isOp("-")) {
-                const o = toks[p++].v;
-                const r = term();
-                v = o === "+" ? v + r : v - r;
-            }
-            return v;
-        }
-        try {
-            const v = expr();
-            return p === toks.length ? v : NaN;
-        } catch (e) {
-            return NaN;
-        }
-    }
+    function fmtNum(v) { return Helpers.fmtNum(v); }
+    function humanSize(b) { return Helpers.humanSize(b); }
+    function tilde(p) { return p.indexOf(homeDir) === 0 ? "~" + p.slice(homeDir.length) : p; }
+    function calcEval(src) { return Helpers.calcEval(src); }
 
     function calcItem(q) {
         const body = q.charAt(0) === "=" ? q.slice(1).trim() : q;
@@ -889,9 +694,9 @@ PanelWindow {
         const forced = q.charAt(0) === "=";
         if (!forced && !/[-+*\/^%()×÷]/.test(body.replace(/^[-+]/, "")) ) return null;
         if (!forced && /^[a-z ]+$/i.test(body)) return null;
-        const v = calcEval(body);
+        const v = Helpers.calcEval(body);
         if (isNaN(v)) return null;
-        const txt = fmtNum(v);
+        const txt = Helpers.fmtNum(v);
         return {
             key: "calc", section: "Calculator", title: txt, subtitle: body + " =", glyph: "󰃬", badge: "Result", hits: [],
             actions: [{ label: "Copy Result", run: () => Quickshell.execDetached(["wl-copy", txt]) }]
@@ -899,28 +704,12 @@ PanelWindow {
     }
 
     function unitItem(q) {
-        const m = /^(-?\d+(?:\.\d+)?)\s*([a-z°\/]+)\s+(?:to|in|as|->)\s+([a-z°\/]+)$/i.exec(q.trim());
-        if (!m) return null;
-        const val = parseFloat(m[1]);
-        const a = m[2].toLowerCase().replace("°", "");
-        const b = m[3].toLowerCase().replace("°", "");
-        let out = null;
-        const temps = { c: 1, f: 1, k: 1 };
-        if (temps[a] && temps[b]) {
-            let c = a === "c" ? val : (a === "f" ? (val - 32) * 5 / 9 : val - 273.15);
-            out = b === "c" ? c : (b === "f" ? c * 9 / 5 + 32 : c + 273.15);
-        } else {
-            for (const cat in unitTable) {
-                const t = unitTable[cat];
-                if (t[a] !== undefined && t[b] !== undefined) { out = val * t[a] / t[b]; break; }
-            }
-        }
-        if (out === null) return null;
-        const txt = fmtNum(parseFloat(out.toPrecision(10)));
+        const conv = Helpers.convertUnit(q);
+        if (!conv) return null;
         return {
-            key: "unit", section: "Conversion", title: fmtNum(val) + " " + m[2] + " = " + txt + " " + m[3], subtitle: "Unit conversion",
+            key: "unit", section: "Conversion", title: conv.title, subtitle: "Unit conversion",
             glyph: "󰓡", badge: "Result", hits: [],
-            actions: [{ label: "Copy Result", run: () => Quickshell.execDetached(["wl-copy", txt]) }]
+            actions: [{ label: "Copy Result", run: () => Quickshell.execDetached(["wl-copy", conv.resultText]) }]
         };
     }
 
@@ -1163,7 +952,16 @@ PanelWindow {
     }
 
     function buildAppActions(e, hiddenState) {
+        const key = "app:" + e.id;
+        const pinnedState = isPinned(key);
         const acts = [{ label: "Open", run: () => root.launchApp(e) }];
+        if (!hiddenState) {
+            acts.push({
+                label: pinnedState ? "Unpin Favorite (Ctrl+P)" : "Pin Favorite (Ctrl+P)",
+                keepOpen: true,
+                run: () => root.togglePinned(key)
+            });
+        }
         const da = e.actions || [];
         for (let k = 0; k < da.length; k++) {
             const a = da[k];
@@ -1230,6 +1028,7 @@ PanelWindow {
                 iconFb: "application-x-executable",
                 glyph: "󰣆",
                 badge: onlyHidden ? "Hidden" : "Application",
+                pinned: !onlyHidden && isPinned("app:" + e.id),
                 hits: hits,
                 score: s + boost,
                 boost: boost,
@@ -1238,6 +1037,35 @@ PanelWindow {
         }
         out.sort((a, b) => (b.score - a.score) || a.title.localeCompare(b.title));
         return out;
+    }
+
+    function buildCommandEntry(c, s, hits) {
+        const key = "cmd:" + c.id;
+        const pinnedState = isPinned(key);
+        const act = c.fn
+            ? { label: c.title, keepOpen: !!c.keepOpen, run: c.fn }
+            : (c.mode
+                ? { label: "Open", keepOpen: true, run: () => root.setMode(c.mode) }
+                : { label: c.title, confirm: !!c.confirm, run: () => Quickshell.execDetached(c.cmd) });
+        return {
+            key: key,
+            section: "Commands",
+            title: c.title,
+            subtitle: c.confirm ? "Asks for confirmation" : "",
+            glyph: c.glyph,
+            badge: "Command",
+            pinned: pinnedState,
+            hits: hits || [],
+            score: s || 0,
+            actions: [
+                act,
+                {
+                    label: pinnedState ? "Unpin Favorite (Ctrl+P)" : "Pin Favorite (Ctrl+P)",
+                    keepOpen: true,
+                    run: () => root.togglePinned(key)
+                }
+            ]
+        };
     }
 
     function commandItems(terms, limit) {
@@ -1254,22 +1082,14 @@ PanelWindow {
                 if (!ok) continue;
                 s = 80;
             }
-            const act = c.fn
-                ? { label: c.title, keepOpen: !!c.keepOpen, run: c.fn }
-                : (c.mode
-                    ? { label: "Open", keepOpen: true, run: () => root.setMode(c.mode) }
-                    : { label: c.title, confirm: !!c.confirm, run: () => Quickshell.execDetached(c.cmd) });
-            out.push({ key: "cmd:" + c.id, section: "Commands", title: c.title, subtitle: c.confirm ? "Asks for confirmation" : "", glyph: c.glyph,
-                       badge: "Command", hits: hits, score: s, actions: [act] });
+            out.push(buildCommandEntry(c, s, hits));
         }
         out.sort((a, b) => b.score - a.score);
         return out.slice(0, limit);
     }
 
     // ---- file format visuals (live image thumbnails + XDG icon lookup + Nerd Font format glyphs)
-    function isImageName(name) {
-        return /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(name);
-    }
+    function isImageName(name) { return Helpers.isImageName(name); }
 
     function fileFormatInfo(name, isDir, fullPath) {
         if (isDir) {
@@ -1725,10 +1545,16 @@ PanelWindow {
                 hits = m.hits;
             }
             const decode = "cliphist decode \"$1\" | wl-copy";
-            const actions = [
+            const swatchHex = img ? "" : Helpers.detectColorHex(text);
+            const clipUrl = (img || swatchHex) ? "" : Helpers.detectUrl(text);
+            const actions = [];
+            if (clipUrl) {
+                actions.push({ label: "Open URL", run: () => root.openUrl(clipUrl) });
+            }
+            actions.push(
                 { label: "Paste into Previous Window", run: () => root.sh(decode + "; sleep 0.30; wtype -M ctrl v -m ctrl", [id]) },
                 { label: "Copy to Clipboard", run: () => root.sh(decode, [id]) }
-            ];
+            );
             actions.push(
                 { label: "Delete Entry (Del)", keepOpen: true, run: () => root.deleteClipboardEntry(line) },
                 {
@@ -1739,8 +1565,15 @@ PanelWindow {
                 }
             );
             out.push({
-                key: "clip:" + id + ":" + i, rawLine: line, section: "Clipboard History", title: title, subtitle: "", glyph: img ? "󰋩" : "󰅌",
-                badge: img ? "Image" : "", hits: hits,
+                key: "clip:" + id + ":" + i,
+                rawLine: line,
+                section: "Clipboard History",
+                title: title,
+                subtitle: swatchHex ? ("Color swatch · " + swatchHex) : (clipUrl ? "Open in browser (↵) · Paste (Ctrl+↵)" : ""),
+                glyph: img ? "󰋩" : (clipUrl ? "󰌷" : "󰅌"),
+                swatchColor: swatchHex,
+                badge: img ? "Image" : (swatchHex ? swatchHex : (clipUrl ? "URL" : "")),
+                hits: hits,
                 preview: { type: "clip", id: id, image: !!img, meta: img ? img : null, len: text.length },
                 actions: actions
             });
@@ -1889,9 +1722,31 @@ PanelWindow {
         const apps = appItems(terms, false);
         if (terms.length === 0) {
             const out = pinned.slice();
+            const pinKeys = Array.isArray(store.pinned) ? store.pinned : [];
+            const pinnedAppSet = {};
+            if (pinKeys.length > 0) {
+                const appByKey = {};
+                for (let i = 0; i < apps.length; i++) appByKey[apps[i].key] = apps[i];
+                const cmdByKey = {};
+                for (let i = 0; i < sysCommands.length; i++) cmdByKey["cmd:" + sysCommands[i].id] = sysCommands[i];
+                for (let i = 0; i < pinKeys.length; i++) {
+                    const k = pinKeys[i];
+                    if (appByKey[k]) {
+                        const copy = Object.assign({}, appByKey[k], { section: "Pinned", pinned: true });
+                        out.push(copy);
+                        pinnedAppSet[k] = true;
+                    } else if (cmdByKey[k]) {
+                        const entry = buildCommandEntry(cmdByKey[k], 1000, []);
+                        entry.section = "Pinned";
+                        entry.pinned = true;
+                        out.push(entry);
+                    }
+                }
+            }
             let fr = 0;
             for (let i = 0; i < apps.length; i++) {
                 const a = apps[i];
+                if (pinnedAppSet[a.key]) continue;
                 if (a.boost > 0 && fr < 6) { a.section = "Frequently Used"; fr++; }
                 out.push(a);
             }
@@ -2183,7 +2038,16 @@ PanelWindow {
             if (ctrl) { actionsOpen = !actionsOpen; actionIndex = 0; return; }
             break;
         case Qt.Key_N: if (ctrl) { move(1); return; } break;
-        case Qt.Key_P: if (ctrl) { move(-1); return; } break;
+        case Qt.Key_P:
+            if (ctrl) {
+                if (mode === "all" && !actionsOpen && current && current.key && (current.key.indexOf("app:") === 0 || current.key.indexOf("cmd:") === 0)) {
+                    togglePinned(current.key);
+                    return;
+                }
+                move(-1);
+                return;
+            }
+            break;
         case Qt.Key_1: case Qt.Key_2: case Qt.Key_3: case Qt.Key_4: case Qt.Key_5: case Qt.Key_6: case Qt.Key_7:
             if (alt && mode !== "dmenu" && (ev.key - Qt.Key_1) < modeOrder.length) {
                 setMode(modeOrder[ev.key - Qt.Key_1]);
@@ -2197,9 +2061,7 @@ PanelWindow {
         ev.accepted = false;
     }
 
-    function isRichDocName(p) {
-        return /\.(pdf|ps|eps|docx|odt|pptx|odp|xlsx|ods|epub|rtf)$/i.test(String(p || ""));
-    }
+    function isRichDocName(p) { return Helpers.isRichDocName(p); }
 
     function loadRichDocPreview(path, pageNum, itKey, fallbackSnippet, extraMeta, setFn) {
         const scriptPath = Quickshell.shellPath("scripts/doc_preview.py");

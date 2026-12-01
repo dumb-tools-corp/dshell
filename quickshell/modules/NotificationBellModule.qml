@@ -14,6 +14,9 @@ Rectangle {
     property color hoverColor: Theme.alpha(Theme.foreground, 0.08)
     property bool textHalo: false
     property color haloColor: "transparent"
+    property bool useScrim: false
+    property color scrimColor: "transparent"
+    property color scrimBorder: "transparent"
 
     readonly property bool isDnd: !!(notifications && notifications.dnd)
     readonly property int unread: notifications ? Number(notifications.unreadCount || 0) : 0
@@ -44,6 +47,18 @@ Rectangle {
 
     Behavior on color { ColorAnimation { duration: 120 } }
 
+    Rectangle {
+        visible: root.useScrim && !root.isOpen && !root.isHovered
+        anchors.centerIn: parent
+        width: parent.width - 2
+        height: Math.max(18, Theme.barHeight - 4)
+        radius: Config.cornerRadius
+        color: root.scrimColor
+        border.width: 1
+        border.color: root.scrimBorder
+        Behavior on color { ColorAnimation { duration: 180 } }
+    }
+
     Row {
         id: bellRow
         anchors.centerIn: parent
@@ -55,7 +70,7 @@ Rectangle {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSize
             color: root.isDnd ? Theme.warning : (root.unread > 0 ? Theme.primary : root.fgColor)
-            style: root.textHalo ? Text.Outline : Text.Normal
+            style: root.textHalo ? Text.Raised : Text.Normal
             styleColor: root.haloColor
             Behavior on color { ColorAnimation { duration: 160 } }
         }
@@ -68,7 +83,7 @@ Rectangle {
             font.pixelSize: Math.max(9, Theme.fontSizeSmall - 1)
             font.bold: true
             color: Theme.primary
-            style: root.textHalo ? Text.Outline : Text.Normal
+            style: root.textHalo ? Text.Raised : Text.Normal
             styleColor: root.haloColor
         }
     }

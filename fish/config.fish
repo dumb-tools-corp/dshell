@@ -174,9 +174,9 @@ fish_add_path --global '/home/oarabile/.hutch/bin'
 # Added by Antigravity CLI installer
 set -gx PATH "/home/oarabile/.local/bin" $PATH
 
-# Auto-start Hyprland only on TTY1
+# Auto-start Hyprland only on TTY1 when no graphical session is active
 if status is-login
-    if test -z "$DISPLAY" -a (tty) = /dev/tty1
-        exec Hyprland
+    if test -z "$DISPLAY" -a -z "$WAYLAND_DISPLAY" -a (tty) = /dev/tty1
+        exec start-hyprland
     end
 end

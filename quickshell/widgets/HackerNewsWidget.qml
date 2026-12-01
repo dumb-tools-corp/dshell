@@ -21,6 +21,19 @@ WidgetFrame {
     property var stories: []
     property bool loading: false
     property string err: ""
+    property bool _hydrated: false
+    readonly property int cacheTtlMs: 1800000 // 30 min
+
+    function hydrateAndMaybeFetch(force) {
+        if (!visible) return;
+        if (!RuntimeState.isLoaded && !force) return;
+        const entry = RuntimeState.getCache("hackernews", root.cacheTtlMs);
+        if (entry.hit && Array.isArray(entry.data)) {
+            root.stories = entry.data;
+            root._hydrated = true;
+        }
+        if (force || !entry.hit || entry.stale) fetchStories();
+    }
 
     function fetchStories() {
         if (!visible) return;
@@ -42,6 +55,7 @@ WidgetFrame {
                     pts: Number(h.points) || 0,
                     comments: Number(h.num_comments) || 0
                 }));
+                RuntimeState.setCache("hackernews", root.stories);
             } catch (e) {
                 root.err = "Parse error";
             }
@@ -50,8 +64,13 @@ WidgetFrame {
         xhr.send();
     }
 
-    Timer { interval: 1800000; running: root.visible; repeat: true; onTriggered: root.fetchStories() }
-    Component.onCompleted: fetchStories()
+    Connections {
+        target: RuntimeState
+        function onIsLoadedChanged() { if (RuntimeState.isLoaded && !root._hydrated) root.hydrateAndMaybeFetch(false); }
+    }
+
+    Timer { interval: 60000; running: root.visible; repeat: true; onTriggered: root.hydrateAndMaybeFetch(false) }
+    Component.onCompleted: hydrateAndMaybeFetch(false)
 
     headerActions: [
         Rectangle {

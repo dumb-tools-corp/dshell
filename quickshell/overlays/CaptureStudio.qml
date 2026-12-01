@@ -57,6 +57,20 @@ Scope {
     property bool recordActive: false
     property string recordPath: ""
     property int recordSeconds: 0
+    property bool recordCountdownEnabled: true
+    property bool countdownActive: false
+    property int countdownRemaining: 0
+    property string countdownGeometry: ""
+
+    // ---- GIF export state ----
+    property bool gifConverting: false
+
+    // ---- Color Picker (Eyedropper) state ----
+    property bool colorToastVisible: false
+    property bool colorToastHovered: false
+    property var pickedColor: ({ hex: "#FFFFFF", rgb: "rgb(255, 255, 255)", oklch: "oklch(100% 0 0)" })
+    property var recentColors: []
+    property bool _colorsLoaded: false
 
     // ---- Post-capture toast state ----
     property bool toastVisible: false
@@ -132,10 +146,12 @@ Scope {
             return;
         }
 
-        root.captureMode = (m === "smart" || m === "region" || m === "window" || m === "scroll" || m === "record")
-            ? m : "smart";
+        const normalized = (m === "colorpicker" || m === "eyedropper" || m === "picker") ? "color" : m;
+        root.captureMode = (normalized === "smart" || normalized === "region" || normalized === "window" || normalized === "scroll" || normalized === "record" || normalized === "color")
+            ? normalized : "smart";
         root.targetScreen = resolveFocusedScreen();
         root.toastVisible = false;
+        root.colorToastVisible = false;
         prepProc.running = true;
     }
 
@@ -257,7 +273,12 @@ Scope {
         if (root.captureMode === "record") {
             const gx = Math.round(root.monitorX + x);
             const gy = Math.round(root.monitorY + y);
-            startRecording(gx + "," + gy + " " + w + "x" + h);
+            const geom = gx + "," + gy + " " + w + "x" + h;
+            if (root.recordCountdownEnabled) {
+                startRecordCountdown(geom);
+            } else {
+                startRecording(geom);
+            }
             return;
         }
 
@@ -290,6 +311,164 @@ Scope {
                         (info.width || 0) + "×" + (info.height || 0) + " · Copied");
                 } catch (e) {
                     root.showToast(cropProc.outPath, "image", "Saved & Copied");
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // SCREEN COLOR PICKER (EYEDROPPER) + OKLCH CONVERSION
+    // =========================================================================
+    function restoreRecentColors() {
+        if (!RuntimeState.isLoaded || root._colorsLoaded) return;
+        const saved = RuntimeState.get("capture_recent_colors", []);
+        if (Array.isArray(saved)) root.recentColors = saved.slice(0, 10);
+        root._colorsLoaded = true;
+    }
+
+    Connections {
+        target: RuntimeState
+        function onIsLoadedChanged() { if (RuntimeState.isLoaded) root.restoreRecentColors(); }
+    }
+
+    function rgbToOklch(r8, g8, b8) {
+        function toLin(c) {
+            const v = c / 255.0;
+            return v <= 0.04045 ? (v / 12.92) : Math.pow((v + 0.055) / 1.055, 2.4);
+        }
+        const r = toLin(r8), g = toLin(g8), b = toLin(b8);
+        const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+        const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+        const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+        const L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+        const a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+        const bk = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+        const C = Math.sqrt(a * a + bk * bk);
+        let H = Math.atan2(bk, a) * (180.0 / Math.PI);
+        if (H < 0) H += 360.0;
+        const lPct = (Math.max(0, Math.min(1, L)) * 100).toFixed(1);
+        const cStr = C.toFixed(3);
+        const hStr = C < 0.0005 ? "0" : H.toFixed(1);
+        return "oklch(" + lPct + "% " + cStr + " " + hStr + ")";
+    }
+
+    function pickColorAt(mx, my) {
+        root.overlayOpen = false;
+        const nx = Math.max(0, Math.min(0.9999, mx / Math.max(1, root.monitorW)));
+        const ny = Math.max(0, Math.min(0.9999, my / Math.max(1, root.monitorH)));
+        colorSampleProc.command = [
+            "python3", "-c",
+            "import json, sys\n" +
+            "from PIL import Image\n" +
+            "img = Image.open(sys.argv[1]).convert('RGB')\n" +
+            "w, h = img.size\n" +
+            "px = max(0, min(w - 1, int(float(sys.argv[2]) * w)))\n" +
+            "py = max(0, min(h - 1, int(float(sys.argv[3]) * h)))\n" +
+            "r, g, b = img.getpixel((px, py))\n" +
+            "print(json.dumps({'r': r, 'g': g, 'b': b}))\n",
+            root.freezePath, String(nx), String(ny)
+        ];
+        colorSampleProc.running = true;
+    }
+
+    function copyColorValue(val, tag) {
+        if (!val) return;
+        Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" | wl-copy", "sh", String(val)]);
+        Notify.status("Copied " + (tag || "color") + ": " + val);
+    }
+
+    Process {
+        id: colorSampleProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const c = JSON.parse(String(text || "{}"));
+                    const r = Math.max(0, Math.min(255, Number(c.r) || 0));
+                    const g = Math.max(0, Math.min(255, Number(c.g) || 0));
+                    const b = Math.max(0, Math.min(255, Number(c.b) || 0));
+                    const h2 = n => n.toString(16).padStart(2, "0").toUpperCase();
+                    const hex = "#" + h2(r) + h2(g) + h2(b);
+                    const rgb = "rgb(" + r + ", " + g + ", " + b + ")";
+                    const oklch = root.rgbToOklch(r, g, b);
+                    const entry = { hex: hex, rgb: rgb, oklch: oklch };
+                    root.pickedColor = entry;
+                    const next = [entry].concat(root.recentColors.filter(x => x && x.hex !== hex)).slice(0, 10);
+                    root.recentColors = next;
+                    RuntimeState.set("capture_recent_colors", next, false);
+                    root.copyColorValue(hex, "HEX");
+                    root.colorToastVisible = true;
+                    colorToastTimer.restart();
+                } catch (e) {
+                    Notify.status("Color pick failed");
+                }
+            }
+        }
+    }
+
+    Timer {
+        id: colorToastTimer
+        interval: 12000
+        repeat: false
+        onTriggered: { if (!root.colorToastHovered) root.colorToastVisible = false; }
+    }
+
+    // =========================================================================
+    // 3-SECOND PRE-RECORD COUNTDOWN & GIF EXPORT
+    // =========================================================================
+    function startRecordCountdown(geometry) {
+        root.countdownGeometry = geometry;
+        root.countdownRemaining = 3;
+        root.countdownActive = true;
+        recordCountdownTimer.restart();
+    }
+
+    function cancelRecordCountdown() {
+        recordCountdownTimer.stop();
+        root.countdownActive = false;
+        root.countdownRemaining = 0;
+        root.countdownGeometry = "";
+    }
+
+    Timer {
+        id: recordCountdownTimer
+        interval: 1000
+        repeat: true
+        onTriggered: {
+            if (root.countdownRemaining > 1) {
+                root.countdownRemaining--;
+            } else {
+                const geom = root.countdownGeometry;
+                root.cancelRecordCountdown();
+                if (geom) root.startRecording(geom);
+            }
+        }
+    }
+
+    function convertVideoToGif(mp4Path) {
+        if (!mp4Path || root.gifConverting) return;
+        const gifPath = String(mp4Path).replace(/\.[^.\/]+$/, "") + ".gif";
+        root.gifConverting = true;
+        Notify.status("Converting recording to GIF…");
+        gifProc.outPath = gifPath;
+        gifProc.command = [
+            "sh", "-c",
+            "ffmpeg -y -i \"$1\" -vf \"fps=15,scale='min(960,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer\" \"$2\" >/dev/null 2>&1 " +
+            "&& printf 'file://%s\\n' \"$2\" | wl-copy -t text/uri-list && echo OK || echo FAIL",
+            "sh", String(mp4Path), gifPath
+        ];
+        gifProc.running = true;
+    }
+
+    Process {
+        id: gifProc
+        property string outPath: ""
+        stdout: StdioCollector {
+            onStreamFinished: {
+                root.gifConverting = false;
+                if (String(text || "").indexOf("OK") !== -1) {
+                    root.showToast(gifProc.outPath, "image", "GIF Exported · Copied");
+                } else {
+                    Notify.status("GIF conversion failed (ffmpeg error)");
                 }
             }
         }
@@ -580,7 +759,10 @@ Scope {
         }
     }
 
-    Component.onCompleted: recordRecoverProc.running = true
+    Component.onCompleted: {
+        recordRecoverProc.running = true;
+        restoreRecentColors();
+    }
 
     // ---- Wire ShellState bar-pill signals ----
     Connections {
@@ -716,17 +898,22 @@ Scope {
         function fullscreen(): void { root.startCapture("fullscreen", false); }
         function scroll(): void { root.startCapture("scroll", true); }
         function record(): void { root.startCapture("record", true); }
+        function color(): void { root.startCapture("color", true); }
+        function colorpicker(): void { root.startCapture("color", true); }
         function stop(): void {
-            if (root.recordActive) root.stopRecording();
+            if (root.countdownActive) root.cancelRecordCountdown();
+            else if (root.recordActive) root.stopRecording();
             else if (root.scrollActive) root.finishScrollCapture();
             else root.overlayOpen = false;
         }
         function finishScroll(): void { root.finishScrollCapture(); }
         function cancel(): void {
+            if (root.countdownActive) root.cancelRecordCountdown();
             if (root.scrollActive) root.cancelScrollCapture();
             else if (root.recordActive) root.stopRecording();
             root.overlayOpen = false;
             root.editorOpen = false;
+            root.colorToastVisible = false;
         }
         function pin(path: string): void { root.pinImage(path); }
         function edit(path: string): void { root.openEditor(path); }
@@ -798,6 +985,9 @@ Scope {
                     } else if (ev.key === Qt.Key_3 || ev.key === Qt.Key_R) {
                         root.captureMode = "record";
                         ev.accepted = true;
+                    } else if (ev.key === Qt.Key_4 || ev.key === Qt.Key_C) {
+                        root.captureMode = "color";
+                        ev.accepted = true;
                     } else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) {
                         root.commitSelection(0, 0, capWin.width, capWin.height);
                         ev.accepted = true;
@@ -813,10 +1003,10 @@ Scope {
                     smooth: false
                 }
 
-                // 4-rect dim scrim leaving the active selection crystal-clear
+                // 4-rect dim scrim leaving the active selection crystal-clear (un-dimmed in Color Picker mode)
                 Item {
                     anchors.fill: parent
-                    visible: capWin.hasSelection
+                    visible: capWin.hasSelection && root.captureMode !== "color"
                     Rectangle { x: 0; y: 0; width: parent.width; height: Math.max(0, capWin.selY); color: Qt.rgba(0, 0, 0, 0.48) }
                     Rectangle { x: 0; y: capWin.selY + capWin.selH; width: parent.width; height: Math.max(0, parent.height - (capWin.selY + capWin.selH)); color: Qt.rgba(0, 0, 0, 0.48) }
                     Rectangle { x: 0; y: capWin.selY; width: Math.max(0, capWin.selX); height: capWin.selH; color: Qt.rgba(0, 0, 0, 0.48) }
@@ -824,7 +1014,7 @@ Scope {
                 }
                 Rectangle {
                     anchors.fill: parent
-                    visible: !capWin.hasSelection
+                    visible: !capWin.hasSelection && root.captureMode !== "color"
                     color: Qt.rgba(0, 0, 0, 0.36)
                 }
 
@@ -842,7 +1032,7 @@ Scope {
 
                 // Crisp selection outline + dimension badge
                 Rectangle {
-                    visible: capWin.hasSelection
+                    visible: capWin.hasSelection && root.captureMode !== "color"
                     x: capWin.selX
                     y: capWin.selY
                     width: capWin.selW
@@ -902,6 +1092,10 @@ Scope {
                     onPressed: (m) => {
                         if (m.button === Qt.RightButton) {
                             root.overlayOpen = false;
+                            return;
+                        }
+                        if (root.captureMode === "color") {
+                            root.pickColorAt(m.x, m.y);
                             return;
                         }
                         capWin.dragging = true;
@@ -1039,6 +1233,26 @@ Scope {
                             }
                         }
 
+                        // 5. Color Picker (Eyedropper)
+                        Rectangle {
+                            readonly property bool sel: root.captureMode === "color"
+                            implicitWidth: clrRow.implicitWidth + 14
+                            height: 26
+                            radius: Config.cornerRadius
+                            color: sel ? Theme.secondary : (clrM.containsMouse ? Theme.surface_variant : "transparent")
+                            Row {
+                                id: clrRow
+                                anchors.centerIn: parent
+                                spacing: 5
+                                Text { text: "󰈊"; font.family: Theme.fontFamily; font.pixelSize: 12; color: parent.parent.sel ? Theme.on_primary : Theme.foreground }
+                                Text { text: "Color"; font.family: Theme.fontFamily; font.pixelSize: 11; font.bold: parent.parent.sel; color: parent.parent.sel ? Theme.on_primary : Theme.foreground }
+                            }
+                            MouseArea {
+                                id: clrM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.captureMode = "color"
+                            }
+                        }
+
                         // Audio mode toggle (shown in Record mode)
                         Rectangle {
                             visible: root.captureMode === "record"
@@ -1065,6 +1279,25 @@ Scope {
                                     else if (root.audioMode === "system") root.audioMode = "mic";
                                     else root.audioMode = "none";
                                 }
+                            }
+                        }
+
+                        // 3-second pre-record countdown toggle (shown in Record mode)
+                        Rectangle {
+                            visible: root.captureMode === "record"
+                            implicitWidth: cdRow.implicitWidth + 12
+                            height: 26
+                            radius: Config.cornerRadius
+                            color: root.recordCountdownEnabled ? Theme.alpha(Theme.primary, 0.22) : Theme.surface_variant
+                            border.width: 1; border.color: root.recordCountdownEnabled ? Theme.primary : Theme.outline_variant
+                            Row {
+                                id: cdRow; anchors.centerIn: parent; spacing: 4
+                                Text { text: "󰔟"; font.family: Theme.fontFamily; font.pixelSize: 11; color: Theme.foreground }
+                                Text { text: root.recordCountdownEnabled ? "3s" : "0s"; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: root.recordCountdownEnabled; color: Theme.foreground }
+                            }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.recordCountdownEnabled = !root.recordCountdownEnabled
                             }
                         }
 
@@ -1096,11 +1329,13 @@ Scope {
                     Text {
                         id: hintTxt
                         anchors.centerIn: parent
-                        text: root.captureMode === "scroll"
-                            ? "Scroll mode · Drag or click a scrollable area, scroll slowly downwards, then click Finish"
-                            : (root.captureMode === "record"
-                                ? "Drag region or click window to start recording · Ctrl+A Fullscreen · Esc cancel"
-                                : "Drag for region · Click window · Ctrl+A Fullscreen · S Scroll · R Record · Esc cancel")
+                        text: root.captureMode === "color"
+                            ? "Color Picker · Click any pixel to sample #HEX / rgb() / oklch() · Esc cancel"
+                            : (root.captureMode === "scroll"
+                                ? "Scroll mode · Drag or click a scrollable area, scroll slowly downwards, then click Finish"
+                                : (root.captureMode === "record"
+                                    ? "Drag region or click window to start recording" + (root.recordCountdownEnabled ? " (3s countdown)" : "") + " · Ctrl+A Fullscreen · Esc cancel"
+                                    : "Drag for region · Click window · Ctrl+A Fullscreen · S Scroll · R Record · C Color · Esc cancel"))
                         color: Theme.on_surface_variant
                         font.family: Theme.fontFamily
                         font.pixelSize: 10
@@ -1358,8 +1593,9 @@ Scope {
                                   ]
                                 : [
                                     { id: "open",   glyph: "󰐊", label: "Play" },
+                                    { id: "gif",    glyph: "󰵸", label: root.gifConverting ? "GIF…" : "GIF" },
                                     { id: "folder", glyph: "󰉋", label: "Folder" },
-                                    { id: "delete", glyph: "󰆴", label: "Delete" }
+                                    { id: "delete", glyph: "󰆴", label: "" }
                                   ]
                             delegate: Rectangle {
                                 id: actBtn
@@ -1400,6 +1636,7 @@ Scope {
                                         else if (a === "ocr") root.runOcr(root.toastPath);
                                         else if (a === "copy") root.copyImageToClipboard(root.toastPath);
                                         else if (a === "open") { root.toastVisible = false; Quickshell.execDetached(["xdg-open", root.toastPath]); }
+                                        else if (a === "gif") { root.convertVideoToGif(root.toastPath); }
                                         else if (a === "folder") {
                                             root.toastVisible = false;
                                             const dir = root.toastPath.replace(/\/[^\/]+$/, "");
@@ -1420,127 +1657,58 @@ Scope {
     }
 
     // =========================================================================
-    // UI 4: FLOATING PINNED IMAGES (always-on-top reference overlay)
+    // UI 3B: PRE-RECORD 3-2-1 COUNTDOWN OVERLAY
     // =========================================================================
-    Variants {
-        model: root.pinnedImages
+    LazyLoader {
+        id: countdownLoader
+        active: root.countdownActive
+
         PanelWindow {
-            id: pinWin
-            required property var modelData
             screen: root.targetScreen || (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
-            anchors { top: true; left: true }
-            margins.left: pinX
-            margins.top: pinY
-            implicitWidth: pinW
-            implicitHeight: pinH
+            anchors { top: true; bottom: true; left: true; right: true }
             color: "transparent"
             exclusionMode: ExclusionMode.Ignore
             WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.namespace: "quickshell-pin"
+            WlrLayershell.namespace: "quickshell-capture-countdown"
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-
-            property int pinX: Number(modelData.x) || 80
-            property int pinY: Number(modelData.y) || 80
-            property int pinW: Number(modelData.w) || 420
-            property int pinH: Number(modelData.h) || 280
-            property real pinOpacity: Number(modelData.opacity) || 1.0
+            mask: Region { item: cdPill }
 
             Rectangle {
-                id: pinCard
-                anchors.fill: parent
-                radius: Config.cornerRadius
-                opacity: pinWin.pinOpacity
+                id: cdPill
+                anchors.centerIn: parent
+                width: 156
+                height: 156
+                radius: Config.cornerRadius > 0 ? Config.cornerRadius : 78
                 color: Theme.alpha(Theme.surface, 0.92)
                 border.width: 2
-                border.color: pinHover.hovered ? Theme.primary : Theme.outline_variant
-                clip: true
+                border.color: Theme.error
 
-                HoverHandler { id: pinHover }
-
-                Image {
-                    id: pinImg
-                    anchors.fill: parent
-                    anchors.margins: 2
-                    source: "file://" + pinWin.modelData.path + "?s=" + pinWin.modelData.seq
-                    cache: false
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    onStatusChanged: {
-                        if (status === Image.Ready && implicitWidth > 0 && implicitHeight > 0) {
-                            const maxW = 520, maxH = 420;
-                            const scale = Math.min(1.0, maxW / implicitWidth, maxH / implicitHeight);
-                            pinWin.pinW = Math.max(140, Math.round(implicitWidth * scale) + 4);
-                            pinWin.pinH = Math.max(90, Math.round(implicitHeight * scale) + 4);
-                        }
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 4
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: String(root.countdownRemaining)
+                        color: Theme.error
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 64
+                        font.bold: true
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: "Recording… (click to cancel)"
+                        color: Theme.on_surface_variant
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 9
                     }
                 }
 
-                // Drag to reposition + scroll to zoom
                 MouseArea {
                     anchors.fill: parent
-                    property real grabX: 0
-                    property real grabY: 0
-                    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                    onPressed: (m) => { grabX = m.x; grabY = m.y; }
-                    onPositionChanged: (m) => {
-                        if (!pressed) return;
-                        pinWin.pinX = Math.max(0, Math.round(pinWin.pinX + (m.x - grabX)));
-                        pinWin.pinY = Math.max(0, Math.round(pinWin.pinY + (m.y - grabY)));
-                    }
-                    onWheel: (w) => {
-                        const factor = w.angleDelta.y > 0 ? 1.1 : 0.9;
-                        const nw = Math.max(140, Math.min(1200, Math.round(pinWin.pinW * factor)));
-                        const nh = Math.max(90, Math.min(900, Math.round(pinWin.pinH * factor)));
-                        pinWin.pinW = nw;
-                        pinWin.pinH = nh;
-                    }
-                }
-
-                // Hover toolbar
-                Rectangle {
-                    visible: pinHover.hovered
-                    anchors.top: parent.top
-                    anchors.right: parent.right
-                    anchors.margins: 6
-                    width: pinBarRow.implicitWidth + 10
-                    height: 24
-                    radius: Config.cornerRadius
-                    color: Theme.alpha(Theme.surface, 0.94)
-                    border.width: 1; border.color: Theme.outline_variant
-                    z: 10
-
-                    Row {
-                        id: pinBarRow
-                        anchors.centerIn: parent
-                        spacing: 4
-
-                        Text {
-                            text: "󰆏"
-                            font.family: Theme.fontFamily; font.pixelSize: 11; color: Theme.foreground
-                            padding: 3
-                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.copyImageToClipboard(pinWin.modelData.path) }
-                        }
-                        Text {
-                            text: "󰏫"
-                            font.family: Theme.fontFamily; font.pixelSize: 11; color: Theme.foreground
-                            padding: 3
-                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.openEditor(pinWin.modelData.path) }
-                        }
-                        Text {
-                            text: pinWin.pinOpacity < 0.9 ? "󰛐" : "󰛑"
-                            font.family: Theme.fontFamily; font.pixelSize: 11; color: Theme.foreground
-                            padding: 3
-                            MouseArea {
-                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                onClicked: pinWin.pinOpacity = (pinWin.pinOpacity < 0.9) ? 1.0 : 0.58
-                            }
-                        }
-                        Text {
-                            text: "󰅖"
-                            font.family: Theme.fontFamily; font.pixelSize: 11; color: Theme.error
-                            padding: 3
-                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.removePin(pinWin.modelData.id) }
-                        }
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        root.cancelRecordCountdown();
+                        Notify.status("Recording cancelled");
                     }
                 }
             }
@@ -1548,384 +1716,61 @@ Scope {
     }
 
     // =========================================================================
-    // UI 5: BUILT-IN ANNOTATION EDITOR
+    // UI 3C: COLOR PICKER RESULT TOAST (extracted to CaptureColorToast.qml)
+    // =========================================================================
+    LazyLoader {
+        id: colorToastLoader
+        active: root.colorToastVisible
+
+        CaptureColorToast {
+            targetScreen: root.targetScreen
+            pickedColor: root.pickedColor
+            recentColors: root.recentColors
+            onCopyRequested: (val, tag) => root.copyColorValue(val, tag)
+            onSelectSwatch: (entry) => { root.pickedColor = entry; }
+            onPickAgainRequested: {
+                root.colorToastVisible = false;
+                root.startCapture("color", false);
+            }
+            onDismissed: root.colorToastVisible = false
+            onHoverChanged: (hov) => {
+                root.colorToastHovered = hov;
+                if (!hov && root.colorToastVisible) colorToastTimer.restart();
+            }
+        }
+    }
+
+    // =========================================================================
+    // UI 4: FLOATING PINNED IMAGES (extracted to CapturePinWindow.qml)
+    // =========================================================================
+    Variants {
+        model: root.pinnedImages
+        CapturePinWindow {
+            targetScreen: root.targetScreen
+            onCopyRequested: (p) => root.copyImageToClipboard(p)
+            onEditRequested: (p) => root.openEditor(p)
+            onCloseRequested: (id) => root.removePin(id)
+        }
+    }
+
+    // =========================================================================
+    // UI 5: BUILT-IN ANNOTATION EDITOR (extracted to CaptureAnnotatorWindow.qml)
     // =========================================================================
     LazyLoader {
         id: editorLoader
         active: root.editorOpen
 
-        PanelWindow {
-            id: edWin
-            screen: root.targetScreen || (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
-            anchors { top: true; bottom: true; left: true; right: true }
-            color: Qt.rgba(0, 0, 0, 0.78)
-            exclusionMode: ExclusionMode.Ignore
-            WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.namespace: "quickshell-editor"
-            WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
-
-            property string activeTool: "arrow" // "arrow" | "rect" | "pen" | "highlight" | "blur" | "text"
-            property string activeColor: "#ef4444"
-            property int strokeWidth: 4
-            property var ops: []
-            property var draftOp: null
-            property bool textPromptOpen: false
-            property real textNormX: 0.5
-            property real textNormY: 0.5
-
-            function saveAndFinish(alsoPin) {
-                if (ops.length === 0) {
-                    root.copyImageToClipboard(root.editorPath);
-                    if (alsoPin) root.pinImage(root.editorPath);
-                    root.editorOpen = false;
-                    return;
-                }
-                const opsFile = "/tmp/qs_annotate_ops.json";
-                annSaveProc.alsoPin = !!alsoPin;
-                annSaveProc.command = [
-                    "python3", "-c",
-                    "import sys, subprocess\n" +
-                    "open(sys.argv[1], 'w').write(sys.argv[2])\n" +
-                    "subprocess.run(['python3', sys.argv[3], 'annotate', '--src', sys.argv[4], '--out', sys.argv[4], '--ops-json', sys.argv[1], '--copy'], check=True)\n" +
-                    "print('OK')",
-                    opsFile, JSON.stringify(edWin.ops), root.annotateScript, root.editorPath
-                ];
-                annSaveProc.running = true;
-            }
-
-            Process {
-                id: annSaveProc
-                property bool alsoPin: false
-                stdout: StdioCollector {
-                    onStreamFinished: {
-                        if (String(text || "").indexOf("OK") !== -1) {
-                            root.editorOpen = false;
-                            if (annSaveProc.alsoPin) {
-                                root.pinImage(root.editorPath);
-                            } else {
-                                root.showToast(root.editorPath, "image", "Annotated & Copied");
-                            }
-                        } else {
-                            Notify.status("Annotation save failed");
-                        }
-                    }
-                }
-            }
-
-            FocusScope {
-                anchors.fill: parent
-                focus: true
-                Component.onCompleted: Qt.callLater(() => forceActiveFocus())
-
-                Keys.onPressed: (ev) => {
-                    if (edWin.textPromptOpen) return;
-                    if (ev.key === Qt.Key_Escape) { root.editorOpen = false; ev.accepted = true; }
-                    else if ((ev.modifiers & Qt.ControlModifier) && ev.key === Qt.Key_Z) {
-                        if (edWin.ops.length > 0) {
-                            const next = edWin.ops.slice(0, edWin.ops.length - 1);
-                            edWin.ops = next;
-                            edCanvas.requestPaint();
-                        }
-                        ev.accepted = true;
-                    } else if ((ev.modifiers & Qt.ControlModifier) && ev.key === Qt.Key_S) {
-                        edWin.saveAndFinish(false);
-                        ev.accepted = true;
-                    }
-                }
-
-                // Top editor toolbar
-                Rectangle {
-                    id: edToolbar
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.top: parent.top
-                    anchors.topMargin: 16
-                    width: edBarRow.implicitWidth + 24
-                    height: 40
-                    radius: Config.cornerRadius
-                    color: Theme.alpha(Theme.surface, 0.96)
-                    border.width: 1; border.color: Theme.outline_variant
-                    z: 20
-
-                    RowLayout {
-                        id: edBarRow
-                        anchors.centerIn: parent
-                        spacing: 6
-
-                        Repeater {
-                            model: [
-                                { id: "arrow",     glyph: "󰁜", label: "Arrow" },
-                                { id: "rect",      glyph: "󰄮", label: "Box" },
-                                { id: "pen",       glyph: "󰏫", label: "Pen" },
-                                { id: "highlight", glyph: "󰸱", label: "Mark" },
-                                { id: "blur",      glyph: "󰂵", label: "Blur" },
-                                { id: "text",      glyph: "󰊄", label: "Text" }
-                            ]
-                            delegate: Rectangle {
-                                id: tBtn
-                                required property var modelData
-                                readonly property bool sel: edWin.activeTool === modelData.id
-                                implicitWidth: tRow.implicitWidth + 12
-                                height: 26; radius: Config.cornerRadius
-                                color: sel ? Theme.primary : (tM.containsMouse ? Theme.surface_variant : "transparent")
-                                Row {
-                                    id: tRow; anchors.centerIn: parent; spacing: 4
-                                    Text { text: tBtn.modelData.glyph; font.family: Theme.fontFamily; font.pixelSize: 11; color: tBtn.sel ? Theme.on_primary : Theme.foreground }
-                                    Text { text: tBtn.modelData.label; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: tBtn.sel; color: tBtn.sel ? Theme.on_primary : Theme.foreground }
-                                }
-                                MouseArea { id: tM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: edWin.activeTool = tBtn.modelData.id }
-                            }
-                        }
-
-                        Rectangle { width: 1; height: 20; color: Theme.outline_variant }
-
-                        // Color swatches
-                        Repeater {
-                            model: ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#ffffff", "#111111"]
-                            delegate: Rectangle {
-                                required property string modelData
-                                width: 18; height: 18; radius: Config.cornerRadius
-                                color: modelData
-                                border.width: edWin.activeColor === modelData ? 2 : 1
-                                border.color: edWin.activeColor === modelData ? Theme.primary : Theme.outline
-                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: edWin.activeColor = modelData }
-                            }
-                        }
-
-                        Rectangle { width: 1; height: 20; color: Theme.outline_variant }
-
-                        // Undo
-                        Rectangle {
-                            width: 28; height: 26; radius: Config.cornerRadius
-                            color: uM.containsMouse ? Theme.surface_variant : "transparent"
-                            Text { anchors.centerIn: parent; text: "󰕌"; font.family: Theme.fontFamily; font.pixelSize: 12; color: edWin.ops.length > 0 ? Theme.foreground : Theme.outline }
-                            MouseArea {
-                                id: uM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (edWin.ops.length > 0) {
-                                        edWin.ops = edWin.ops.slice(0, edWin.ops.length - 1);
-                                        edCanvas.requestPaint();
-                                    }
-                                }
-                            }
-                        }
-
-                        // Save & Copy
-                        Rectangle {
-                            implicitWidth: 92; height: 26; radius: Config.cornerRadius
-                            color: Theme.primary
-                            Text { anchors.centerIn: parent; text: "󰄬 Save & Copy"; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true; color: Theme.on_primary }
-                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: edWin.saveAndFinish(false) }
-                        }
-
-                        // Save & Pin
-                        Rectangle {
-                            implicitWidth: 56; height: 26; radius: Config.cornerRadius
-                            color: spM.containsMouse ? Theme.surface_variant : Theme.alpha(Theme.surface_variant, 0.7)
-                            border.width: 1; border.color: Theme.outline_variant
-                            Text { anchors.centerIn: parent; text: "󰐃 Pin"; font.family: Theme.fontFamily; font.pixelSize: 10; color: Theme.foreground }
-                            MouseArea { id: spM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: edWin.saveAndFinish(true) }
-                        }
-
-                        // Close
-                        Rectangle {
-                            width: 26; height: 26; radius: Config.cornerRadius
-                            color: xM.containsMouse ? Theme.alpha(Theme.error, 0.22) : "transparent"
-                            Text { anchors.centerIn: parent; text: "󰅖"; font.family: Theme.fontFamily; font.pixelSize: 12; color: Theme.on_surface_variant }
-                            MouseArea { id: xM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.editorOpen = false }
-                        }
-                    }
-                }
-
-                // Centered Image + Annotation Canvas
-                Item {
-                    id: stageBox
-                    anchors.centerIn: parent
-                    anchors.verticalCenterOffset: 18
-                    readonly property real maxW: edWin.width - 96
-                    readonly property real maxH: edWin.height - 130
-                    readonly property real imgScale: (edImg.implicitWidth > 0 && edImg.implicitHeight > 0)
-                        ? Math.min(1.0, maxW / edImg.implicitWidth, maxH / edImg.implicitHeight)
-                        : 1.0
-                    width: Math.max(200, Math.round(edImg.implicitWidth * imgScale))
-                    height: Math.max(150, Math.round(edImg.implicitHeight * imgScale))
-
-                    Image {
-                        id: edImg
-                        anchors.fill: parent
-                        source: root.editorPath ? ("file://" + root.editorPath + "?s=" + root.editorSeq) : ""
-                        cache: false
-                        fillMode: Image.Stretch
-                        smooth: true
-                    }
-
-                    Canvas {
-                        id: edCanvas
-                        anchors.fill: parent
-
-                        function drawOp(ctx, op, w, h) {
-                            if (!op) return;
-                            ctx.save();
-                            const sw = op.width || 4;
-                            if (op.tool === "blur") {
-                                const lx = Math.min(op.x1, op.x2) * w;
-                                const ty = Math.min(op.y1, op.y2) * h;
-                                const rw = Math.abs(op.x2 - op.x1) * w;
-                                const rh = Math.abs(op.y2 - op.y1) * h;
-                                ctx.fillStyle = "rgba(18, 18, 22, 0.72)";
-                                ctx.fillRect(lx, ty, rw, rh);
-                                ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
-                                ctx.lineWidth = 1.5;
-                                ctx.strokeRect(lx, ty, rw, rh);
-                            } else if (op.tool === "rect") {
-                                ctx.strokeStyle = op.color;
-                                ctx.lineWidth = sw;
-                                ctx.strokeRect(
-                                    Math.min(op.x1, op.x2) * w,
-                                    Math.min(op.y1, op.y2) * h,
-                                    Math.abs(op.x2 - op.x1) * w,
-                                    Math.abs(op.y2 - op.y1) * h
-                                );
-                            } else if (op.tool === "arrow") {
-                                const x1 = op.x1 * w, y1 = op.y1 * h, x2 = op.x2 * w, y2 = op.y2 * h;
-                                ctx.strokeStyle = op.color;
-                                ctx.fillStyle = op.color;
-                                ctx.lineWidth = sw;
-                                ctx.lineCap = "round";
-                                ctx.beginPath();
-                                ctx.moveTo(x1, y1);
-                                ctx.lineTo(x2, y2);
-                                ctx.stroke();
-                                const ang = Math.atan2(y2 - y1, x2 - x1);
-                                const head = Math.max(12, sw * 3.8);
-                                ctx.beginPath();
-                                ctx.moveTo(x2, y2);
-                                ctx.lineTo(x2 + head * Math.cos(ang + Math.PI * 0.82), y2 + head * Math.sin(ang + Math.PI * 0.82));
-                                ctx.lineTo(x2 + head * Math.cos(ang - Math.PI * 0.82), y2 + head * Math.sin(ang - Math.PI * 0.82));
-                                ctx.closePath();
-                                ctx.fill();
-                            } else if (op.tool === "pen" || op.tool === "highlight") {
-                                const pts = op.points || [];
-                                if (pts.length >= 2) {
-                                    ctx.strokeStyle = op.color;
-                                    ctx.globalAlpha = op.tool === "highlight" ? 0.38 : 1.0;
-                                    ctx.lineWidth = op.tool === "highlight" ? sw * 4 : sw;
-                                    ctx.lineCap = "round";
-                                    ctx.lineJoin = "round";
-                                    ctx.beginPath();
-                                    ctx.moveTo(pts[0][0] * w, pts[0][1] * h);
-                                    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0] * w, pts[i][1] * h);
-                                    ctx.stroke();
-                                }
-                            } else if (op.tool === "text") {
-                                const fsz = Math.max(14, sw * 4.5);
-                                ctx.font = "bold " + fsz + "px \"" + Theme.fontFamily + "\"";
-                                ctx.fillStyle = "rgba(0,0,0,0.75)";
-                                ctx.fillText(op.text || "", op.x1 * w + 1.5, op.y1 * h + fsz + 1.5);
-                                ctx.fillStyle = op.color;
-                                ctx.fillText(op.text || "", op.x1 * w, op.y1 * h + fsz);
-                            }
-                            ctx.restore();
-                        }
-
-                        onPaint: {
-                            const ctx = getContext("2d");
-                            ctx.clearRect(0, 0, width, height);
-                            for (let i = 0; i < edWin.ops.length; i++) drawOp(ctx, edWin.ops[i], width, height);
-                            if (edWin.draftOp) drawOp(ctx, edWin.draftOp, width, height);
-                        }
-                    }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.CrossCursor
-                        onPressed: (m) => {
-                            const nx = Math.max(0, Math.min(1, m.x / width));
-                            const ny = Math.max(0, Math.min(1, m.y / height));
-                            if (edWin.activeTool === "text") {
-                                edWin.textNormX = nx;
-                                edWin.textNormY = ny;
-                                edWin.textPromptOpen = true;
-                                textInputBox.text = "";
-                                Qt.callLater(() => textInputBox.forceActiveFocus());
-                                return;
-                            }
-                            if (edWin.activeTool === "pen" || edWin.activeTool === "highlight") {
-                                edWin.draftOp = {
-                                    tool: edWin.activeTool,
-                                    color: edWin.activeColor,
-                                    width: edWin.strokeWidth,
-                                    points: [[nx, ny]]
-                                };
-                            } else {
-                                edWin.draftOp = {
-                                    tool: edWin.activeTool,
-                                    color: edWin.activeColor,
-                                    width: edWin.strokeWidth,
-                                    x1: nx, y1: ny, x2: nx, y2: ny
-                                };
-                            }
-                            edCanvas.requestPaint();
-                        }
-                        onPositionChanged: (m) => {
-                            if (!pressed || !edWin.draftOp) return;
-                            const nx = Math.max(0, Math.min(1, m.x / width));
-                            const ny = Math.max(0, Math.min(1, m.y / height));
-                            if (edWin.draftOp.points) {
-                                edWin.draftOp.points.push([nx, ny]);
-                            } else {
-                                edWin.draftOp.x2 = nx;
-                                edWin.draftOp.y2 = ny;
-                            }
-                            edCanvas.requestPaint();
-                        }
-                        onReleased: {
-                            if (!edWin.draftOp) return;
-                            const next = edWin.ops.slice();
-                            next.push(edWin.draftOp);
-                            edWin.ops = next;
-                            edWin.draftOp = null;
-                            edCanvas.requestPaint();
-                        }
-                    }
-
-                    // Inline text input popup for Text tool
-                    Rectangle {
-                        visible: edWin.textPromptOpen
-                        x: Math.max(8, Math.min(parent.width - width - 8, edWin.textNormX * parent.width))
-                        y: Math.max(8, Math.min(parent.height - height - 8, edWin.textNormY * parent.height))
-                        width: 220; height: 32; radius: Config.cornerRadius
-                        color: Theme.surface
-                        border.width: 1; border.color: Theme.primary
-                        z: 30
-
-                        TextInput {
-                            id: textInputBox
-                            anchors.fill: parent
-                            anchors.margins: 6
-                            color: Theme.foreground
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 12
-                            onAccepted: {
-                                const t = text.trim();
-                                if (t.length > 0) {
-                                    const next = edWin.ops.slice();
-                                    next.push({
-                                        tool: "text",
-                                        color: edWin.activeColor,
-                                        width: edWin.strokeWidth,
-                                        x1: edWin.textNormX,
-                                        y1: edWin.textNormY,
-                                        text: t
-                                    });
-                                    edWin.ops = next;
-                                    edCanvas.requestPaint();
-                                }
-                                edWin.textPromptOpen = false;
-                            }
-                            Keys.onEscapePressed: edWin.textPromptOpen = false
-                        }
-                    }
-                }
+        CaptureAnnotatorWindow {
+            targetScreen: root.targetScreen
+            editorPath: root.editorPath
+            editorSeq: root.editorSeq
+            annotateScript: root.annotateScript
+            onDismissed: root.editorOpen = false
+            onCopyRequested: (p) => root.copyImageToClipboard(p)
+            onSaved: (p, alsoPin) => {
+                root.editorOpen = false;
+                if (alsoPin) root.pinImage(p);
+                else root.showToast(p, "image", "Annotated & Copied");
             }
         }
     }

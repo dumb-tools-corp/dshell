@@ -165,6 +165,7 @@ enable_services() {
     if systemctl list-unit-files sddm.service >/dev/null 2>&1; then
         run sudo systemctl unmask display-manager.service 2>/dev/null || true
         run sudo systemctl enable sddm.service
+        run sudo systemctl set-default graphical.target
     fi
 }
 

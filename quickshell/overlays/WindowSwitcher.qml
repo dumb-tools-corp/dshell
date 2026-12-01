@@ -15,11 +15,33 @@ Scope {
     id: root
 
     property bool open: false
+    property bool windowLoaded: false
     property bool cycleMode: false
     property int selectedIndex: 0
     property var windows: []
     property int pendingStep: 0
     property bool pendingOpen: false
+
+    // Keep PanelWindow alive briefly after unmounting ScreencopyView thumbnails so Qt's
+    // render loop runs a frame with a current OpenGL context and frees WlDmaBufferQSGTexture
+    // cleanly (avoids Quickshell 0.3.2 null QOpenGLContext crash under QSG_RENDER_LOOP=basic).
+    Timer {
+        id: teardownTimer
+        interval: 80
+        repeat: false
+        onTriggered: {
+            if (!root.open) root.windowLoaded = false;
+        }
+    }
+
+    onOpenChanged: {
+        if (root.open) {
+            teardownTimer.stop();
+            root.windowLoaded = true;
+        } else if (root.windowLoaded) {
+            teardownTimer.restart();
+        }
+    }
 
     readonly property var targetScreen: {
         const fm = Hyprland.focusedMonitor;
@@ -238,7 +260,7 @@ Scope {
     }
 
     LazyLoader {
-        active: root.open
+        active: root.windowLoaded
 
         PanelWindow {
             id: swWin
@@ -249,13 +271,29 @@ Scope {
 
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "quickshell-switcher"
-            WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+            WlrLayershell.keyboardFocus: root.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+            mask: Region {
+                item: root.open ? keyArea : null
+            }
 
             FocusScope {
                 id: keyArea
                 anchors.fill: parent
-                focus: true
-                Component.onCompleted: Qt.callLater(() => forceActiveFocus())
+                focus: root.open
+                Component.onCompleted: if (root.open) Qt.callLater(() => forceActiveFocus())
+
+                Connections {
+                    target: root
+                    function onOpenChanged() {
+                        if (root.open) {
+                            Qt.callLater(() => keyArea.forceActiveFocus());
+                            capsule.entered = true;
+                        } else {
+                            capsule.entered = false;
+                        }
+                    }
+                }
 
                 Keys.onPressed: (ev) => {
                     const n = root.windows.length;
@@ -299,6 +337,7 @@ Scope {
                 // Live thumbnail floating switcher capsule
                 Rectangle {
                     id: capsule
+                    visible: root.open
                     anchors.centerIn: parent
                     readonly property int maxVisible: Math.max(1, Math.min(root.windows.length, 6))
                     readonly property int tileW: 184
@@ -338,7 +377,7 @@ Scope {
                             orientation: ListView.Horizontal
                             spacing: capsule.tileGap
                             clip: true
-                            model: root.windows
+                            model: root.open ? root.windows : []
                             currentIndex: root.selectedIndex
                             highlightFollowsCurrentItem: true
                             boundsBehavior: Flickable.StopAtBounds

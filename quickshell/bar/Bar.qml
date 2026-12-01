@@ -102,53 +102,134 @@ PanelWindow {
     property bool barShown: !Config.autoHideBar
     readonly property int revealHeight: 2
 
-    // ---- Transparent Bar & Smart Per-Zone Brightness/Whiteness Contrast ----
+    // ---- Transparent Bar & Per-Module Wallpaper-Based Smart Contrast ----
     readonly property real effectiveBgAlpha: Config.barTransparent
         ? Math.max(0.0, Math.min(0.65, Config.barOpacity))
         : (Config.autoHideBar ? Math.min(0.95, Math.max(0.0, Config.barOpacity)) : Math.max(0.0, Math.min(1.0, Config.barOpacity)))
 
     readonly property bool smartContrastActive: Config.barSmartContrast && (Config.barTransparent || effectiveBgAlpha < 0.55)
 
-    property bool leftLightBg: !Theme.isDark
-    property bool centerLightBg: !Theme.isDark
-    property bool rightLightBg: !Theme.isDark
-    property bool leftBusy: false
-    property bool centerBusy: false
-    property bool rightBusy: false
-    property real leftScore: 0.0
-    property real centerScore: 0.0
-    property real rightScore: 0.0
+    // Per-module contrast map keyed by module id ("ws", "mpris", "clock", "caffeine", "net", "vol", "bat", etc.)
+    // Computed ONCE per wallpaper / layout change directly from the wallpaper image (zero polling, zero oscillation).
+    property var moduleContrast: ({})
+    property string _lastLayoutSig: ""
+    property bool _pendingForceSample: false
 
-    readonly property color leftFg: smartContrastActive ? (leftLightBg ? "#101016" : "#f8f8fc") : Theme.foreground
-    readonly property color leftMuted: smartContrastActive ? (leftLightBg ? "#343440" : "#c6c6d2") : Theme.color7
-    readonly property color leftWsMuted: smartContrastActive ? (leftLightBg ? "#2c2c38" : "#e2e2ec") : Theme.color15
-    readonly property color leftHover: smartContrastActive ? (leftLightBg ? Qt.rgba(0, 0, 0, 0.11) : Qt.rgba(1, 1, 1, 0.14)) : Theme.alpha(Theme.foreground, 0.08)
-    readonly property color leftHalo: leftLightBg ? Qt.rgba(1, 1, 1, 0.65) : Qt.rgba(0, 0, 0, 0.55)
-
-    readonly property color centerFg: smartContrastActive ? (centerLightBg ? "#101016" : "#f8f8fc") : Theme.foreground
-    readonly property color centerHover: smartContrastActive ? (centerLightBg ? Qt.rgba(0, 0, 0, 0.11) : Qt.rgba(1, 1, 1, 0.14)) : Theme.alpha(Theme.foreground, 0.08)
-    readonly property color centerHalo: centerLightBg ? Qt.rgba(1, 1, 1, 0.65) : Qt.rgba(0, 0, 0, 0.55)
-
-    readonly property color rightFg: smartContrastActive ? (rightLightBg ? "#101016" : "#f8f8fc") : Theme.foreground
-    readonly property color rightMuted: smartContrastActive ? (rightLightBg ? "#343440" : "#c6c6d2") : Theme.color7
-    readonly property color rightHover: smartContrastActive ? (rightLightBg ? Qt.rgba(0, 0, 0, 0.11) : Qt.rgba(1, 1, 1, 0.14)) : Theme.alpha(Theme.foreground, 0.08)
-    readonly property color rightHalo: rightLightBg ? Qt.rgba(1, 1, 1, 0.65) : Qt.rgba(0, 0, 0, 0.55)
-    readonly property color dividerColor: smartContrastActive ? (rightLightBg ? Qt.rgba(0, 0, 0, 0.28) : Qt.rgba(1, 1, 1, 0.30)) : Theme.outline
-
-    function monitorOffset() {
-        const mons = (Hyprland.monitors && Hyprland.monitors.values) ? Hyprland.monitors.values : [];
-        const sName = barWindow.screen ? barWindow.screen.name : "";
-        for (let i = 0; i < mons.length; i++) {
-            const m = mons[i];
-            if (m && m.name === sName) {
-                return { x: Math.round(Number(m.x) || 0), y: Math.round(Number(m.y) || 0) };
-            }
-        }
-        return { x: 0, y: 0 };
+    function modEntry(key) {
+        const m = barWindow.moduleContrast;
+        return (m && m[key]) ? m[key] : null;
     }
 
-    function requestLumaSample() {
-        if (!barWindow.smartContrastActive || !barWindow.visible || !barWindow.barShown) {
+    function modIsSplit(key) {
+        if (!barWindow.smartContrastActive || barWindow.effectiveBgAlpha >= 0.42) return false;
+        const e = barWindow.modEntry(key);
+        return !!(e && e.split);
+    }
+
+    function modIsLight(key) {
+        if (!barWindow.smartContrastActive) return !Theme.isDark;
+        const e = barWindow.modEntry(key);
+        if (!e) return !Theme.isDark;
+        // When a module straddles a stark dark/light boundary (e.g. 50/50 split wallpaper),
+        // it uses a subtle scrim pill matching the shell theme so text stays crisp & stable.
+        if (e.split && barWindow.effectiveBgAlpha < 0.42) return !Theme.isDark;
+        return !!e.isLight;
+    }
+
+    function modIsBusy(key) {
+        if (!barWindow.smartContrastActive || barWindow.effectiveBgAlpha >= 0.28) return false;
+        const e = barWindow.modEntry(key);
+        return !!(e && e.busy && !e.split);
+    }
+
+    function modFg(key) {
+        if (!barWindow.smartContrastActive) return Theme.foreground;
+        return barWindow.modIsLight(key) ? "#101016" : "#f8f8fc";
+    }
+
+    function modMuted(key) {
+        if (!barWindow.smartContrastActive) return Theme.color7;
+        return barWindow.modIsLight(key) ? "#343440" : "#c6c6d2";
+    }
+
+    function modWsMuted(key) {
+        if (!barWindow.smartContrastActive) return Theme.color15;
+        return barWindow.modIsLight(key) ? "#2c2c38" : "#e2e2ec";
+    }
+
+    function modHover(key) {
+        if (!barWindow.smartContrastActive) return Theme.alpha(Theme.foreground, 0.08);
+        return barWindow.modIsLight(key) ? Qt.rgba(0, 0, 0, 0.11) : Qt.rgba(1, 1, 1, 0.14);
+    }
+
+    function modHalo(key) {
+        return barWindow.modIsLight(key) ? Qt.rgba(1, 1, 1, 0.76) : Qt.rgba(0, 0, 0, 0.78);
+    }
+
+    function modScrimBg(key) {
+        return barWindow.modIsLight(key) ? Qt.rgba(0.97, 0.97, 0.99, 0.80) : Qt.rgba(0.05, 0.05, 0.08, 0.72);
+    }
+
+    function modScrimBorder(key) {
+        return barWindow.modIsLight(key) ? Qt.rgba(0, 0, 0, 0.14) : Qt.rgba(1, 1, 1, 0.16);
+    }
+
+    function modDividerColor(key) {
+        if (!barWindow.smartContrastActive) return Theme.outline;
+        return barWindow.modIsLight(key) ? Qt.rgba(0, 0, 0, 0.30) : Qt.rgba(1, 1, 1, 0.32);
+    }
+
+    function collectBarRegions() {
+        const items = [
+            { id: "ws",        item: wsMod },
+            { id: "mpris",     item: mprisMod },
+            { id: "activity",  item: activityMod },
+            { id: "clock",     item: clockMod },
+            { id: "telemetry", item: telemetryMod },
+            { id: "tray",      item: trayMod },
+            { id: "bt",        item: btMod },
+            { id: "caffeine",  item: cafMod },
+            { id: "net",       item: netMod },
+            { id: "div1",      item: div1 },
+            { id: "vol",       item: volMod },
+            { id: "bell",      item: bellMod },
+            { id: "div2",      item: div2 },
+            { id: "bat",       item: batMod }
+        ];
+        const regs = [];
+        for (let i = 0; i < items.length; i++) {
+            const it = items[i].item;
+            if (!it || !it.visible || it.width <= 0 || it.height <= 0) continue;
+            const p = it.mapToItem(barContent, 0, 0);
+            regs.push({
+                id: items[i].id,
+                x: Math.max(0, Math.round(Theme.barMargin + p.x)),
+                y: Math.max(0, Math.round(Theme.barMargin + p.y)),
+                w: Math.max(4, Math.round(it.width)),
+                h: Math.max(8, Math.round(it.height))
+            });
+        }
+        return regs;
+    }
+
+    function buildLayoutSig(regs) {
+        // Quantize positions/widths to 16px buckets so minute ticks (e.g. 11:59 -> 12:00)
+        // never trigger redundant re-sampling, while real module toggles/changes do.
+        const parts = [];
+        for (let i = 0; i < regs.length; i++) {
+            const r = regs[i];
+            parts.push(r.id + ":" + Math.round(r.x / 16) + ":" + Math.round(r.w / 16));
+        }
+        return (barWindow.screen ? barWindow.screen.name : "") + "|" + Theme.wallpaperRevision + "|" + parts.join(",");
+    }
+
+    function scheduleContrastSample(force) {
+        if (force) barWindow._pendingForceSample = true;
+        lumaDebounce.restart();
+    }
+
+    function requestLumaSample(force) {
+        if (!barWindow.smartContrastActive || !barWindow.visible) {
             Theme.barSmartState = {
                 active: false,
                 leftLight: false, leftScore: 0,
@@ -157,16 +238,31 @@ PanelWindow {
             };
             return;
         }
-        if (lumaProc.running) return;
-        const off = barWindow.monitorOffset();
-        const gx = off.x + Theme.barMargin;
-        const gy = off.y + Theme.barMargin;
-        const gw = Math.max(120, Math.round(barWindow.width || (barWindow.screen ? barWindow.screen.width : 1600)));
-        const gh = Math.max(12, Math.round(Theme.barHeight));
+        const sw = Math.max(120, Math.round(barWindow.screen ? barWindow.screen.width : (barWindow.width + Theme.barMargin * 2)));
+        const sh = Math.max(120, Math.round(barWindow.screen ? barWindow.screen.height : 900));
+        const regs = barWindow.collectBarRegions();
+        if (regs.length === 0) return;
+
+        const sig = barWindow.buildLayoutSig(regs);
+        if (!force && sig === barWindow._lastLayoutSig) return;
+
+        if (lumaProc.running) {
+            barWindow._pendingForceSample = true;
+            return;
+        }
+        barWindow._lastLayoutSig = sig;
+        barWindow._pendingForceSample = false;
+
+        const payload = {
+            monitor: barWindow.screen ? String(barWindow.screen.name || "") : "",
+            screenW: sw,
+            screenH: sh,
+            regions: regs
+        };
         lumaProc.command = [
             "python3",
-            Quickshell.shellPath("scripts/bar_luma.py"),
-            String(gx), String(gy), String(gw), String(gh)
+            Quickshell.shellPath("scripts/wallpaper_contrast.py"),
+            "--spec", JSON.stringify(payload)
         ];
         lumaProc.running = true;
     }
@@ -177,75 +273,60 @@ PanelWindow {
             onStreamFinished: {
                 try {
                     const res = JSON.parse(text);
-                    if (!res || !res.ok) return;
-                    const a = barWindow.effectiveBgAlpha;
-                    const surfLuma = 0.2126 * Theme.surface.r + 0.7152 * Theme.surface.g + 0.0722 * Theme.surface.b;
-                    function evalZone(z, prevLight) {
-                        const raw = Number(z && z.score !== undefined ? z.score : 0.1);
-                        const blended = raw * (1.0 - a) + surfLuma * a;
-                        const isLight = prevLight ? (blended > 0.42) : (blended > 0.52);
-                        const busy = (Number(z && z.spread || 0) > 0.26) && (a < 0.25);
-                        return { isLight: isLight, score: blended, busy: busy };
+                    if (res && res.ok && res.regions) {
+                        const a = barWindow.effectiveBgAlpha;
+                        const surfLuma = 0.2126 * Theme.surface.r + 0.7152 * Theme.surface.g + 0.0722 * Theme.surface.b;
+                        const nextMap = {};
+                        const keys = Object.keys(res.regions);
+                        for (let i = 0; i < keys.length; i++) {
+                            const k = keys[i];
+                            const r = res.regions[k];
+                            const raw = Number(r && r.score !== undefined ? r.score : 0.1);
+                            const blended = raw * (1.0 - a) + surfLuma * a;
+                            nextMap[k] = {
+                                isLight: blended >= 0.48,
+                                score: blended,
+                                busy: !!(r && r.busy),
+                                split: !!(r && r.split)
+                            };
+                        }
+                        barWindow.moduleContrast = nextMap;
+
+                        const l = nextMap.ws || nextMap.mpris || { isLight: !Theme.isDark, score: 0 };
+                        const c = nextMap.clock || { isLight: !Theme.isDark, score: 0 };
+                        const rt = nextMap.bat || nextMap.vol || nextMap.net || { isLight: !Theme.isDark, score: 0 };
+                        Theme.barSmartState = {
+                            active: true,
+                            leftLight: !!l.isLight, leftScore: Math.round((l.score || 0) * 100),
+                            centerLight: !!c.isLight, centerScore: Math.round((c.score || 0) * 100),
+                            rightLight: !!rt.isLight, rightScore: Math.round((rt.score || 0) * 100)
+                        };
                     }
-                    const l = evalZone(res.left, barWindow.leftLightBg);
-                    const c = evalZone(res.center, barWindow.centerLightBg);
-                    const r = evalZone(res.right, barWindow.rightLightBg);
-                    barWindow.leftLightBg = l.isLight;
-                    barWindow.centerLightBg = c.isLight;
-                    barWindow.rightLightBg = r.isLight;
-                    barWindow.leftBusy = l.busy;
-                    barWindow.centerBusy = c.busy;
-                    barWindow.rightBusy = r.busy;
-                    barWindow.leftScore = l.score;
-                    barWindow.centerScore = c.score;
-                    barWindow.rightScore = r.score;
-                    Theme.barSmartState = {
-                        active: true,
-                        leftLight: l.isLight, leftScore: Math.round(l.score * 100),
-                        centerLight: c.isLight, centerScore: Math.round(c.score * 100),
-                        rightLight: r.isLight, rightScore: Math.round(r.score * 100)
-                    };
                 } catch (e) {}
+                if (barWindow._pendingForceSample) {
+                    lumaDebounce.restart();
+                }
             }
         }
     }
 
     Timer {
         id: lumaDebounce
-        interval: 220
+        interval: 140
         repeat: false
-        onTriggered: barWindow.requestLumaSample()
-    }
-
-    Timer {
-        id: lumaPeriodic
-        interval: 2600
-        repeat: true
-        running: barWindow.smartContrastActive && barWindow.visible && barWindow.barShown
-        onTriggered: barWindow.requestLumaSample()
-    }
-
-    Connections {
-        target: Hyprland
-        function onRawEvent(event) {
-            if (!barWindow.smartContrastActive) return;
-            const name = event ? String(event.name || "") : "";
-            if (name === "workspace" || name === "activewindow" || name === "openwindow"
-                    || name === "closewindow" || name === "fullscreen" || name === "movewindow") {
-                lumaDebounce.restart();
-            }
-        }
+        onTriggered: barWindow.requestLumaSample(barWindow._pendingForceSample)
     }
 
     Connections {
         target: Theme
-        function onLastTextChanged() { if (barWindow.smartContrastActive) lumaDebounce.restart(); }
-        function onModeChanged() { if (barWindow.smartContrastActive) lumaDebounce.restart(); }
+        function onWallpaperRevisionChanged() { if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(true); }
+        function onLastTextChanged() { if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(true); }
+        function onModeChanged() { if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(true); }
     }
 
-    onSmartContrastActiveChanged: lumaDebounce.restart()
-    onEffectiveBgAlphaChanged: if (smartContrastActive) lumaDebounce.restart()
-    onBarShownChanged: if (barShown && smartContrastActive) lumaDebounce.restart()
+    onSmartContrastActiveChanged: scheduleContrastSample(true)
+    onEffectiveBgAlphaChanged: if (smartContrastActive) scheduleContrastSample(true)
+    onWidthChanged: if (smartContrastActive) scheduleContrastSample(true)
 
     Item {
         id: inputMaskItem
@@ -274,7 +355,7 @@ PanelWindow {
             hideTimer.start();
         }
         if (smartContrastActive) {
-            lumaDebounce.restart();
+            scheduleContrastSample(true);
         }
     }
 
@@ -385,26 +466,34 @@ PanelWindow {
             anchors.leftMargin: 0
             anchors.verticalCenter: parent.verticalCenter
             spacing: 0
+            onWidthChanged: if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false)
 
             Workspaces {
+                id: wsMod
                 parentBar: barWindow
                 visible: Config.showWorkspaces
-                fgColor: barWindow.leftFg
-                mutedColor: barWindow.leftWsMuted
-                hoverColor: barWindow.leftHover
-                textHalo: barWindow.smartContrastActive && barWindow.leftBusy
-                haloColor: barWindow.leftHalo
+                fgColor: barWindow.modFg("ws")
+                mutedColor: barWindow.modWsMuted("ws")
+                hoverColor: barWindow.modHover("ws")
+                textHalo: barWindow.modIsBusy("ws")
+                haloColor: barWindow.modHalo("ws")
+                useScrim: barWindow.modIsSplit("ws")
+                scrimColor: barWindow.modScrimBg("ws")
+                scrimBorder: barWindow.modScrimBorder("ws")
             }
 
             MprisModule {
                 id: mprisMod
                 parentBar: barWindow
                 visible: Config.showMpris
-                fgColor: barWindow.leftFg
-                mutedColor: barWindow.leftMuted
-                hoverColor: barWindow.leftHover
-                textHalo: barWindow.smartContrastActive && barWindow.leftBusy
-                haloColor: barWindow.leftHalo
+                fgColor: barWindow.modFg("mpris")
+                mutedColor: barWindow.modMuted("mpris")
+                hoverColor: barWindow.modHover("mpris")
+                textHalo: barWindow.modIsBusy("mpris")
+                haloColor: barWindow.modHalo("mpris")
+                useScrim: barWindow.modIsSplit("mpris")
+                scrimColor: barWindow.modScrimBg("mpris")
+                scrimBorder: barWindow.modScrimBorder("mpris")
             }
 
             Item {
@@ -415,10 +504,10 @@ PanelWindow {
             ActivityPillModule {
                 id: activityMod
                 parentBar: barWindow
-                fgColor: barWindow.leftFg
-                hoverColor: barWindow.leftHover
-                textHalo: barWindow.smartContrastActive && barWindow.leftBusy
-                haloColor: barWindow.leftHalo
+                fgColor: barWindow.modFg("activity")
+                hoverColor: barWindow.modHover("activity")
+                textHalo: barWindow.modIsBusy("activity")
+                haloColor: barWindow.modHalo("activity")
             }
         }
 
@@ -427,10 +516,14 @@ PanelWindow {
             anchors.centerIn: parent
             parentBar: barWindow
             visible: Config.showClock
-            fgColor: barWindow.centerFg
-            hoverColor: barWindow.centerHover
-            textHalo: barWindow.smartContrastActive && barWindow.centerBusy
-            haloColor: barWindow.centerHalo
+            fgColor: barWindow.modFg("clock")
+            hoverColor: barWindow.modHover("clock")
+            textHalo: barWindow.modIsBusy("clock")
+            haloColor: barWindow.modHalo("clock")
+            useScrim: barWindow.modIsSplit("clock")
+            scrimColor: barWindow.modScrimBg("clock")
+            scrimBorder: barWindow.modScrimBorder("clock")
+            onWidthChanged: if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false)
         }
 
         Row {
@@ -439,49 +532,72 @@ PanelWindow {
             anchors.rightMargin: 2
             anchors.verticalCenter: parent.verticalCenter
             spacing: 0
+            onWidthChanged: if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false)
+
+            SystemTelemetryModule {
+                id: telemetryMod
+                parentBar: barWindow
+                visible: Config.showSystemTelemetry
+                fgColor: barWindow.modFg("telemetry")
+                mutedColor: barWindow.modMuted("telemetry")
+                hoverColor: barWindow.modHover("telemetry")
+                textHalo: barWindow.modIsBusy("telemetry")
+                haloColor: barWindow.modHalo("telemetry")
+            }
 
             SystemTrayModule {
                 id: trayMod
                 parentBar: barWindow
                 visible: Config.showTray
-                fgColor: barWindow.rightFg
-                hoverColor: barWindow.rightHover
+                fgColor: barWindow.modFg("tray")
+                hoverColor: barWindow.modHover("tray")
             }
 
             BluetoothModule {
                 id: btMod
                 parentBar: barWindow
                 visible: Config.showBluetooth
-                fgColor: barWindow.rightFg
-                mutedColor: barWindow.rightMuted
-                hoverColor: barWindow.rightHover
-                textHalo: barWindow.smartContrastActive && barWindow.rightBusy
-                haloColor: barWindow.rightHalo
+                fgColor: barWindow.modFg("bt")
+                mutedColor: barWindow.modMuted("bt")
+                hoverColor: barWindow.modHover("bt")
+                textHalo: barWindow.modIsBusy("bt")
+                haloColor: barWindow.modHalo("bt")
+                useScrim: barWindow.modIsSplit("bt")
+                scrimColor: barWindow.modScrimBg("bt")
+                scrimBorder: barWindow.modScrimBorder("bt")
             }
 
             CaffeineModule {
+                id: cafMod
                 parentBar: barWindow
                 visible: Config.showCaffeine
-                fgColor: barWindow.rightFg
-                mutedColor: barWindow.rightMuted
-                hoverColor: barWindow.rightHover
-                textHalo: barWindow.smartContrastActive && barWindow.rightBusy
-                haloColor: barWindow.rightHalo
+                fgColor: barWindow.modFg("caffeine")
+                mutedColor: barWindow.modMuted("caffeine")
+                hoverColor: barWindow.modHover("caffeine")
+                textHalo: barWindow.modIsBusy("caffeine")
+                haloColor: barWindow.modHalo("caffeine")
+                useScrim: barWindow.modIsSplit("caffeine")
+                scrimColor: barWindow.modScrimBg("caffeine")
+                scrimBorder: barWindow.modScrimBorder("caffeine")
             }
 
             NetworkModule {
                 id: netMod
                 parentBar: barWindow
                 visible: Config.showNetwork
-                fgColor: barWindow.rightFg
-                mutedColor: barWindow.rightMuted
-                hoverColor: barWindow.rightHover
-                textHalo: barWindow.smartContrastActive && barWindow.rightBusy
-                haloColor: barWindow.rightHalo
+                fgColor: barWindow.modFg("net")
+                mutedColor: barWindow.modMuted("net")
+                hoverColor: barWindow.modHover("net")
+                textHalo: barWindow.modIsBusy("net")
+                haloColor: barWindow.modHalo("net")
+                useScrim: barWindow.modIsSplit("net")
+                scrimColor: barWindow.modScrimBg("net")
+                scrimBorder: barWindow.modScrimBorder("net")
             }
 
             // Keep the subtle separators between the right-side status groups.
             Item {
+                id: div1
                 width: 10
                 height: Theme.barHeight
                 Rectangle {
@@ -489,7 +605,7 @@ PanelWindow {
                     width: 1
                     height: 14
                     radius: Config.cornerRadius
-                    color: barWindow.dividerColor
+                    color: barWindow.modDividerColor("div1")
                     Behavior on color { ColorAnimation { duration: 200 } }
                 }
             }
@@ -497,11 +613,14 @@ PanelWindow {
             VolumeModule {
                 id: volMod
                 parentBar: barWindow
-                fgColor: barWindow.rightFg
-                mutedColor: barWindow.rightMuted
-                hoverColor: barWindow.rightHover
-                textHalo: barWindow.smartContrastActive && barWindow.rightBusy
-                haloColor: barWindow.rightHalo
+                fgColor: barWindow.modFg("vol")
+                mutedColor: barWindow.modMuted("vol")
+                hoverColor: barWindow.modHover("vol")
+                textHalo: barWindow.modIsBusy("vol")
+                haloColor: barWindow.modHalo("vol")
+                useScrim: barWindow.modIsSplit("vol")
+                scrimColor: barWindow.modScrimBg("vol")
+                scrimBorder: barWindow.modScrimBorder("vol")
             }
 
             NotificationBellModule {
@@ -509,14 +628,18 @@ PanelWindow {
                 parentBar: barWindow
                 notifications: barWindow.notifications
                 visible: Config.showNotificationsBell
-                fgColor: barWindow.rightFg
-                mutedColor: barWindow.rightMuted
-                hoverColor: barWindow.rightHover
-                textHalo: barWindow.smartContrastActive && barWindow.rightBusy
-                haloColor: barWindow.rightHalo
+                fgColor: barWindow.modFg("bell")
+                mutedColor: barWindow.modMuted("bell")
+                hoverColor: barWindow.modHover("bell")
+                textHalo: barWindow.modIsBusy("bell")
+                haloColor: barWindow.modHalo("bell")
+                useScrim: barWindow.modIsSplit("bell")
+                scrimColor: barWindow.modScrimBg("bell")
+                scrimBorder: barWindow.modScrimBorder("bell")
             }
 
             Item {
+                id: div2
                 width: Config.showBattery ? 10 : 0
                 height: Theme.barHeight
                 visible: Config.showBattery
@@ -525,7 +648,7 @@ PanelWindow {
                     width: 1
                     height: 14
                     radius: Config.cornerRadius
-                    color: barWindow.dividerColor
+                    color: barWindow.modDividerColor("div2")
                     Behavior on color { ColorAnimation { duration: 200 } }
                 }
             }
@@ -534,10 +657,13 @@ PanelWindow {
                 id: batMod
                 parentBar: barWindow
                 visible: Config.showBattery
-                fgColor: barWindow.rightFg
-                hoverColor: barWindow.rightHover
-                textHalo: barWindow.smartContrastActive && barWindow.rightBusy
-                haloColor: barWindow.rightHalo
+                fgColor: barWindow.modFg("bat")
+                hoverColor: barWindow.modHover("bat")
+                textHalo: barWindow.modIsBusy("bat")
+                haloColor: barWindow.modHalo("bat")
+                useScrim: barWindow.modIsSplit("bat")
+                scrimColor: barWindow.modScrimBg("bat")
+                scrimBorder: barWindow.modScrimBorder("bat")
             }
         }
 

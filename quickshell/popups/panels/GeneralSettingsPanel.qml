@@ -14,8 +14,9 @@ ColumnLayout {
     readonly property var barWidgets: [
         { label: "Workspaces",    key: "showWorkspaces" },
         { label: "Media",         key: "showMpris" },
-        { label: "Activity Pill", key: "showActivityPill" },
-        { label: "Clock",         key: "showClock" },
+        { label: "Activity Pill",    key: "showActivityPill" },
+        { label: "System Telemetry", key: "showSystemTelemetry" },
+        { label: "Clock",            key: "showClock" },
         { label: "System Tray",   key: "showTray" },
         { label: "Caffeine",      key: "showCaffeine" },
         { label: "Wi-Fi",         key: "showNetwork" },

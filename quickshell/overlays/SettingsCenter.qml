@@ -28,6 +28,58 @@ Scope {
     property var dthemeStrengths: ({ global: 0.5, surfaces: 1.0, text: 1.0, accents: 0.0, semantic: 0.65 })
     property var wallpapers: []
     property string activeWallpaper: ""
+    property bool dshellSyncRunning: false
+    property string dshellSyncSummary: ""
+    property var dshellSyncFiles: []
+
+    function runDshellSync() {
+        if (dshellSyncProc.running) return;
+        root.dshellSyncRunning = true;
+        root.dshellSyncSummary = "Running make -C ~/Projects/dshell sync…";
+        root.dshellSyncFiles = [];
+        dshellSyncProc.running = true;
+    }
+
+    Process {
+        id: dshellSyncProc
+        command: [
+            "sh", "-c",
+            "repo=\"$HOME/Projects/dshell\"; " +
+            "if [ ! -f \"$repo/Makefile\" ]; then echo 'ERR: ~/Projects/dshell/Makefile not found'; exit 1; fi; " +
+            "make -C \"$repo\" sync 2>&1; rc=$?; " +
+            "echo '===DSHELL_GIT==='; " +
+            "git -C \"$repo\" status --short 2>/dev/null || true; " +
+            "echo '===DSHELL_RC==='; echo \"$rc\""
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                root.dshellSyncRunning = false;
+                const raw = String(text || "");
+                const gitSplit = raw.split("===DSHELL_GIT===");
+                const makeOut = (gitSplit[0] || "").trim();
+                const rest = gitSplit.length > 1 ? gitSplit[1] : "";
+                const rcSplit = rest.split("===DSHELL_RC===");
+                const gitLines = (rcSplit[0] || "").trim().split("\n").map(l => l.trim()).filter(l => l.length > 0);
+                const rc = rcSplit.length > 1 ? parseInt(rcSplit[1].trim(), 10) : (makeOut.indexOf("ERR:") === 0 ? 1 : 0);
+
+                if (rc !== 0) {
+                    const firstErr = makeOut.split("\n").pop() || "Sync failed";
+                    root.dshellSyncSummary = "Sync failed: " + firstErr;
+                    root.dshellSyncFiles = [];
+                    Notify.status("dshell sync failed");
+                    return;
+                }
+                root.dshellSyncFiles = gitLines;
+                if (gitLines.length === 0) {
+                    root.dshellSyncSummary = "Synced · dshell repo is clean (no uncommitted changes)";
+                    Notify.status("dshell synced · already up to date");
+                } else {
+                    root.dshellSyncSummary = "Synced · " + gitLines.length + " changed file" + (gitLines.length === 1 ? "" : "s") + " in ~/Projects/dshell";
+                    Notify.status("dshell synced (" + gitLines.length + " changed)");
+                }
+            }
+        }
+    }
 
     readonly property var dthemePresets: [
         "vercel-black", "nord", "catppuccin", "tokyo-night", "gruvbox",
@@ -93,6 +145,22 @@ Scope {
         return Quickshell.screens.length > 0 ? Quickshell.screens[0] : null;
     }
 
+    function refreshForSection(sec) {
+        if (sec === "overview" || sec === "hyprland" || sec === "input") HyprSettings.refresh();
+        if (sec === "keybinds") Keybinds.refresh();
+        if (sec === "appearance") root.refreshAppearanceExtras();
+        if (sec === "displays" || sec === "overview") {
+            Display.refresh();
+            if (sec === "displays") Brightness.refresh();
+        }
+        if (sec === "network") WifiState.refreshDetails();
+        if (sec === "power") Battery.refreshPowerProfile();
+    }
+
+    onActiveSectionChanged: {
+        if (root.open) root.refreshForSection(root.activeSection);
+    }
+
     function openPanel(section) {
         closeTimer.stop();
         root._closing = false;
@@ -102,13 +170,7 @@ Scope {
             }
         }
         root.searchQuery = "";
-        HyprSettings.refresh();
-        Keybinds.refresh();
-        Display.refresh();
-        WifiState.refreshDetails();
-        Battery.refreshPowerProfile();
-        Brightness.refresh();
-        root.refreshAppearanceExtras();
+        root.refreshForSection(root.activeSection);
         root.open = true;
     }
 
@@ -620,8 +682,9 @@ Scope {
                                                 model: [
                                                     { id: "reload",   glyph: "󰑐", label: "Reload Hyprland" },
                                                     { id: "theme",    glyph: Theme.isDark ? "󰖙" : "󰖔", label: Theme.isDark ? "Light Theme" : "Dark Theme" },
+                                                    { id: "dshell",   glyph: "󰓦", label: root.dshellSyncRunning ? "Syncing…" : "Sync to dshell" },
                                                     { id: "keybinds", glyph: "󰌌", label: "Keybinds" },
-                                                    { id: "launcher", glyph: "󰍉", label: "Launcher Settings" }
+                                                    { id: "launcher", glyph: "󰍉", label: "Launcher" }
                                                 ]
                                                 delegate: Rectangle {
                                                     id: qaBtn
@@ -645,6 +708,8 @@ Scope {
                                                                 Notify.status("Hyprland reloaded");
                                                             } else if (qaBtn.modelData.id === "theme") {
                                                                 Theme.toggleMode();
+                                                            } else if (qaBtn.modelData.id === "dshell") {
+                                                                root.runDshellSync();
                                                             } else if (qaBtn.modelData.id === "keybinds") {
                                                                 root.activeSection = "keybinds";
                                                                 detailFlick.contentY = 0;
@@ -654,6 +719,56 @@ Scope {
                                                             }
                                                         }
                                                     }
+                                                }
+                                            }
+                                        }
+
+                                        // Live 1-click dshell sync result banner
+                                        Rectangle {
+                                            visible: root.dshellSyncSummary.length > 0
+                                            Layout.fillWidth: true
+                                            implicitHeight: syncInfoCol.implicitHeight + 14
+                                            radius: Config.cornerRadius
+                                            color: Theme.background
+                                            border.width: 1
+                                            border.color: root.dshellSyncRunning ? Theme.primary : Theme.outline_variant
+
+                                            ColumnLayout {
+                                                id: syncInfoCol
+                                                anchors.fill: parent
+                                                anchors.margins: 8
+                                                spacing: 4
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: root.dshellSyncSummary
+                                                        color: root.dshellSyncRunning ? Theme.primary : Theme.foreground
+                                                        font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+                                                        elide: Text.ElideRight
+                                                    }
+                                                    Text {
+                                                        visible: !root.dshellSyncRunning
+                                                        text: "✕"
+                                                        color: Theme.outline
+                                                        font.family: Theme.fontFamily; font.pixelSize: 10
+                                                        MouseArea {
+                                                            anchors.fill: parent; anchors.margins: -4; cursorShape: Qt.PointingHandCursor
+                                                            onClicked: { root.dshellSyncSummary = ""; root.dshellSyncFiles = []; }
+                                                        }
+                                                    }
+                                                }
+
+                                                Text {
+                                                    visible: root.dshellSyncFiles.length > 0
+                                                    Layout.fillWidth: true
+                                                    text: root.dshellSyncFiles.slice(0, 8).join("\n")
+                                                        + (root.dshellSyncFiles.length > 8 ? ("\n… +" + (root.dshellSyncFiles.length - 8) + " more") : "")
+                                                    color: Theme.on_surface_variant
+                                                    font.family: Theme.fontFamily; font.pixelSize: 9
+                                                    lineHeight: 1.25
+                                                    wrapMode: Text.WrapAnywhere
                                                 }
                                             }
                                         }
@@ -895,13 +1010,20 @@ Scope {
                                     }
 
                                     // ========================================
-                                    // 4. KEYBINDS (Categorized + Custom Overrides)
+                                    // 4. KEYBINDS (Lazy-loaded Categorized + Custom Overrides)
                                     // ========================================
-                                    KeybindsPanel {
-                                        visible: win.showCard("keybinds", "keybinds shortcuts hotkeys super tab bindings conflict custom lua")
+                                    Loader {
+                                        id: keybindsTabLoader
+                                        readonly property bool shouldShow: win.showCard("keybinds", "keybinds shortcuts hotkeys super tab bindings conflict custom lua")
+                                        visible: shouldShow
+                                        active: root.open && shouldShow
                                         Layout.fillWidth: true
-                                        active: root.open && (root.activeSection === "keybinds" || win.searching)
-                                        searchQuery: win.searching ? root.searchQuery : ""
+                                        Layout.preferredHeight: item ? item.implicitHeight : 0
+                                        sourceComponent: KeybindsPanel {
+                                            width: keybindsTabLoader.width
+                                            active: root.open && keybindsTabLoader.shouldShow
+                                            searchQuery: win.searching ? root.searchQuery : ""
+                                        }
                                     }
 
                                     // ========================================
@@ -1179,7 +1301,7 @@ Scope {
                                         Divider {}
                                         SettingToggleRow {
                                             title: "Transparent top bar"
-                                            subtitle: "Adaptive per-zone text contrast over wallpaper & windows"
+                                            subtitle: "Per-module wallpaper contrast (updates once per wallpaper)"
                                             checked: Config.barTransparent
                                             onToggled: {
                                                 const next = !Config.barTransparent;
@@ -1215,16 +1337,17 @@ Scope {
 
                                             Repeater {
                                                 model: [
-                                                    { label: "Workspaces",    key: "showWorkspaces" },
-                                                    { label: "Media (MPRIS)", key: "showMpris" },
-                                                    { label: "Activity Pill", key: "showActivityPill" },
-                                                    { label: "Clock",         key: "showClock" },
-                                                    { label: "System Tray",   key: "showTray" },
-                                                    { label: "Caffeine",      key: "showCaffeine" },
-                                                    { label: "Network",       key: "showNetwork" },
-                                                    { label: "Bluetooth",     key: "showBluetooth" },
-                                                    { label: "Notifications", key: "showNotificationsBell" },
-                                                    { label: "Battery",       key: "showBattery" }
+                                                    { label: "Workspaces",       key: "showWorkspaces" },
+                                                    { label: "Media (MPRIS)",    key: "showMpris" },
+                                                    { label: "Activity Pill",    key: "showActivityPill" },
+                                                    { label: "Clock",            key: "showClock" },
+                                                    { label: "System Telemetry", key: "showSystemTelemetry" },
+                                                    { label: "System Tray",      key: "showTray" },
+                                                    { label: "Caffeine",         key: "showCaffeine" },
+                                                    { label: "Network",          key: "showNetwork" },
+                                                    { label: "Bluetooth",        key: "showBluetooth" },
+                                                    { label: "Notifications",    key: "showNotificationsBell" },
+                                                    { label: "Battery",          key: "showBattery" }
                                                 ]
                                                 delegate: RowLayout {
                                                     id: bmRow
@@ -1246,35 +1369,56 @@ Scope {
                                     }
 
                                     // ========================================
-                                    // 6. DISPLAYS (Reuses shared DisplayPanel)
+                                    // 6. DISPLAYS (Lazy-loaded DisplayPanel)
                                     // ========================================
                                     SettingCard {
+                                        id: displayCard
                                         visible: win.showCard("displays", "display monitor resolution scale refresh rate extend mirror brightness ddc")
-                                        DisplayPanel {
+                                        Loader {
+                                            id: displayTabLoader
+                                            active: root.open && displayCard.visible
                                             Layout.fillWidth: true
-                                            showBack: false
-                                            active: root.open && (root.activeSection === "displays" || win.searching)
+                                            Layout.preferredHeight: item ? item.implicitHeight : 0
+                                            sourceComponent: DisplayPanel {
+                                                width: displayTabLoader.width
+                                                showBack: false
+                                                active: root.open && displayCard.visible
+                                            }
                                         }
                                     }
 
                                     // ========================================
-                                    // 7. NETWORK & BLUETOOTH (Reuses shared panels)
+                                    // 7. NETWORK & BLUETOOTH (Lazy-loaded shared panels)
                                     // ========================================
                                     SettingCard {
+                                        id: wifiCard
                                         visible: win.showCard("network", "network wifi ethernet wired vpn wireguard tailscale hotspot internet")
-                                        WifiPanel {
+                                        Loader {
+                                            id: wifiTabLoader
+                                            active: root.open && wifiCard.visible
                                             Layout.fillWidth: true
-                                            showBack: false
-                                            active: root.open && (root.activeSection === "network" || win.searching)
+                                            Layout.preferredHeight: item ? item.implicitHeight : 0
+                                            sourceComponent: WifiPanel {
+                                                width: wifiTabLoader.width
+                                                showBack: false
+                                                active: root.open && wifiCard.visible
+                                            }
                                         }
                                     }
 
                                     SettingCard {
+                                        id: btCard
                                         visible: win.showCard("network", "bluetooth devices headphones audio pair connect")
-                                        BluetoothPanel {
+                                        Loader {
+                                            id: btTabLoader
+                                            active: root.open && btCard.visible
                                             Layout.fillWidth: true
-                                            showBack: false
-                                            active: root.open && (root.activeSection === "network" || win.searching)
+                                            Layout.preferredHeight: item ? item.implicitHeight : 0
+                                            sourceComponent: BluetoothPanel {
+                                                width: btTabLoader.width
+                                                showBack: false
+                                                active: root.open && btCard.visible
+                                            }
                                         }
                                     }
 
@@ -1333,31 +1477,52 @@ Scope {
                                     }
 
                                     SettingCard {
+                                        id: audioCard
                                         visible: win.showCard("power", "audio volume mixer output input microphone speaker streams")
-                                        AudioPanel {
+                                        Loader {
+                                            id: audioTabLoader
+                                            active: root.open && audioCard.visible
                                             Layout.fillWidth: true
-                                            showBack: false
-                                            onRequestDismiss: root.closePanel()
+                                            Layout.preferredHeight: item ? item.implicitHeight : 0
+                                            sourceComponent: AudioPanel {
+                                                width: audioTabLoader.width
+                                                showBack: false
+                                                onRequestDismiss: root.closePanel()
+                                            }
                                         }
                                     }
 
                                     SettingCard {
-                                        visible: win.showCard("power", "battery power profile charge limit 80 saver balanced performance")
-                                        BatteryPanel {
+                                        id: batteryCard
+                                        visible: win.showCard("power", "battery power profile charge limit 80 saver balanced performance auto ac")
+                                        Loader {
+                                            id: batteryTabLoader
+                                            active: root.open && batteryCard.visible
                                             Layout.fillWidth: true
-                                            showBack: false
-                                            active: root.open && (root.activeSection === "power" || win.searching)
+                                            Layout.preferredHeight: item ? item.implicitHeight : 0
+                                            sourceComponent: BatteryPanel {
+                                                width: batteryTabLoader.width
+                                                showBack: false
+                                                active: root.open && batteryCard.visible
+                                            }
                                         }
                                     }
 
                                     // ========================================
-                                    // 9. LAUNCHER & DSEARCH (All Launcher settings integrated)
+                                    // 9. LAUNCHER & DSEARCH (Lazy-loaded LauncherSearchPanel)
                                     // ========================================
-                                    LauncherSearchPanel {
-                                        visible: win.showCard("launcher", "launcher dsearch search engine terminal wallpaper screenshot recording directory path file filters extensions exclude hide ocr vision captions pdf embeddings battery limit depth bangs reindex")
+                                    Loader {
+                                        id: launcherTabLoader
+                                        readonly property bool shouldShow: win.showCard("launcher", "launcher dsearch search engine terminal wallpaper screenshot recording directory path file filters extensions exclude hide ocr vision captions pdf embeddings battery limit depth bangs reindex")
+                                        visible: shouldShow
+                                        active: root.open && shouldShow
                                         Layout.fillWidth: true
-                                        active: root.open && (root.activeSection === "launcher" || win.searching)
-                                        searchQuery: win.searching ? root.searchQuery : ""
+                                        Layout.preferredHeight: item ? item.implicitHeight : 0
+                                        sourceComponent: LauncherSearchPanel {
+                                            width: launcherTabLoader.width
+                                            active: root.open && launcherTabLoader.shouldShow
+                                            searchQuery: win.searching ? root.searchQuery : ""
+                                        }
                                     }
                                 }
                             }

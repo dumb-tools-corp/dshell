@@ -14,6 +14,9 @@ Row {
     property color hoverColor: Theme.alpha(Theme.foreground, 0.08)
     property bool textHalo: false
     property color haloColor: "transparent"
+    property bool useScrim: false
+    property color scrimColor: "transparent"
+    property color scrimBorder: "transparent"
     spacing: 1
 
     readonly property var romanNumerals: ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
@@ -187,6 +190,17 @@ Row {
             color: isHovered ? root.hoverColor : "transparent"
             radius: Theme.moduleRadius
 
+            Rectangle {
+                visible: root.useScrim && !wsBtn.isHovered
+                anchors.centerIn: parent
+                width: parent.width - 2
+                height: Math.max(18, Theme.barHeight - 4)
+                radius: Config.cornerRadius
+                color: root.scrimColor
+                border.width: 1
+                border.color: root.scrimBorder
+            }
+
             Text {
                 id: wsText
                 anchors.centerIn: parent
@@ -196,7 +210,7 @@ Row {
                 font.bold: true
                 color: wsBtn.isFocused ? root.fgColor : root.mutedColor
                 opacity: wsBtn.isFocused ? 1.0 : (wsBtn.isOccupied ? 0.85 : 0.42)
-                style: root.textHalo ? Text.Outline : Text.Normal
+                style: root.textHalo ? Text.Raised : Text.Normal
                 styleColor: root.haloColor
 
                 Behavior on opacity { NumberAnimation { duration: 150 } }
@@ -223,7 +237,10 @@ Row {
                 onClicked: (mouse) => {
                     root.previewWsId = -1;
                     if (mouse.button === Qt.RightButton) {
-                        Quickshell.execDetached(["quickshell", "ipc", "call", "overview", "toggle"]);
+                        if (root.parentBar) root.parentBar.activePopup = "";
+                        if (!wsBtn.isFocused) {
+                            Hyprland.dispatch("hl.dsp.window.move({ workspace = " + wsBtn.wsId + " })");
+                        }
                         return;
                     }
                     if (root.parentBar) root.parentBar.activePopup = "";
@@ -297,7 +314,7 @@ Row {
                         }
                         Item { Layout.fillWidth: true }
                         Text {
-                            text: root.previewClients.length + " window" + (root.previewClients.length === 1 ? "" : "s") + " · Right-click for Overview"
+                            text: root.previewClients.length + " window" + (root.previewClients.length === 1 ? "" : "s") + " · Right-click to move window"
                             color: Theme.on_surface_variant
                             font.family: Theme.fontFamily
                             font.pixelSize: 9

@@ -40,7 +40,14 @@ Singleton {
     property bool showNotificationsBell: true
     property var mutedNotificationApps: []
     property bool showActivityPill: true
+    property bool showSystemTelemetry: false
     property string clockFormat: "weekday"
+
+    // Auto Power Profile rules (BatteryMonitor)
+    property bool autoPowerProfile: false
+    property string acPowerProfile: "balanced"
+    property string batteryPowerProfile: "power-saver"
+    property int lowBatteryPowerSaverThreshold: 20
 
     // Launcher file search filters (synced alongside dsearch config)
     property var launcherExcludedExtensions: ["bak", "backup", "fos", "tmp", "part", "swp", "lock"]
@@ -84,7 +91,8 @@ Singleton {
         "barHeight", "barMargin", "autoHideBar", "barTransparent", "barOpacity", "barSmartContrast",
         "showWorkspaces", "showMpris", "showDictation", "showCaffeine", "showDsearch", "showTray",
         "trayCollapsible", "trayHiddenApps",
-        "showNetwork", "showBluetooth", "showBattery", "showClock", "showNotificationsBell", "mutedNotificationApps", "showActivityPill", "clockFormat",
+        "showNetwork", "showBluetooth", "showBattery", "showClock", "showNotificationsBell", "mutedNotificationApps", "showActivityPill", "showSystemTelemetry", "clockFormat",
+        "autoPowerProfile", "acPowerProfile", "batteryPowerProfile", "lowBatteryPowerSaverThreshold",
         "launcherExcludedExtensions", "launcherAllowedExtensions",
         "desktopWidgetsEnabled", "showDesktopWidgetsButton", "desktopGridSnap", "desktopClockX", "desktopClockY", "desktopSystemX", "desktopSystemY",
         "desktopWidgets", "desktopWidgetsByMonitor", "desktopLayoutPresets", "activeLayoutPreset",
@@ -486,6 +494,84 @@ Singleton {
         root.desktopFolders = list;
         root.desktopLayoutRevision++;
         save();
+    }
+
+    // Atomic batch commit for multi-selected widgets & folders (single revision bump & save,
+    // prevents Repeater delegate rebuilds or onCfgChanged from clobbering sibling items mid-loop).
+    function batchUpdateDesktopItems(screenName, widgetPatches, folderPatches) {
+        const sName = String(screenName || "");
+        let changed = false;
+
+        if (Array.isArray(widgetPatches) && widgetPatches.length > 0) {
+            const nextGlobal = Object.assign({}, desktopWidgets || {});
+            const nextByMon = Object.assign({}, desktopWidgetsByMonitor || {});
+            const monMap = sName.length > 0
+                ? ((nextByMon[sName] && typeof nextByMon[sName] === "object")
+                    ? Object.assign({}, nextByMon[sName])
+                    : Object.assign({}, desktopWidgets || {}))
+                : null;
+
+            for (let i = 0; i < widgetPatches.length; i++) {
+                const wp = widgetPatches[i];
+                if (!wp || !wp.id) continue;
+                const id = String(wp.id);
+                const cur = sName.length > 0 ? getWidgetConfigForScreen(sName, id) : getWidgetConfig(id);
+                const merged = Object.assign({}, cur, wp.patch || {});
+                const entry = {
+                    enabled: !!merged.enabled,
+                    x: Math.round(Number(merged.x) || 0),
+                    y: Math.round(Number(merged.y) || 0),
+                    width: Math.round(Number(merged.width) || cur.compactWidth),
+                    height: Math.round(Number(merged.height) || cur.compactHeight),
+                    expanded: !!merged.expanded
+                };
+                nextGlobal[id] = entry;
+                if (monMap) monMap[id] = entry;
+                if (id === "clock") {
+                    root.desktopClockX = entry.x;
+                    root.desktopClockY = entry.y;
+                } else if (id === "system") {
+                    root.desktopSystemX = entry.x;
+                    root.desktopSystemY = entry.y;
+                }
+                changed = true;
+            }
+            if (monMap) {
+                nextByMon[sName] = monMap;
+                root.desktopWidgetsByMonitor = nextByMon;
+            }
+            root.desktopWidgets = nextGlobal;
+        }
+
+        if (Array.isArray(folderPatches) && folderPatches.length > 0) {
+            const list = Array.isArray(desktopFolders) ? desktopFolders.slice() : [];
+            const patchById = {};
+            for (let i = 0; i < folderPatches.length; i++) {
+                const fp = folderPatches[i];
+                if (fp && fp.id) patchById[String(fp.id)] = fp.patch || {};
+            }
+            for (let j = 0; j < list.length; j++) {
+                const patch = patchById[String(list[j].id)];
+                if (!patch) continue;
+                const merged = Object.assign({}, list[j], patch);
+                merged.x = Math.round(Number(merged.x) || 0);
+                merged.y = Math.round(Number(merged.y) || 0);
+                merged.width = Math.round(Number(merged.width) || 96);
+                merged.height = Math.round(Number(merged.height) || 102);
+                merged.icon = String(merged.icon || "󰉋");
+                merged.colorKey = String(merged.colorKey || "#4A90E2");
+                merged.enabled = !!merged.enabled;
+                merged.expanded = !!merged.expanded;
+                list[j] = merged;
+                changed = true;
+            }
+            if (changed) root.desktopFolders = list;
+        }
+
+        if (changed) {
+            root.desktopLayoutRevision++;
+            save();
+        }
     }
 
     function resetDesktopLayout() {

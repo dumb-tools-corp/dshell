@@ -54,14 +54,26 @@ Item {
                 Layout.preferredWidth: 30
                 Layout.preferredHeight: 30
 
-                readonly property string resolvedIcon: row.modelData.icon
+                readonly property string swatchHex: row.modelData.swatchColor ? String(row.modelData.swatchColor) : ""
+                readonly property string resolvedIcon: (!swatchHex && row.modelData.icon)
                     ? row.iconSrcFn(row.modelData.icon, row.modelData.iconFb)
                     : ""
                 readonly property bool showImage: resolvedIcon !== "" && iconImg.status !== Image.Error
 
+                // Inline color swatch preview for Clipboard #HEX / rgb() entries
                 Rectangle {
                     anchors.fill: parent
-                    visible: !parent.showImage
+                    anchors.margins: 2
+                    visible: parent.swatchHex !== ""
+                    radius: Config.cornerRadius
+                    color: parent.swatchHex !== "" ? parent.swatchHex : "transparent"
+                    border.width: 1
+                    border.color: row.cur ? Theme.primary : Theme.outline
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    visible: parent.swatchHex === "" && !parent.showImage
                     radius: 0
                     color: row.cur ? Theme.alpha(Theme.primary, 0.20) : Theme.surface_variant
                     border.width: 1
@@ -77,7 +89,7 @@ Item {
                 Image {
                     id: iconImg
                     anchors.fill: parent
-                    visible: parent.showImage
+                    visible: parent.swatchHex === "" && parent.showImage
                     source: parent.resolvedIcon
                     sourceSize.width: 64
                     sourceSize.height: 64
@@ -115,6 +127,14 @@ Item {
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeSmall
                 }
+            }
+
+            Text {
+                visible: !!row.modelData.pinned
+                text: "󰐃"
+                color: Theme.primary
+                font.family: Theme.fontFamily
+                font.pixelSize: 11
             }
 
             Text {

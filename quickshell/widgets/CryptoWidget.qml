@@ -20,6 +20,20 @@ WidgetFrame {
 
     property var rows: []
     property bool loading: false
+    property bool _hydrated: false
+    readonly property int cacheTtlMs: 180000 // 3 min
+    readonly property string cacheSig: coinIds.join(",")
+
+    function hydrateAndMaybeFetch(force) {
+        if (!visible) return;
+        if (!RuntimeState.isLoaded && !force) return;
+        const entry = RuntimeState.getCache("crypto", root.cacheTtlMs, root.cacheSig);
+        if (entry.hit && Array.isArray(entry.data)) {
+            root.rows = entry.data;
+            root._hydrated = true;
+        }
+        if (force || !entry.hit || entry.stale) refresh();
+    }
 
     function refresh() {
         if (fxProc.running || coinIds.length === 0) return;
@@ -48,14 +62,20 @@ WidgetFrame {
                         }
                     }
                     root.rows = out;
+                    if (out.length > 0) RuntimeState.setCache("crypto", out, root.cacheSig);
                 } catch (e) {}
             }
         }
     }
 
-    onCoinIdsChanged: refresh()
-    Timer { interval: 180000; running: root.visible; repeat: true; onTriggered: root.refresh() }
-    Component.onCompleted: refresh()
+    Connections {
+        target: RuntimeState
+        function onIsLoadedChanged() { if (RuntimeState.isLoaded && !root._hydrated) root.hydrateAndMaybeFetch(false); }
+    }
+
+    onCoinIdsChanged: hydrateAndMaybeFetch(true)
+    Timer { interval: 30000; running: root.visible; repeat: true; onTriggered: root.hydrateAndMaybeFetch(false) }
+    Component.onCompleted: hydrateAndMaybeFetch(false)
 
     headerActions: [
         Rectangle {

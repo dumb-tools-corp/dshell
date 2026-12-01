@@ -60,8 +60,13 @@ Scope {
     }
     readonly property bool hasMedia: !!activePlayer && !!activePlayer.trackTitle && activePlayer.trackTitle.length > 0
 
-    readonly property string wifiSsid: WifiState.ssid
-    readonly property bool wifiOn: WifiState.wifiOn
+    readonly property string netIcon: WifiState.networkIcon
+    readonly property string netLabel: WifiState.primaryLabel
+    readonly property bool netConnected: WifiState.wiredConnected || (WifiState.wifiOn && WifiState.ssid.length > 0)
+    readonly property int unreadNotifications: (ShellState.notificationDaemon && ShellState.notificationDaemon.unreadCount > 0)
+        ? ShellState.notificationDaemon.unreadCount
+        : 0
+    readonly property string nextEventText: CalendarService.nextEventSummary
 
     function lock() {
         if (sessionLock.locked) return;
@@ -470,6 +475,72 @@ Scope {
                             color: Qt.rgba(1, 1, 1, 0.92)
                             style: Text.Raised
                             styleColor: Qt.rgba(0, 0, 0, 0.45)
+                        }
+
+                        // At-a-glance curtain info (Next Calendar Event + Privacy-safe Unread Pill)
+                        Row {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            visible: root.nextEventText.length > 0 || root.unreadNotifications > 0
+                            spacing: 10
+                            topPadding: 10
+
+                            Rectangle {
+                                visible: root.nextEventText.length > 0
+                                height: 30
+                                width: Math.min(440, evRow.implicitWidth + 22)
+                                radius: Config.cornerRadius > 0 ? Config.cornerRadius : 15
+                                color: Qt.rgba(0, 0, 0, 0.36)
+                                border.width: 1
+                                border.color: Qt.rgba(1, 1, 1, 0.16)
+
+                                Row {
+                                    id: evRow
+                                    anchors.centerIn: parent
+                                    spacing: 7
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "󰃭"
+                                        font.family: Theme.fontFamily; font.pixelSize: 13
+                                        color: Theme.primary
+                                    }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: Math.min(390, implicitWidth)
+                                        text: root.nextEventText
+                                        elide: Text.ElideRight
+                                        font.family: Theme.fontFamily; font.pixelSize: 12; font.weight: Font.Medium
+                                        color: Qt.rgba(1, 1, 1, 0.94)
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                visible: root.unreadNotifications > 0
+                                height: 30
+                                width: unreadRow.implicitWidth + 20
+                                radius: Config.cornerRadius > 0 ? Config.cornerRadius : 15
+                                color: Qt.rgba(0, 0, 0, 0.36)
+                                border.width: 1
+                                border.color: Qt.rgba(1, 1, 1, 0.16)
+
+                                Row {
+                                    id: unreadRow
+                                    anchors.centerIn: parent
+                                    spacing: 6
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "󰂚"
+                                        font.family: Theme.fontFamily; font.pixelSize: 13
+                                        color: Theme.secondary
+                                    }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: root.unreadNotifications + " unread"
+                                        font.family: Theme.fontFamily; font.pixelSize: 12; font.weight: Font.Medium
+                                        color: Qt.rgba(1, 1, 1, 0.94)
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -939,7 +1010,7 @@ Scope {
                         id: utilRow
                         spacing: 10
 
-                        // Network indicator
+                        // Network indicator (supports wired Ethernet + Wi-Fi + VPN via WifiState)
                         Rectangle {
                             height: 36
                             width: netUtilRow.implicitWidth + 18
@@ -951,14 +1022,14 @@ Scope {
                                 spacing: 6
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: root.wifiOn ? (root.wifiSsid.length > 0 ? "󰤨" : "󰤯") : "󰤭"
+                                    text: root.netIcon
                                     font.family: Theme.fontFamily; font.pixelSize: 15
                                     color: "#ffffff"
                                 }
                                 Text {
-                                    visible: root.signInOpen && root.wifiOn && root.wifiSsid.length > 0
+                                    visible: root.signInOpen && root.netConnected && root.netLabel.length > 0
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: root.wifiSsid
+                                    text: root.netLabel
                                     font.family: Theme.fontFamily; font.pixelSize: 11
                                     color: Qt.rgba(1, 1, 1, 0.88)
                                 }

@@ -22,6 +22,23 @@ WidgetFrame {
     property int following: 0
     property var topRepos: []
     property bool loaded: false
+    property bool _hydrated: false
+    readonly property int cacheTtlMs: 600000 // 10 min
+
+    function hydrateAndMaybeFetch(force) {
+        if (!visible) return;
+        if (!RuntimeState.isLoaded && !force) return;
+        const entry = RuntimeState.getCache("github", root.cacheTtlMs, root.username.toLowerCase());
+        if (entry.hit && entry.data) {
+            root.reposCount = Number(entry.data.reposCount) || 0;
+            root.followers = Number(entry.data.followers) || 0;
+            root.following = Number(entry.data.following) || 0;
+            root.topRepos = Array.isArray(entry.data.topRepos) ? entry.data.topRepos : [];
+            root.loaded = true;
+            root._hydrated = true;
+        }
+        if (force || !entry.hit || entry.stale) refresh();
+    }
 
     function refresh() {
         if (ghProc.running) return;
@@ -54,14 +71,27 @@ WidgetFrame {
                             }));
                         }
                     }
+                    if (root.loaded) {
+                        RuntimeState.setCache("github", {
+                            reposCount: root.reposCount,
+                            followers: root.followers,
+                            following: root.following,
+                            topRepos: root.topRepos
+                        }, root.username.toLowerCase());
+                    }
                 } catch (e) {}
             }
         }
     }
 
-    onUsernameChanged: refresh()
-    Timer { interval: 600000; running: root.visible; repeat: true; onTriggered: root.refresh() }
-    Component.onCompleted: refresh()
+    Connections {
+        target: RuntimeState
+        function onIsLoadedChanged() { if (RuntimeState.isLoaded && !root._hydrated) root.hydrateAndMaybeFetch(false); }
+    }
+
+    onUsernameChanged: hydrateAndMaybeFetch(true)
+    Timer { interval: 60000; running: root.visible; repeat: true; onTriggered: root.hydrateAndMaybeFetch(false) }
+    Component.onCompleted: hydrateAndMaybeFetch(false)
 
     ColumnLayout {
         anchors.fill: parent

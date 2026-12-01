@@ -30,6 +30,7 @@ Rectangle {
 
     property bool dragging: false
     property bool resizing: false
+    property bool selected: false
     property bool hovered: hoverTracker.hovered
     property bool wantsKeyboardFocus: false
     property var snapCallback: null
@@ -50,12 +51,16 @@ Rectangle {
     signal geometryCommitted(real gx, real gy, real gw, real gh, bool gExpanded)
     signal closeRequested()
     signal activated()
+    signal selectionToggled(bool additive)
+    signal groupDragStarted()
+    signal groupDragMoved(real dx, real dy)
+    signal groupDragEnded()
     signal dragEnded()
 
     radius: Theme.popupRadius
-    color: Theme.alpha(Theme.surface, hovered || dragging || resizing ? 0.93 : 0.86)
-    border.width: 1
-    border.color: (dragging || resizing)
+    color: Theme.alpha(Theme.surface, hovered || dragging || resizing || selected ? 0.93 : 0.86)
+    border.width: selected ? 2 : 1
+    border.color: (dragging || resizing || selected)
         ? Theme.primary
         : (hovered ? Theme.alpha(Theme.outline, 0.9) : Theme.outline_variant)
     clip: true
@@ -123,27 +128,45 @@ Rectangle {
         property real pressY: 0
         property real startX: 0
         property real startY: 0
+        property bool moved: false
         onPressed: (mouse) => {
             frame.activated();
+            if ((mouse.modifiers & Qt.ShiftModifier) || (mouse.modifiers & Qt.ControlModifier)) {
+                frame.selectionToggled(true);
+                return;
+            }
             frame.dragging = true;
+            moved = false;
             const pt = mapToItem(frame.parent, mouse.x, mouse.y);
             pressX = pt.x;
             pressY = pt.y;
             startX = frame.x;
             startY = frame.y;
+            if (frame.selected) frame.groupDragStarted();
         }
         onPositionChanged: (mouse) => {
             if (!frame.dragging || !(mouse.buttons & Qt.LeftButton)) return;
             const pt = mapToItem(frame.parent, mouse.x, mouse.y);
-            frame.applyDraggedPosition(startX + (pt.x - pressX), startY + (pt.y - pressY), (mouse.modifiers & Qt.AltModifier));
+            const dx = pt.x - pressX;
+            const dy = pt.y - pressY;
+            if (Math.abs(dx) > 2 || Math.abs(dy) > 2) moved = true;
+            const prevX = frame.x;
+            const prevY = frame.y;
+            frame.applyDraggedPosition(startX + dx, startY + dy, (mouse.modifiers & Qt.AltModifier));
+            if (frame.selected) frame.groupDragMoved(frame.x - startX, frame.y - startY);
         }
         onReleased: {
+            if (!frame.dragging) return;
             frame.dragging = false;
             frame.dragEnded();
-            const c = frame.clampPosition(frame.x, frame.y, frame.width, frame.height);
-            frame.x = c.x;
-            frame.y = c.y;
-            frame.geometryCommitted(c.x, c.y, frame.width, frame.height, frame.expanded);
+            if (frame.selected && moved) {
+                frame.groupDragEnded();
+            } else {
+                const c = frame.clampPosition(frame.x, frame.y, frame.width, frame.height);
+                frame.x = c.x;
+                frame.y = c.y;
+                frame.geometryCommitted(c.x, c.y, frame.width, frame.height, frame.expanded);
+            }
         }
     }
 
@@ -169,28 +192,44 @@ Rectangle {
                 property real pressY: 0
                 property real startX: 0
                 property real startY: 0
+                property bool moved: false
                 onPressed: (mouse) => {
                     frame.activated();
+                    if ((mouse.modifiers & Qt.ShiftModifier) || (mouse.modifiers & Qt.ControlModifier)) {
+                        frame.selectionToggled(true);
+                        return;
+                    }
                     frame.dragging = true;
+                    moved = false;
                     const pt = mapToItem(frame.parent, mouse.x, mouse.y);
                     pressX = pt.x;
                     pressY = pt.y;
                     startX = frame.x;
                     startY = frame.y;
+                    if (frame.selected) frame.groupDragStarted();
                 }
                 onPositionChanged: (mouse) => {
                     if (!frame.dragging || !(mouse.buttons & Qt.LeftButton)) return;
                     const pt = mapToItem(frame.parent, mouse.x, mouse.y);
-                    frame.applyDraggedPosition(startX + (pt.x - pressX), startY + (pt.y - pressY), (mouse.modifiers & Qt.AltModifier));
+                    const dx = pt.x - pressX;
+                    const dy = pt.y - pressY;
+                    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) moved = true;
+                    frame.applyDraggedPosition(startX + dx, startY + dy, (mouse.modifiers & Qt.AltModifier));
+                    if (frame.selected) frame.groupDragMoved(frame.x - startX, frame.y - startY);
                 }
                 onDoubleClicked: frame.toggleExpanded()
                 onReleased: {
+                    if (!frame.dragging) return;
                     frame.dragging = false;
                     frame.dragEnded();
-                    const c = frame.clampPosition(frame.x, frame.y, frame.width, frame.height);
-                    frame.x = c.x;
-                    frame.y = c.y;
-                    frame.geometryCommitted(c.x, c.y, frame.width, frame.height, frame.expanded);
+                    if (frame.selected && moved) {
+                        frame.groupDragEnded();
+                    } else {
+                        const c = frame.clampPosition(frame.x, frame.y, frame.width, frame.height);
+                        frame.x = c.x;
+                        frame.y = c.y;
+                        frame.geometryCommitted(c.x, c.y, frame.width, frame.height, frame.expanded);
+                    }
                 }
             }
 

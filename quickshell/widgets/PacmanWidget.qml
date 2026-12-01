@@ -20,6 +20,19 @@ WidgetFrame {
     property var pendingList: []
     property bool checking: false
     property string lastChecked: "—"
+    property bool _hydrated: false
+
+    function hydrateAndMaybeFetch(force) {
+        if (!visible) return;
+        if (!RuntimeState.isLoaded && !force) return;
+        const entry = RuntimeState.getCache("pacman", root.intervalMs);
+        if (entry.hit && entry.data) {
+            root.pendingList = Array.isArray(entry.data.pendingList) ? entry.data.pendingList : [];
+            root.lastChecked = entry.updatedAtMs > 0 ? Qt.formatTime(new Date(entry.updatedAtMs), "HH:mm") : String(entry.data.lastChecked || "—");
+            root._hydrated = true;
+        }
+        if (force || !entry.hit || entry.stale) refresh();
+    }
 
     function refresh() {
         if (chkProc.running) return;
@@ -36,12 +49,18 @@ WidgetFrame {
                 const lines = text.trim().length > 0 ? text.trim().split("\n") : [];
                 root.pendingList = lines;
                 root.lastChecked = Qt.formatTime(new Date(), "HH:mm");
+                RuntimeState.setCache("pacman", { pendingList: lines, lastChecked: root.lastChecked });
             }
         }
     }
 
-    Timer { interval: root.intervalMs; running: root.visible; repeat: true; onTriggered: root.refresh() }
-    Component.onCompleted: refresh()
+    Connections {
+        target: RuntimeState
+        function onIsLoadedChanged() { if (RuntimeState.isLoaded && !root._hydrated) root.hydrateAndMaybeFetch(false); }
+    }
+
+    Timer { interval: 60000; running: root.visible; repeat: true; onTriggered: root.hydrateAndMaybeFetch(false) }
+    Component.onCompleted: hydrateAndMaybeFetch(false)
 
     headerActions: [
         Rectangle {

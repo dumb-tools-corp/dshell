@@ -36,6 +36,36 @@ Singleton {
         else saveTimer.restart();
     }
 
+    // Stale-while-revalidate snapshot cache for async/network desktop widgets.
+    // Returns { hit, data, updatedAtMs, ageMs, stale }.
+    function getCache(key, maxAgeMs, signature) {
+        const raw = root.get("cache_" + key, null);
+        if (!raw || typeof raw !== "object" || raw.data === undefined) {
+            return { hit: false, data: null, updatedAtMs: 0, ageMs: 1e15, stale: true };
+        }
+        if (signature !== undefined && String(raw.signature || "") !== String(signature || "")) {
+            return { hit: false, data: null, updatedAtMs: 0, ageMs: 1e15, stale: true };
+        }
+        const ts = Number(raw.updatedAtMs) || 0;
+        const age = Math.max(0, Date.now() - ts);
+        const ttl = Number(maxAgeMs) > 0 ? Number(maxAgeMs) : 600000;
+        return {
+            hit: true,
+            data: raw.data,
+            updatedAtMs: ts,
+            ageMs: age,
+            stale: ts <= 0 || age >= ttl
+        };
+    }
+
+    function setCache(key, payload, signature) {
+        root.set("cache_" + key, {
+            data: payload,
+            updatedAtMs: Date.now(),
+            signature: signature !== undefined ? String(signature || "") : ""
+        }, false);
+    }
+
     function flushNow() {
         if (!root.isLoaded) return;
         saveTimer.stop();

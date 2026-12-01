@@ -33,6 +33,35 @@ Scope {
     property bool sleepInProgress: false
     property double countdownStartMs: 0
     property int lastDisplayedSec: -1
+    property int _lastAutoPlugged: -1
+    property bool _lastAutoLow: false
+    property string _lastAutoProfile: ""
+
+    function evaluateAutoPowerProfile(forceApply) {
+        if (!Config.autoPowerProfile || !Battery.hasBattery) {
+            root._lastAutoPlugged = -1;
+            root._lastAutoLow = false;
+            return;
+        }
+        const isPlugged = Battery.plugged ? 1 : 0;
+        const lowThresh = Math.max(5, Math.min(60, Number(Config.lowBatteryPowerSaverThreshold) || 20));
+        const isLow = !Battery.plugged && Battery.percentage > 0 && Battery.percentage <= lowThresh;
+        const stateChanged = (root._lastAutoPlugged !== isPlugged) || (isLow && !root._lastAutoLow);
+        if (!forceApply && !stateChanged) return;
+
+        root._lastAutoPlugged = isPlugged;
+        root._lastAutoLow = isLow;
+
+        const target = Battery.plugged
+            ? (Config.acPowerProfile || "balanced")
+            : (isLow ? "power-saver" : (Config.batteryPowerProfile || "power-saver"));
+
+        if (target && target !== Battery.powerProfile) {
+            root._lastAutoProfile = target;
+            Battery.setPowerProfile(target);
+            Notify.status("Auto power profile → " + target + (Battery.plugged ? " (AC)" : (isLow ? " (low battery)" : " (battery)")));
+        }
+    }
 
     // UPowerDeviceState: 2 discharging, 3 empty, 6 pending discharge
     readonly property bool discharging: Battery.hasBattery
@@ -187,6 +216,8 @@ Scope {
     function evaluate() {
         if (!root.ready || !root.validReading) return;
 
+        root.evaluateAutoPowerProfile(false);
+
         // Auto-restore 80% charge limit once a one-shot 100% top-up finishes.
         if (Battery.topUpOnce && (Battery.full || Battery.percentage >= 99)) {
             Battery.completeTopUpOnce();
@@ -317,6 +348,14 @@ Scope {
         function onPluggedChanged() { root.evaluate(); }
         function onStateChanged() { root.evaluate(); }
         function onHasBatteryChanged() { root.evaluate(); }
+    }
+
+    Connections {
+        target: Config
+        function onAutoPowerProfileChanged() { if (root.ready) root.evaluateAutoPowerProfile(true); }
+        function onAcPowerProfileChanged() { if (root.ready) root.evaluateAutoPowerProfile(true); }
+        function onBatteryPowerProfileChanged() { if (root.ready) root.evaluateAutoPowerProfile(true); }
+        function onLowBatteryPowerSaverThresholdChanged() { if (root.ready) root.evaluateAutoPowerProfile(true); }
     }
 
     IpcHandler {

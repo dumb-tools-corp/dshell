@@ -48,6 +48,16 @@ Singleton {
         rightLight: false, rightScore: 0.0
     })
 
+    // Event-driven wallpaper change tracker (watched via awww cache + dtheme palette reload,
+    // zero polling so bar modules & desktop folder labels update ONCE per wallpaper change).
+    property string awwwCachePath: ""
+    property string activeWallpaperPath: ""
+    property int wallpaperRevision: 0
+
+    function notifyWallpaperChanged() {
+        root.wallpaperRevision += 1;
+    }
+
     // Defaults mirror palette.json so there is no flash of another theme at startup.
     property color background: "#050505"
     property color foreground: "#ededed"
@@ -120,6 +130,9 @@ Singleton {
             "awww img \"$wp\" --transition-type grow --transition-pos 0.5,0.5 --transition-fps 60 --transition-duration 1.2 >/dev/null 2>&1; " +
             "if [ -x \"$dt\" ]; then \"$dt\" apply \"$wp\" >/dev/null 2>&1; fi";
         Quickshell.execDetached(["sh", "-c", script, "_", p, root.dthemeBin]);
+        root.activeWallpaperPath = p;
+        root.notifyWallpaperChanged();
+        wpPostApplyTimer.restart();
     }
 
     readonly property var paletteKeys: [
@@ -239,7 +252,57 @@ Singleton {
         }
     }
 
-    Component.onCompleted: root.refreshWindowGaps()
+    Timer {
+        id: wpPostApplyTimer
+        interval: 450
+        repeat: false
+        onTriggered: {
+            if (awwwCacheFile.path.length > 0) awwwCacheFile.reload();
+            root.notifyWallpaperChanged();
+        }
+    }
+
+    Process {
+        id: awwwCacheFinder
+        command: [
+            "python3",
+            Quickshell.shellPath("scripts/wallpaper_contrast.py"),
+            "--cache-file",
+            (Quickshell.screens.length > 0 ? String(Quickshell.screens[0].name || "") : "")
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const p = String(text || "").trim();
+                if (p.length > 0 && p !== root.awwwCachePath) {
+                    root.awwwCachePath = p;
+                }
+            }
+        }
+    }
+
+    FileView {
+        id: awwwCacheFile
+        path: root.awwwCachePath
+        watchChanges: root.awwwCachePath.length > 0
+        printErrors: false
+        onFileChanged: {
+            reload();
+            root.notifyWallpaperChanged();
+        }
+        onLoaded: {
+            const raw = String(text() || "");
+            const m = raw.match(/\/[^\x00-\x1f\x7f]+/);
+            if (m && m[0] && m[0] !== root.activeWallpaperPath) {
+                root.activeWallpaperPath = m[0].trim();
+                root.notifyWallpaperChanged();
+            }
+        }
+    }
+
+    Component.onCompleted: {
+        root.refreshWindowGaps();
+        awwwCacheFinder.running = true;
+    }
 
     // dtheme requests an immediate refresh after writing palette.json.
     // Hyprland keybinds can also toggle or set theme mode/preset directly through Quickshell.
@@ -248,7 +311,10 @@ Singleton {
         function reload(): void {
             paletteFile.reload();
             modeFile.reload();
+            if (awwwCacheFile.path.length > 0) awwwCacheFile.reload();
+            else if (!awwwCacheFinder.running) awwwCacheFinder.running = true;
             root.refreshWindowGaps();
+            root.notifyWallpaperChanged();
         }
         function toggle(): void { root.toggleMode(); }
         function setMode(mode: string): void { root.setMode(mode); }

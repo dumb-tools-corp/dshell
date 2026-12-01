@@ -12,6 +12,9 @@ Rectangle {
     property color hoverColor: Theme.alpha(Theme.foreground, 0.08)
     property bool textHalo: false
     property color haloColor: "transparent"
+    property bool useScrim: false
+    property color scrimColor: "transparent"
+    property color scrimBorder: "transparent"
 
     readonly property bool isHovered: hoverHandler.hovered && (!parentBar || parentBar.pointerInsideBar)
     readonly property bool isActive: !!parentBar && (parentBar.activePopup === popupName || parentBar.activePopup === "clockformat")
@@ -84,6 +87,18 @@ Rectangle {
         return weekday + " " + time;
     }
 
+    Rectangle {
+        visible: root.useScrim && !root.isHovered && !root.isActive
+        anchors.centerIn: parent
+        width: parent.width - 4
+        height: Math.max(18, Theme.barHeight - 4)
+        radius: Config.cornerRadius
+        color: root.scrimColor
+        border.width: 1
+        border.color: root.scrimBorder
+        Behavior on color { ColorAnimation { duration: 180 } }
+    }
+
     Text {
         id: clockText
         anchors.centerIn: parent
@@ -92,7 +107,7 @@ Rectangle {
         font.pixelSize: Theme.fontSize
         font.bold: true
         color: root.fgColor
-        style: root.textHalo ? Text.Outline : Text.Normal
+        style: root.textHalo ? Text.Raised : Text.Normal
         styleColor: root.haloColor
         Behavior on color { ColorAnimation { duration: 200 } }
     }
