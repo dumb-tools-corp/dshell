@@ -2,6 +2,7 @@ local mod = "SUPER"
 
 local rep_lock = { repeating = true, locked = true }
 local lock_only = { locked = true }
+local lock_watch = { release = true, non_consuming = true, locked = true, ignore_mods = true }
 -- Remember expanded scrolling columns per window, not globally.
 -- This state lasts for the current Hyprland session.
 local expanded_columns = {}
@@ -97,13 +98,20 @@ hl.bind(mod .. " + SHIFT + B", hl.dsp.exec_cmd("quickshell ipc call popup toggle
 hl.bind(mod .. " + SHIFT + W", hl.dsp.exec_cmd("quickshell ipc call popup toggle wifi"))
 hl.bind(mod .. " + N", hl.dsp.exec_cmd("quickshell ipc call notifications toggleCenter"))
 hl.bind(mod .. " + SHIFT + slash", hl.dsp.exec_cmd("quickshell ipc call keybinds toggle"))
+hl.bind(mod .. " + Escape", hl.dsp.exec_cmd("quickshell ipc call powermenu toggle"))
+hl.bind(mod .. " + comma", hl.dsp.exec_cmd("quickshell ipc call settings toggle"))
 
 -- Scripts & System
 hl.bind(mod .. " + C", hl.dsp.exec_cmd("~/.config/hypr/scripts/caffeine.sh toggle"))
+hl.bind(mod .. " + SHIFT + C", hl.dsp.exec_cmd("quickshell ipc call capture colorpicker"))
 hl.bind(mod .. " + backslash", hl.dsp.exec_cmd("~/.config/hypr/scripts/phone_connect.lua"))
 hl.bind(mod .. " + period", hl.dsp.exec_cmd("localsend"))
 hl.bind(mod .. " + L", hl.dsp.exec_cmd("quickshell ipc call lockscreen lock || hyprlock"))
 hl.bind("Print", hl.dsp.exec_cmd("quickshell ipc call capture toggle smart"))
+
+-- Zero-polling Caps Lock / Num Lock native OSD & LockScreen state sync
+hl.bind("Caps_Lock", hl.dsp.exec_cmd("quickshell ipc call osd checkCaps"), lock_watch)
+hl.bind("Num_Lock", hl.dsp.exec_cmd("quickshell ipc call osd checkNum"), lock_watch)
 
 -- Quickshell launcher
 -- Search apps/files and Hister together with SUPER+D; use !ai, !yt, !hister, etc.

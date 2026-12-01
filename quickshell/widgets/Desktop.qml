@@ -84,7 +84,7 @@ PanelWindow {
             const r = regs[i];
             sigParts.push(r.id + ":" + Math.round(r.x / 8) + "," + Math.round(r.y / 8));
         }
-        const sig = root.screenName + "|" + Theme.wallpaperRevision + "|" + sigParts.join(";");
+        const sig = root.screenName + "|" + Theme.wallpaperRevision + "|" + root.screenWallpaperRevision + "|" + sigParts.join(";");
         if (!force && sig === root._lastFolderContrastSig) return;
 
         if (folderContrastProc.running) {
@@ -132,6 +132,40 @@ PanelWindow {
         onTriggered: root.sampleFolderContrast(root._pendingFolderContrast)
     }
 
+    // Per-monitor independent awww wallpaper cache watcher (for multi-monitor setups)
+    property string screenAwwwCachePath: ""
+    property int screenWallpaperRevision: 0
+
+    Process {
+        id: desktopAwwwCacheFinder
+        command: [
+            "python3",
+            Quickshell.shellPath("scripts/wallpaper_contrast.py"),
+            "--cache-file",
+            root.screenName
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const p = String(text || "").trim();
+                if (p.length > 0 && p !== root.screenAwwwCachePath) {
+                    root.screenAwwwCachePath = p;
+                }
+            }
+        }
+    }
+
+    FileView {
+        id: desktopAwwwCacheFile
+        path: root.screenAwwwCachePath
+        watchChanges: root.screenAwwwCachePath.length > 0
+        printErrors: false
+        onFileChanged: {
+            reload();
+            root.screenWallpaperRevision++;
+            root.scheduleFolderContrast(true);
+        }
+    }
+
     Connections {
         target: Theme
         function onWallpaperRevisionChanged() { root.scheduleFolderContrast(true); }
@@ -148,7 +182,10 @@ PanelWindow {
 
     onWidthChanged: scheduleFolderContrast(true)
     onHeightChanged: scheduleFolderContrast(true)
-    Component.onCompleted: scheduleFolderContrast(true)
+    Component.onCompleted: {
+        scheduleFolderContrast(true);
+        if (root.screenName && root.screenName.length > 0) desktopAwwwCacheFinder.running = true;
+    }
 
     // ---- Multi-Selection, Rubber-Band Marquee, Group Drag & Live Equal-Spacing ----
     property var selectedKeys: []          // ["w:<widgetId>", "f:<folderId>", ...]

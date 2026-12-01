@@ -1,44 +1,51 @@
-# Notifications and status toasts
+# Notifications & Native OSD
 
 Quickshell owns the session's `org.freedesktop.Notifications` service through
-`NotificationDaemon.qml`. It renders notifications with the shared
-`popups/NotificationCard.qml` component.
+`services/NotificationDaemon.qml` and provides a dedicated native click-through
+OSD pill through `overlays/OsdOverlay.qml`.
 
-## Behaviour
+## Separation of Real Notifications vs. Transient OSD
 
-- Normal notifications stay for 5 seconds; low-urgency notifications stay for
-  3 seconds; critical notifications remain until dismissed.
-- Notifications carrying `x-canonical-private-synchronous` replace the
-  existing card with the same key. This is used for OSD and toggle feedback.
-- Notifications carrying a numeric `value` hint (0-100) render a progress bar.
-- Do Not Disturb hides ordinary notifications but leaves OSD and critical
-  notifications visible.
-- Status notifications without an application icon receive a Nerd Font glyph
-  when their title/body identifies airplane mode, caffeine, mute/volume,
-  Caps Lock, or mouse/touchpad state.
+- **Native OSD Pill (`overlays/OsdOverlay.qml`)**:
+  Handles transient hardware & system state feedback (Volume, Mic Mute,
+  Brightness, Power Profile, Night Light, Caffeine, Airplane Mode, Touchpad,
+  Display Projection, Caps Lock, Num Lock, and `Notify.status(...)` confirmations).
+  - Non-interactive (`WlrKeyboardFocus.None`, empty input `mask`) and centered near the bottom edge.
+  - Exposes `ShellState.osdVisible` so `NotificationDaemon` automatically shifts real app
+    notification cards upward while the OSD pill is visible (zero overlap).
+  - Can be toggled in **Settings Center → General → Native OSD Pill** (`Config.nativeOsdEnabled`).
+- **Desktop Notifications (`services/NotificationDaemon.qml` + `popups/NotificationCard.qml`)**:
+  Handles real application notifications with per-app collapsible grouping,
+  persistent history, and Do Not Disturb.
+  - Normal notifications stay for 5 seconds; low-urgency for 3 seconds; critical remain until dismissed.
+  - Legacy `x-canonical-private-synchronous` / OSD-hinted notifications sent by external tools are
+    automatically intercepted and routed into `OsdOverlay` when `Config.nativeOsdEnabled` is true.
+  - Do Not Disturb hides ordinary app notifications while allowing critical alerts and OSD feedback.
 
-## Existing toggle integrations
+## Hardware & Keybind Integrations
 
-- Caffeine is controlled by `~/.config/hypr/scripts/caffeine.sh toggle`.
-  The bar watches `/tmp/caffeine_on` only to update its icon. The existing
-  `caffeine.sh` script owns the toggle notification, avoiding duplicate toasts.
-- The volume module's right-click mute action calls
-  `prgnotifier volume toggle`, matching the hardware mute key's OSD path.
-- Airplane mode and touchpad blocking are handled by the user's separate
-  `~/.config/hypr/scripts/sysnotifier.sh` script. Keep its notifications
-  descriptive (for example, titles containing "Airplane mode" or "Touchpad")
-  to select the matching glyph automatically.
+- **Volume / Mic / Brightness**: Bound in `~/.config/hypr/conf/keymaps.lua` directly to
+  `quickshell ipc call osd volumeUp|volumeDown|volumeToggle|micToggle|brightnessUp|brightnessDown`
+  (with `wpctl` / `brightnessctl` fallbacks if Quickshell isn't running).
+- **Caps Lock & Num Lock**: Zero-polling via Hyprland non-consuming release binds
+  (`{ release = true, non_consuming = true, locked = true, ignore_mods = true }`) invoking
+  `quickshell ipc call osd checkCaps` and `checkNum`, which also keep `ShellState.capsLockOn`
+  synced live on `LockScreen.qml`.
+- **Caffeine & System Toggles**: `~/.config/hypr/scripts/caffeine.sh` and
+  `~/.config/hypr/scripts/sysnotifier.sh` call `quickshell ipc call osd display <icon> <label> -1`
+  directly (falling back to `notify-send` only if Quickshell is stopped).
+- **Volume Bar Module**: Scroll adjusts volume, right-click mutes via `Audio.toggleNodeMute`,
+  and middle-click cycles output sinks — all surfaced automatically through `OsdOverlay`.
 
-## Test
-
-Send sample notifications:
+## Testing
 
 ```sh
-notify-send "Airplane mode" "Enabled"
-notify-send "Caffeine" "Enabled"
-notify-send "Volume" "Muted"
-notify-send "Caps Lock" "On"
-notify-send "Touchpad" "Disabled"
+# Test Native OSD directly
+quickshell ipc call osd display "󰓅" "Power: Performance" -1
+quickshell ipc call osd checkCaps
+
+# Test real desktop notifications
+notify-send "Build Complete" "All checks passed"
 ```
 
 The daemon is started by `shell.qml`. Do not start SwayNC, mako, dunst, or

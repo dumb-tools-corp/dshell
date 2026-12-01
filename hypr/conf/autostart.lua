@@ -2,7 +2,7 @@ hl.on("hyprland.start", function()
 	local autostart_apps = {
 		"wl-paste --type text --watch cliphist store",
 		"wl-paste --type image --watch cliphist store",
-		"exec env QSG_RENDER_LOOP=basic quickshell",
+		"exec env QSG_RENDER_LOOP=basic QT_LOGGING_RULES=qt.svg.draw.warning=false quickshell",
 		"exec awww-daemon",
 		"exec udiskie --no-notify",
 		"ollama serve",

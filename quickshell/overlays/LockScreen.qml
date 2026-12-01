@@ -203,7 +203,18 @@ Scope {
         id: capsProc
         command: ["sh", "-c", "cat /sys/class/leds/*::capslock/brightness 2>/dev/null | grep -q '^1$' && echo 1 || echo 0"]
         stdout: StdioCollector {
-            onStreamFinished: root.capsLockOn = (text.trim() === "1")
+            onStreamFinished: {
+                const on = (text.trim() === "1");
+                root.capsLockOn = on;
+                ShellState.capsLockOn = on;
+            }
+        }
+    }
+
+    Connections {
+        target: ShellState
+        function onCapsLockOnChanged() {
+            root.capsLockOn = ShellState.capsLockOn;
         }
     }
 
@@ -315,6 +326,7 @@ Scope {
     WlSessionLock {
         id: sessionLock
         locked: false
+        onLockedChanged: ShellState.screenLocked = locked
 
         WlSessionLockSurface {
             id: surface
@@ -544,87 +556,6 @@ Scope {
                         }
                     }
 
-                    // Bottom-left compact Now Playing card (Windows 11 style)
-                    Rectangle {
-                        visible: root.hasMedia
-                        anchors.left: parent.left
-                        anchors.bottom: parent.bottom
-                        anchors.leftMargin: 32
-                        anchors.bottomMargin: 28
-                        width: 320
-                        height: 64
-                        radius: Config.cornerRadius
-                        color: Theme.alpha(Theme.surface, 0.72)
-                        border.width: 1
-                        border.color: Qt.rgba(1, 1, 1, 0.14)
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 10
-                            spacing: 10
-
-                            Rectangle {
-                                Layout.preferredWidth: 44
-                                Layout.preferredHeight: 44
-                                radius: Config.cornerRadius
-                                color: Theme.surface_variant
-                                clip: true
-
-                                Image {
-                                    anchors.fill: parent
-                                    source: (root.activePlayer && root.activePlayer.trackArtUrl) ? root.activePlayer.trackArtUrl : ""
-                                    fillMode: Image.PreserveAspectCrop
-                                    visible: status === Image.Ready
-                                }
-                                Text {
-                                    anchors.centerIn: parent
-                                    visible: !(root.activePlayer && root.activePlayer.trackArtUrl)
-                                    text: "󰝚"
-                                    font.family: Theme.fontFamily; font.pixelSize: 18; color: Theme.primary
-                                }
-                            }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: root.activePlayer ? (root.activePlayer.trackTitle || "") : ""
-                                    elide: Text.ElideRight
-                                    font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true
-                                    color: Theme.foreground
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: root.activePlayer ? (root.activePlayer.trackArtist || root.activePlayer.identity || "") : ""
-                                    elide: Text.ElideRight
-                                    font.family: Theme.fontFamily; font.pixelSize: 10
-                                    color: Theme.on_surface_variant
-                                }
-                            }
-
-                            Row {
-                                spacing: 2
-                                Rectangle {
-                                    width: 26; height: 26; radius: Config.cornerRadius; color: cpM.containsMouse ? Theme.surface_variant : "transparent"
-                                    Text { anchors.centerIn: parent; text: "󰒮"; font.family: Theme.fontFamily; font.pixelSize: 13; color: Theme.foreground }
-                                    MouseArea { id: cpM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (root.activePlayer) root.activePlayer.previous() }
-                                }
-                                Rectangle {
-                                    width: 28; height: 28; radius: Config.cornerRadius; color: ctM.containsMouse ? Theme.primary : Theme.alpha(Theme.primary, 0.25)
-                                    Text { anchors.centerIn: parent; text: (root.activePlayer && root.activePlayer.isPlaying) ? "󰏤" : "󰐊"; font.family: Theme.fontFamily; font.pixelSize: 13; color: Theme.foreground }
-                                    MouseArea { id: ctM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (root.activePlayer) root.activePlayer.togglePlaying() }
-                                }
-                                Rectangle {
-                                    width: 26; height: 26; radius: Config.cornerRadius; color: cnM.containsMouse ? Theme.surface_variant : "transparent"
-                                    Text { anchors.centerIn: parent; text: "󰒭"; font.family: Theme.fontFamily; font.pixelSize: 13; color: Theme.foreground }
-                                    MouseArea { id: cnM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (root.activePlayer) root.activePlayer.next() }
-                                }
-                            }
-                        }
-                    }
-
                     // Bottom-center subtle unlock cue
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -683,6 +614,7 @@ Scope {
                                 id: avatarImg
                                 anchors.fill: parent
                                 source: root.avatarPath
+                                sourceSize: Qt.size(128, 128)
                                 fillMode: Image.PreserveAspectCrop
                                 visible: status === Image.Ready
                             }
@@ -922,6 +854,90 @@ Scope {
                                 font.pixelSize: Theme.fontSizeSmall
                                 font.bold: root.statusIsError
                                 color: root.statusIsError ? Theme.error : "#ffffff"
+                            }
+                        }
+                    }
+                }
+
+                // =============================================================
+                // SHARED BOTTOM-LEFT NOW PLAYING MEDIA CARD (Curtain + Sign-In)
+                // =============================================================
+                Rectangle {
+                    visible: root.hasMedia
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    anchors.leftMargin: 28
+                    anchors.bottomMargin: 24
+                    width: 320
+                    height: 64
+                    radius: Config.cornerRadius
+                    color: Theme.alpha(Theme.surface, root.signInOpen ? 0.80 : 0.72)
+                    border.width: 1
+                    border.color: Qt.rgba(1, 1, 1, 0.14)
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        spacing: 10
+
+                        Rectangle {
+                            Layout.preferredWidth: 44
+                            Layout.preferredHeight: 44
+                            radius: Config.cornerRadius
+                            color: Theme.surface_variant
+                            clip: true
+
+                            Image {
+                                anchors.fill: parent
+                                source: (root.activePlayer && root.activePlayer.trackArtUrl) ? root.activePlayer.trackArtUrl : ""
+                                sourceSize: Qt.size(44, 44)
+                                fillMode: Image.PreserveAspectCrop
+                                visible: status === Image.Ready
+                            }
+                            Text {
+                                anchors.centerIn: parent
+                                visible: !(root.activePlayer && root.activePlayer.trackArtUrl)
+                                text: "󰝚"
+                                font.family: Theme.fontFamily; font.pixelSize: 18; color: Theme.primary
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.activePlayer ? (root.activePlayer.trackTitle || "") : ""
+                                elide: Text.ElideRight
+                                font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true
+                                color: Theme.foreground
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.activePlayer ? (root.activePlayer.trackArtist || root.activePlayer.identity || "") : ""
+                                elide: Text.ElideRight
+                                font.family: Theme.fontFamily; font.pixelSize: 10
+                                color: Theme.on_surface_variant
+                            }
+                        }
+
+                        Row {
+                            spacing: 2
+                            Rectangle {
+                                width: 26; height: 26; radius: Config.cornerRadius; color: cpM.containsMouse ? Theme.surface_variant : "transparent"
+                                Text { anchors.centerIn: parent; text: "󰒮"; font.family: Theme.fontFamily; font.pixelSize: 13; color: Theme.foreground }
+                                MouseArea { id: cpM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (root.activePlayer) root.activePlayer.previous() }
+                            }
+                            Rectangle {
+                                width: 28; height: 28; radius: Config.cornerRadius; color: ctM.containsMouse ? Theme.primary : Theme.alpha(Theme.primary, 0.25)
+                                Text { anchors.centerIn: parent; text: (root.activePlayer && root.activePlayer.isPlaying) ? "󰏤" : "󰐊"; font.family: Theme.fontFamily; font.pixelSize: 13; color: Theme.foreground }
+                                MouseArea { id: ctM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (root.activePlayer) root.activePlayer.togglePlaying() }
+                            }
+                            Rectangle {
+                                width: 26; height: 26; radius: Config.cornerRadius; color: cnM.containsMouse ? Theme.surface_variant : "transparent"
+                                Text { anchors.centerIn: parent; text: "󰒭"; font.family: Theme.fontFamily; font.pixelSize: 13; color: Theme.foreground }
+                                MouseArea { id: cnM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (root.activePlayer) root.activePlayer.next() }
                             }
                         }
                     }

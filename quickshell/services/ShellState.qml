@@ -35,6 +35,11 @@ Singleton {
     // ---- Native OSD Pill visibility (lets NotificationDaemon stack above it without overlap) ----
     property bool osdVisible: false
 
+    // ---- Keyboard lock states & session lock (event-driven via Hyprland non-consuming binds) ----
+    property bool capsLockOn: false
+    property bool numLockOn: false
+    property bool screenLocked: false
+
     // ---- Reference to NotificationDaemon (wired by shell.qml) ----
     property var notificationDaemon: null
 

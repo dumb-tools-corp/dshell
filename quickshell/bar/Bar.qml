@@ -218,7 +218,7 @@ PanelWindow {
             const r = regs[i];
             parts.push(r.id + ":" + Math.round(r.x / 16) + ":" + Math.round(r.w / 16));
         }
-        return (barWindow.screen ? barWindow.screen.name : "") + "|" + Theme.wallpaperRevision + "|" + parts.join(",");
+        return (barWindow.screen ? barWindow.screen.name : "") + "|" + Theme.wallpaperRevision + "|" + barWindow.screenWallpaperRevision + "|" + parts.join(",");
     }
 
     function scheduleContrastSample(force) {
@@ -315,6 +315,40 @@ PanelWindow {
         onTriggered: barWindow.requestLumaSample(barWindow._pendingForceSample)
     }
 
+    // Per-monitor independent awww wallpaper cache watcher (for multi-monitor setups)
+    property string screenAwwwCachePath: ""
+    property int screenWallpaperRevision: 0
+
+    Process {
+        id: barAwwwCacheFinder
+        command: [
+            "python3",
+            Quickshell.shellPath("scripts/wallpaper_contrast.py"),
+            "--cache-file",
+            barWindow.screen ? String(barWindow.screen.name || "") : ""
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const p = String(text || "").trim();
+                if (p.length > 0 && p !== barWindow.screenAwwwCachePath) {
+                    barWindow.screenAwwwCachePath = p;
+                }
+            }
+        }
+    }
+
+    FileView {
+        id: barAwwwCacheFile
+        path: barWindow.screenAwwwCachePath
+        watchChanges: barWindow.screenAwwwCachePath.length > 0
+        printErrors: false
+        onFileChanged: {
+            reload();
+            barWindow.screenWallpaperRevision++;
+            if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(true);
+        }
+    }
+
     Connections {
         target: Theme
         function onWallpaperRevisionChanged() { if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(true); }
@@ -351,6 +385,9 @@ PanelWindow {
         if (Config.autoHideBar) {
             barShown = false;
             hideTimer.start();
+        }
+        if (barWindow.screen && String(barWindow.screen.name || "").length > 0) {
+            barAwwwCacheFinder.running = true;
         }
         if (smartContrastActive) {
             scheduleContrastSample(true);

@@ -33,6 +33,54 @@ Scope {
     property int _lastBright: -1
     property string _lastProfile: ""
     property bool _lastNightLight: false
+    property string _pendingLockCheck: "" // "" | "init" | "caps" | "num"
+
+    Process {
+        id: lockStateProc
+        command: [
+            "sh", "-c",
+            "c=0; n=0; " +
+            "if ls /sys/class/leds/*::capslock/brightness >/dev/null 2>&1; then " +
+            "  grep -q '^1$' /sys/class/leds/*::capslock/brightness 2>/dev/null && c=1; " +
+            "  grep -q '^1$' /sys/class/leds/*::numlock/brightness 2>/dev/null && n=1; " +
+            "elif command -v hyprctl >/dev/null 2>&1; then " +
+            "  eval \"$(hyprctl devices -j 2>/dev/null | python3 -c 'import sys,json; d=json.load(sys.stdin); ks=d.get(\"keyboards\",[]); print(\"c=%d n=%d\"%(any(k.get(\"capsLock\") for k in ks), any(k.get(\"numLock\") for k in ks)))' 2>/dev/null)\"; " +
+            "fi; printf '%s %s\\n' \"$c\" \"$n\""
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const parts = text.trim().split(/\s+/);
+                const caps = parts[0] === "1";
+                const num = parts[1] === "1";
+                ShellState.capsLockOn = caps;
+                ShellState.numLockOn = num;
+                const mode = root._pendingLockCheck;
+                root._pendingLockCheck = "";
+                if (mode === "caps" && !ShellState.screenLocked) {
+                    root.present("󰪛", caps ? "Caps Lock On" : "Caps Lock Off", -1, caps ? Theme.warning : Theme.on_surface_variant);
+                } else if (mode === "num" && !ShellState.screenLocked) {
+                    root.present("󰎠", num ? "Num Lock On" : "Num Lock Off", -1, num ? Theme.primary : Theme.on_surface_variant);
+                }
+            }
+        }
+    }
+
+    Timer {
+        id: lockReadDelay
+        interval: 25
+        repeat: false
+        onTriggered: {
+            if (lockStateProc.running) lockStateProc.running = false;
+            lockStateProc.running = true;
+        }
+    }
+
+    function queryLockState(mode) {
+        root._pendingLockCheck = mode;
+        lockReadDelay.restart();
+    }
+
+    Component.onCompleted: queryLockState("init")
 
     readonly property var targetScreen: {
         const fm = Hyprland.focusedMonitor;
@@ -202,10 +250,20 @@ Scope {
             root.present(icon, label, percent, Theme.primary);
         }
         function caps(enabled: bool): void {
-            root.present("󰪛", enabled ? "Caps Lock On" : "Caps Lock Off", -1, enabled ? Theme.warning : Theme.on_surface_variant);
+            ShellState.capsLockOn = enabled;
+            if (!ShellState.screenLocked)
+                root.present("󰪛", enabled ? "Caps Lock On" : "Caps Lock Off", -1, enabled ? Theme.warning : Theme.on_surface_variant);
         }
         function num(enabled: bool): void {
-            root.present("󰎠", enabled ? "Num Lock On" : "Num Lock Off", -1, enabled ? Theme.primary : Theme.on_surface_variant);
+            ShellState.numLockOn = enabled;
+            if (!ShellState.screenLocked)
+                root.present("󰎠", enabled ? "Num Lock On" : "Num Lock Off", -1, enabled ? Theme.primary : Theme.on_surface_variant);
+        }
+        function checkCaps(): void {
+            root.queryLockState("caps");
+        }
+        function checkNum(): void {
+            root.queryLockState("num");
         }
     }
 

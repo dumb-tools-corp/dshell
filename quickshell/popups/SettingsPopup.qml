@@ -561,6 +561,7 @@ PopupBase {
                                     id: artImg
                                     anchors.fill: parent
                                     source: (root.activePlayer && root.activePlayer.trackArtUrl) ? root.activePlayer.trackArtUrl : ""
+                                    sourceSize: Qt.size(40, 40)
                                     fillMode: Image.PreserveAspectCrop
                                     asynchronous: true
                                     visible: status === Image.Ready

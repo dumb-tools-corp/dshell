@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import "WidgetCatalog.js" as Catalog
 import ".."
 
@@ -9,6 +10,7 @@ import ".."
 // - Supports custom colors (16 presets + any #RRGGBB hex), custom icons (24 presets + any glyph/emoji), and custom labels
 // - Drag anywhere on the desktop to reposition
 // - Left-click opens the folder in the native file manager (nautilus / xdg-open)
+// - Middle-click (or Customizer Peek button) opens a Quick-Peek popover of recent files
 // - Right-click opens an inline customizer popover (label, icon, color, open, hide, remove reference)
 Item {
     id: root
@@ -33,12 +35,16 @@ Item {
     property bool resizing: false
     property bool selected: false
     property bool customizerOpen: false
+    property bool peekOpen: false
+    property bool peekLoading: false
+    property var peekEntries: []
+    property int peekTotalCount: 0
     property bool adaptiveLightBg: !Theme.isDark
     property bool adaptiveBusyBg: false
     property bool adaptiveSplitBg: false
     property var snapCallback: null
 
-    readonly property bool wantsKeyboardFocus: root.customizerOpen
+    readonly property bool wantsKeyboardFocus: root.customizerOpen || root.peekOpen
 
     signal activated()
     signal closeRequested()
@@ -61,6 +67,107 @@ Item {
 
     function releaseFocus() {
         root.customizerOpen = false;
+        root.peekOpen = false;
+    }
+
+    function toggleQuickPeek() {
+        if (root.peekOpen) {
+            root.peekOpen = false;
+            return;
+        }
+        root.customizerOpen = false;
+        root.peekOpen = true;
+        root.refreshQuickPeek();
+    }
+
+    function refreshQuickPeek() {
+        const p = Config.expandHome(root.rootPath);
+        if (!p) return;
+        root.peekLoading = true;
+        if (peekProc.running) peekProc.running = false;
+        peekProc.command = [
+            "python3", "-c",
+            "import os, sys, json, time\n" +
+            "root = sys.argv[1]\n" +
+            "if not os.path.isdir(root):\n" +
+            "    print(json.dumps({'ok': False, 'total': 0, 'items': []})); sys.exit(0)\n" +
+            "def fmt_sz(n):\n" +
+            "    for u in ('B','KB','MB','GB','TB'):\n" +
+            "        if n < 1024 or u == 'TB': return (f'{n:.0f}{u}' if u=='B' else f'{n:.1f}{u}')\n" +
+            "        n /= 1024.0\n" +
+            "def fmt_age(mt):\n" +
+            "    d = max(0, int(time.time() - mt))\n" +
+            "    if d < 60: return 'now'\n" +
+            "    if d < 3600: return f'{d//60}m'\n" +
+            "    if d < 86400: return f'{d//3600}h'\n" +
+            "    if d < 86400*30: return f'{d//86400}d'\n" +
+            "    return f'{d//(86400*30)}mo'\n" +
+            "rows = []\n" +
+            "try:\n" +
+            "    with os.scandir(root) as it:\n" +
+            "        for e in it:\n" +
+            "            if e.name.startswith('.'): continue\n" +
+            "            try:\n" +
+            "                st = e.stat(follow_symlinks=False)\n" +
+            "                is_dir = e.is_dir(follow_symlinks=True)\n" +
+            "                rows.append((st.st_mtime, e.name, e.path, is_dir, st.st_size))\n" +
+            "            except OSError:\n" +
+            "                pass\n" +
+            "except OSError:\n" +
+            "    pass\n" +
+            "total = len(rows)\n" +
+            "rows.sort(key=lambda r: r[0], reverse=True)\n" +
+            "items = []\n" +
+            "for mt, name, path, is_dir, sz in rows[:8]:\n" +
+            "    items.append({'name': name, 'path': path, 'isDir': is_dir, 'meta': ('Folder' if is_dir else fmt_sz(sz)) + ' · ' + fmt_age(mt)})\n" +
+            "print(json.dumps({'ok': True, 'total': total, 'items': items}))\n",
+            p
+        ];
+        peekProc.running = true;
+    }
+
+    function peekGlyph(item) {
+        if (!item) return "󰈔";
+        if (item.isDir) return "󰉋";
+        const name = String(item.name || "").toLowerCase();
+        const dot = name.lastIndexOf(".");
+        const ext = dot >= 0 ? name.slice(dot + 1) : "";
+        if (["png", "jpg", "jpeg", "webp", "gif", "svg", "avif"].indexOf(ext) !== -1) return "󰋩";
+        if (["mp4", "mkv", "webm", "mov", "avi"].indexOf(ext) !== -1) return "󰕧";
+        if (["mp3", "flac", "wav", "ogg", "m4a"].indexOf(ext) !== -1) return "󰝚";
+        if (ext === "pdf") return "󰈦";
+        if (["zip", "tar", "gz", "xz", "7z", "rar", "zst"].indexOf(ext) !== -1) return "󰗄";
+        if (["py", "js", "ts", "qml", "lua", "rs", "go", "c", "cpp", "h", "sh", "json", "toml", "yaml", "yml", "md"].indexOf(ext) !== -1) return "󰈮";
+        return "󰈔";
+    }
+
+    function openPeekEntry(item) {
+        if (!item || !item.path) return;
+        root.peekOpen = false;
+        Quickshell.execDetached(["xdg-open", String(item.path)]);
+    }
+
+    function copyPeekPath(item) {
+        if (!item || !item.path) return;
+        Quickshell.execDetached(["wl-copy", String(item.path)]);
+        Notify.status("Copied path: " + String(item.name || item.path));
+    }
+
+    Process {
+        id: peekProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                root.peekLoading = false;
+                try {
+                    const res = JSON.parse(text);
+                    root.peekTotalCount = Number(res.total) || 0;
+                    root.peekEntries = Array.isArray(res.items) ? res.items : [];
+                } catch (e) {
+                    root.peekTotalCount = 0;
+                    root.peekEntries = [];
+                }
+            }
+        }
     }
 
     function applyHexColor(raw) {
@@ -115,8 +222,8 @@ Item {
         anchors.fill: parent
         radius: Config.cornerRadius
         color: root.selected ? Theme.alpha(Theme.primary, 0.16) : "transparent"
-        border.width: root.selected ? 2 : ((iconHover.hovered || root.dragging || root.customizerOpen) ? 1 : 0)
-        border.color: root.selected ? Theme.primary : (root.dragging || root.customizerOpen ? root.accentColor : Theme.alpha(Theme.outline, 0.75))
+        border.width: root.selected ? 2 : ((iconHover.hovered || root.dragging || root.customizerOpen || root.peekOpen) ? 1 : 0)
+        border.color: root.selected ? Theme.primary : (root.dragging || root.customizerOpen || root.peekOpen ? root.accentColor : Theme.alpha(Theme.outline, 0.75))
 
         Behavior on border.color { ColorAnimation { duration: 110 } }
 
@@ -259,11 +366,11 @@ Item {
         cursorShape: root.dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
     }
 
-    // Left-click = open in file manager; drag = reposition; right-click = customize icon, color & label
+    // Left-click = open in file manager; drag = reposition; middle-click = Quick Peek; right-click = customize
     MouseArea {
         id: folderMouse
         anchors.fill: parent
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
         property real pressX: 0
         property real pressY: 0
         property real startX: 0
@@ -274,7 +381,12 @@ Item {
         onPressed: (mouse) => {
             root.activated();
             toggledOnly = false;
+            if (mouse.button === Qt.MiddleButton) {
+                root.toggleQuickPeek();
+                return;
+            }
             if (mouse.button === Qt.RightButton) {
+                root.peekOpen = false;
                 root.customizerOpen = !root.customizerOpen;
                 return;
             }
@@ -284,6 +396,7 @@ Item {
                 return;
             }
             root.customizerOpen = false;
+            root.peekOpen = false;
             const pt = mapToItem(root.parent, mouse.x, mouse.y);
             pressX = pt.x;
             pressY = pt.y;
@@ -374,6 +487,25 @@ Item {
                         elide: Text.ElideMiddle
                         color: Theme.outline
                         font.family: Theme.fontFamily; font.pixelSize: 9
+                    }
+                }
+                Rectangle {
+                    width: 22; height: 22; radius: Config.cornerRadius
+                    color: peekBtnM.containsMouse ? Theme.alpha(root.accentColor, 0.22) : "transparent"
+                    border.width: 1
+                    border.color: peekBtnM.containsMouse ? root.accentColor : Theme.outline_variant
+                    Text {
+                        anchors.centerIn: parent
+                        text: "󰈈"
+                        color: peekBtnM.containsMouse ? root.accentColor : Theme.on_surface_variant
+                        font.family: Theme.fontFamily; font.pixelSize: 12
+                    }
+                    MouseArea {
+                        id: peekBtnM
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.toggleQuickPeek()
                     }
                 }
                 Text {
@@ -618,6 +750,231 @@ Item {
                     MouseArea {
                         id: rmM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onClicked: { root.customizerOpen = false; root.removeRequested(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Inline Quick-Peek Popover (Middle-click or Customizer Peek button)
+    Rectangle {
+        id: peekPop
+        visible: root.peekOpen
+        z: 55
+        width: 276
+        height: peekCol.implicitHeight + 20
+        x: (root.x + root.width + width + 16 > root.boundsWidth) ? (-width - 8) : (root.width + 8)
+        y: Math.max(-root.y + root.topSafeMargin, Math.min(0, root.boundsHeight - root.y - height - 12))
+        radius: Theme.popupRadius
+        color: Theme.surface
+        border.width: Theme.popupBorderWidth
+        border.color: Theme.popupBorderColor
+
+        MouseArea { anchors.fill: parent }
+
+        ColumnLayout {
+            id: peekCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 10
+            spacing: 8
+
+            // Header: folder icon + label + item count + close
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Text {
+                    text: root.folderIcon
+                    color: root.accentColor
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 14
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.folderLabel
+                        elide: Text.ElideRight
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSizeSmall
+                        font.bold: true
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.peekLoading ? "Scanning…"
+                            : (root.peekTotalCount === 0 ? "Empty folder" : (root.peekTotalCount + " item" + (root.peekTotalCount === 1 ? "" : "s") + " · recent"))
+                        color: Theme.outline
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 9
+                    }
+                }
+                Rectangle {
+                    width: 22; height: 22; radius: Config.cornerRadius
+                    color: peekRefM.containsMouse ? Theme.surface_variant : "transparent"
+                    Text { anchors.centerIn: parent; text: "󰑐"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 12 }
+                    MouseArea { id: peekRefM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.refreshQuickPeek() }
+                }
+                Rectangle {
+                    width: 22; height: 22; radius: Config.cornerRadius
+                    color: peekCloseM.containsMouse ? Theme.surface_variant : "transparent"
+                    Text { anchors.centerIn: parent; text: "󰅖"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 11 }
+                    MouseArea { id: peekCloseM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.peekOpen = false }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.outline_variant }
+
+            // Empty state
+            Text {
+                visible: !root.peekLoading && root.peekEntries.length === 0
+                Layout.fillWidth: true
+                Layout.topMargin: 8
+                Layout.bottomMargin: 8
+                horizontalAlignment: Text.AlignHCenter
+                text: "No visible files in this folder"
+                color: Theme.on_surface_variant
+                font.family: Theme.fontFamily
+                font.pixelSize: 10
+            }
+
+            // Recent entries list (up to 8)
+            ColumnLayout {
+                visible: root.peekEntries.length > 0
+                Layout.fillWidth: true
+                spacing: 3
+
+                Repeater {
+                    model: root.peekEntries
+                    delegate: Rectangle {
+                        id: pRow
+                        required property var modelData
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 30
+                        radius: Config.cornerRadius
+                        color: pRowM.containsMouse ? Theme.alpha(root.accentColor, 0.14) : "transparent"
+
+                        MouseArea {
+                            id: pRowM
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.openPeekEntry(pRow.modelData)
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 4
+                            spacing: 7
+
+                            Text {
+                                text: root.peekGlyph(pRow.modelData)
+                                color: pRow.modelData.isDir ? root.accentColor : Theme.on_surface_variant
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 13
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: pRow.modelData.name
+                                    elide: Text.ElideMiddle
+                                    color: Theme.foreground
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 10
+                                    font.bold: pRow.modelData.isDir
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: pRow.modelData.meta
+                                    elide: Text.ElideRight
+                                    color: Theme.outline
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 8
+                                }
+                            }
+
+                            // 1-click Copy Path button
+                            Rectangle {
+                                width: 22
+                                height: 22
+                                radius: Config.cornerRadius
+                                color: cpPathM.containsMouse ? Theme.surface_variant : "transparent"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰆏"
+                                    color: cpPathM.containsMouse ? Theme.primary : Theme.outline
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 11
+                                }
+                                MouseArea {
+                                    id: cpPathM
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.copyPeekPath(pRow.modelData)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.outline_variant }
+
+            // Footer: Open in Files | Copy Folder Path
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 24
+                    radius: Config.cornerRadius
+                    color: peekOpenM.containsMouse ? Theme.alpha(root.accentColor, 0.22) : Theme.surface_variant
+                    Text {
+                        anchors.centerIn: parent
+                        text: "󰏌 Open in Files"
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                        font.bold: true
+                    }
+                    MouseArea {
+                        id: peekOpenM
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: { root.peekOpen = false; root.openInFileManager(); }
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 74
+                    Layout.preferredHeight: 24
+                    radius: Config.cornerRadius
+                    color: peekCopyM.containsMouse ? Theme.surface_variant : "transparent"
+                    border.width: 1
+                    border.color: Theme.outline_variant
+                    Text {
+                        anchors.centerIn: parent
+                        text: "󰆏 Path"
+                        color: Theme.on_surface_variant
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                    }
+                    MouseArea {
+                        id: peekCopyM
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.copyPeekPath({ path: Config.expandHome(root.rootPath), name: root.folderLabel })
                     }
                 }
             }

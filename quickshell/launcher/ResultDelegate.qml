@@ -91,8 +91,8 @@ Item {
                     anchors.fill: parent
                     visible: parent.swatchHex === "" && parent.showImage
                     source: parent.resolvedIcon
-                    sourceSize.width: 64
-                    sourceSize.height: 64
+                    sourceSize.width: 32
+                    sourceSize.height: 32
                     fillMode: Image.PreserveAspectFit
                     asynchronous: true
                     smooth: true

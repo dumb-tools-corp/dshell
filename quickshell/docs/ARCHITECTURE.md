@@ -63,21 +63,21 @@ System Services (UPower, PipeWire, NetworkManager, BlueZ, Hyprland, awww, dsearc
 │   ├── HyprSettings.qml        # Live Hyprland config engine, safe overrides & session undo stack
 │   ├── Keybinds.qml            # Categorized Hyprland-Lua keymap parser, conflict detection & custom binds
 │   ├── CalendarService.qml     # Proactive upcoming event reminders & Clock tooltip preview
-│   ├── RuntimeState.qml        # Persisted runtime state (timers, FocusModes, notifications)
-│   ├── FocusModes.qml          # Focus mode orchestration & day/night auto-theme scheduler
-│   ├── NotificationDaemon.qml  # org.freedesktop.Notifications server + history center
-│   ├── Notify.qml              # Thin toast helper targeting NotificationDaemon
-│   └── ShellState.qml          # Cross-component runtime references (notificationDaemon, etc.)
+│   ├── RuntimeState.qml        # Persisted runtime state (timers, FocusModes, notifications, SWR widget caches)
+│   ├── FocusModes.qml          # Focus mode orchestration, optional Focus widget preset & day/night scheduler
+│   ├── NotificationDaemon.qml  # org.freedesktop.Notifications server, per-app collapsible grouping & history
+│   ├── Notify.qml              # Thin status helper (routes to native OsdOverlay when enabled, else NotificationDaemon)
+│   └── ShellState.qml          # Shared reactive bus (OSD visibility, Caps/Num Lock, screenLocked, active mode, mic privacy)
 │
 ├── bar/                        # Top panel shell
-│   └── Bar.qml                 # Top Wayland panel, auto-hide, smart contrast, popup host
+│   └── Bar.qml                 # Top Wayland panel, auto-hide, per-monitor wallpaper contrast, popup host
 │
 ├── modules/                    # Top bar modules
 │   ├── BarIconModule.qml       # Shared pill base for right-side status icons
 │   ├── BatteryModule.qml       # Thin Battery icon pill -> BatteryPopup
 │   ├── NetworkModule.qml       # Thin Wi-Fi icon pill -> WifiPopup
 │   ├── BluetoothModule.qml     # Thin Bluetooth icon pill -> BluetoothPopup (right-click toggles)
-│   ├── VolumeModule.qml        # Thin Volume icon pill -> VolumePopup (scroll/right-click)
+│   ├── VolumeModule.qml        # Thin Volume icon pill -> VolumePopup (scroll, right-click mute, middle-click sink cycle)
 │   ├── CaffeineModule.qml      # Thin Caffeine icon pill (click toggles)
 │   ├── Workspaces.qml          # Hyprland workspace strip
 │   ├── MprisModule.qml         # Media playback bar module
@@ -104,30 +104,38 @@ System Services (UPower, PipeWire, NetworkManager, BlueZ, Hyprland, awww, dsearc
 │   ├── WifiPopup.qml           # Thin wrapper around panels/WifiPanel
 │   ├── BluetoothPopup.qml      # Thin wrapper around panels/BluetoothPanel
 │   ├── VolumePopup.qml         # Thin wrapper around panels/AudioPanel
-│   ├── MprisPopup.qml          # Media player popup
+│   ├── MprisPopup.qml          # Media player popup (seek bar, shuffle/loop toggles, multi-player tabs)
 │   ├── CalendarPopup.qml       # Calendar + dsearch agenda popup
 │   ├── ClockFormatPopup.qml    # Quick clock format switcher
 │   ├── TrayMenuPopup.qml       # D-Bus menu for system tray items
 │   ├── NotificationCard.qml    # Shared notification toast/history card
-│   └── panels/                 # Single-source reusable domain panels
+│   └── panels/                 # Single-source reusable domain panels (also lazy-loaded by SettingsCenter)
 │       ├── BatteryPanel.qml    # 24h chart, hardware stats, 80% saver, top-up once, power profiles
 │       ├── WifiPanel.qml       # Connected card, inline password prompt, network list
 │       ├── BluetoothPanel.qml  # Device list, battery %, connect/disconnect, scan
 │       ├── AudioPanel.qml      # Output/input sliders, device switchers, per-app streams
 │       ├── DisplayPanel.qml    # Multi-monitor presets, scale/mode/rotation, internal/DDC brightness
-│       └── GeneralSettingsPanel.qml  # Bar behaviour, bar widget toggles, hidden tray restore
+│       ├── GeneralSettingsPanel.qml     # Apps/directories, launcher actions, smart contrast & OSD toggles
+│       ├── AppearanceSettingsPanel.qml  # Theme mode, wallpaper presets, corners & bar style
+│       ├── BarDesktopSettingsPanel.qml  # Bar visibility/modules, desktop widgets, stacks & folder contrast
+│       ├── HyprlandSettingsPanel.qml    # Live Hyprland gaps, borders, blur, layout & animation tuning
+│       ├── InputSettingsPanel.qml       # Keyboard repeat, touchpad gestures & pointer sensitivity
+│       ├── LauncherSearchPanel.qml      # dsearch semantic/index settings with native folder pickers
+│       └── KeybindsPanel.qml            # Interactive Hyprland keybind editor & conflict inspector
 │
 ├── overlays/                   # Fullscreen & modal overlays
-│   ├── LockScreen.qml          # Two-stage ext-session-lock-v1 + PAM lockscreen (mirrored by SDDM)
-│   ├── CaptureStudio.qml       # Screenshot (region/window/fullscreen/scroll) & MP4 screen recording
-│   ├── WindowSwitcher.qml      # Alt+Tab Hyprland window switcher
+│   ├── LockScreen.qml          # Two-stage ext-session-lock-v1 + PAM lockscreen with media controls & live Caps Lock
+│   ├── OsdOverlay.qml          # Native click-through OSD pill (volume, mic, brightness, power, Night Light, Caps/Num Lock)
+│   ├── PowerMenu.qml           # Centered keyboard-driven session power menu (Lock, Sleep, Logout, Reboot, Shutdown)
+│   ├── CaptureStudio.qml       # Screenshot (region/window/fullscreen/scroll), MP4 recording & Color Picker
+│   ├── WindowSwitcher.qml      # Super+Tab live-thumbnail switcher with type-to-filter, close & Roman WS badges
 │   ├── KeybindsOverlay.qml     # Searchable Hyprland keybind cheatsheet
-│   ├── SettingsCenter.qml      # omaSettings-inspired All Settings modal (Hyprland + Shell)
+│   ├── SettingsCenter.qml      # Modular lazy-loaded All Settings modal (Hyprland + Shell + 1-click dshell sync)
 │   └── PolkitDialog.qml        # Native Polkit authentication prompt
 │
 ├── launcher/                   # Launcher.qml + search/preview/widget subviews
-├── widgets/                    # Desktop.qml + draggable desktop widgets + WidgetFrame + WidgetCatalog.js
-├── scripts/                    # Helper scripts (battery_history.py, battery_limit.sh, prgnotifier.c, ...)
+├── widgets/                    # Desktop.qml (stackable widgets, marquee select, undo/redo, Folder Quick-Peek) + StocksWidget + WidgetCatalog.js
+├── scripts/                    # Helper scripts (wallpaper_contrast.py, fetch_stocks.py, pick_folder.py, battery_history.py, ...)
 ├── data/                       # Static data (emoji.json, etc.)
 └── docs/                       # Guides (ARCHITECTURE.md, THEMING.md, LAUNCHER.md, NOTIFICATIONS.md, ...)
 ```
@@ -158,7 +166,10 @@ Invoke any handler via `quickshell ipc call <target> <method> [args...]`:
 | `battery` | `status`, `testLow`, `testCritical`, `cancel` | `BatteryMonitor.qml` |
 | `lockscreen` | `lock`, `isLocked`, `testPam`, `lastProbe` | `LockScreen.qml` |
 | `notifications` | `toggleDnd`, `setDnd(bool)`, `isDnd`, `clear`, `clearHistory`, `toggleCenter` | `NotificationDaemon.qml` |
-| `capture` | `toggle(mode)`, `open(mode)`, `region`, `window`, `fullscreen`, `scroll`, `record`, `stop` | `CaptureStudio.qml` |
+| `capture` | `toggle(mode)`, `open(mode)`, `region`, `window`, `fullscreen`, `scroll`, `record`, `colorpicker`, `stop` | `CaptureStudio.qml` |
+| `osd` | `volumeUp`, `volumeDown`, `volumeToggle`, `micToggle`, `brightnessUp`, `brightnessDown`, `display(icon,label,pct)`, `caps(bool)`, `num(bool)`, `checkCaps`, `checkNum` | `OsdOverlay.qml` |
+| `powermenu` | `toggle`, `open`, `close` | `PowerMenu.qml` |
+| `switcher` | `toggle`, `open`, `close`, `next`, `prev` | `WindowSwitcher.qml` |
 | `mode` | `set(name)`, `toggle(name)`, `off`, `status` | `FocusModes.qml` |
 | `keybinds` | `toggle`, `open`, `close` | `KeybindsOverlay.qml` |
 | `settings` | `toggle`, `open`, `openSection(name)`, `close` | `SettingsCenter.qml` |
