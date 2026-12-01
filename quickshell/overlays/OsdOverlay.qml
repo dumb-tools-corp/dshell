@@ -265,6 +265,22 @@ Scope {
         function checkNum(): void {
             root.queryLockState("num");
         }
+        function layout(name: string): void {
+            const k = String(name || "dwindle").trim().toLowerCase();
+            ShellState.activeLayout = k;
+            const meta = {
+                dwindle:   { icon: "󰕰", label: "Layout: Dwindle",   col: Theme.primary },
+                master:    { icon: "󰕴", label: "Layout: Master",    col: Theme.primary },
+                scrolling: { icon: "󰌨", label: "Layout: Scrolling", col: Theme.warning },
+                monocle:   { icon: "󰊓", label: "Layout: Monocle",   col: Theme.success }
+            };
+            const m = meta[k] || {
+                icon: "󰕰",
+                label: "Layout: " + (k.length > 0 ? (k.charAt(0).toUpperCase() + k.slice(1)) : "Dwindle"),
+                col: Theme.primary
+            };
+            root.present(m.icon, m.label, -1, m.col);
+        }
     }
 
     LazyLoader {

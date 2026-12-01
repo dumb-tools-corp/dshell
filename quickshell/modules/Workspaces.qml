@@ -22,6 +22,99 @@ Row {
     readonly property var romanNumerals: ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
     readonly property var persistentWorkspaces: [1, 2, 3, 4, 5]
 
+    // ---- All built-in Hyprland tiled layouts (dwindle, master, scrolling, monocle) ----
+    readonly property var hyprLayouts: [
+        { id: "dwindle",   label: "Dwindle",   glyph: "󰕰", desc: "Binary split tree" },
+        { id: "master",    label: "Master",    glyph: "󰕴", desc: "Primary pane + stack" },
+        { id: "scrolling", label: "Scrolling", glyph: "󰌨", desc: "Horizontal columns" },
+        { id: "monocle",   label: "Monocle",   glyph: "󰊓", desc: "Full-area single pane" }
+    ]
+    property string currentLayout: ShellState.activeLayout || "dwindle"
+    property bool layoutMenuOpen: false
+    property int specialCount: 0
+    property string specialName: ""
+
+    readonly property var currentLayoutMeta: {
+        const k = String(root.currentLayout || "dwindle").toLowerCase();
+        for (let i = 0; i < hyprLayouts.length; i++) {
+            if (hyprLayouts[i].id === k) return hyprLayouts[i];
+        }
+        return { id: k, label: k.charAt(0).toUpperCase() + k.slice(1), glyph: "󰕰", desc: "Custom layout" };
+    }
+
+    function applyWorkspaceLayout(layoutId) {
+        const target = String(layoutId || "dwindle").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
+        if (!target) return;
+        root.layoutMenuOpen = false;
+        root.currentLayout = target;
+        ShellState.activeLayout = target;
+        const lua = "local ws = hl.get_active_workspace(); if ws and ws.addressable_name then hl.workspace_rule({ workspace = ws.addressable_name, layout = '" + target + "' }) end";
+        Quickshell.execDetached(["sh", "-c", "hyprctl eval \"$1\" >/dev/null 2>&1 && quickshell ipc call osd layout \"$2\" >/dev/null 2>&1", "_", lua, target]);
+    }
+
+    function cycleWorkspaceLayout(step) {
+        const list = root.hyprLayouts;
+        const cur = String(root.currentLayout || "dwindle").toLowerCase();
+        let idx = 0;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i].id === cur) { idx = i; break; }
+        }
+        const nextIdx = (idx + step + list.length) % list.length;
+        root.applyWorkspaceLayout(list[nextIdx].id);
+    }
+
+    function refreshWorkspaceMeta() {
+        if (!activeWsProc.running) activeWsProc.running = true;
+        if (!wsClientsProc.running) wsClientsProc.running = true;
+    }
+
+    Connections {
+        target: ShellState
+        function onActiveLayoutChanged() {
+            if (ShellState.activeLayout && ShellState.activeLayout !== root.currentLayout) {
+                root.currentLayout = ShellState.activeLayout;
+            }
+        }
+    }
+
+    Timer {
+        id: metaRefreshDebounce
+        interval: 90
+        repeat: false
+        onTriggered: root.refreshWorkspaceMeta()
+    }
+
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            const name = event ? String(event.name || "") : "";
+            if (name === "workspace" || name === "workspacev2" || name === "focusedmon"
+                    || name === "configreloaded" || name === "activespecial"
+                    || name === "openwindow" || name === "closewindow" || name === "movewindow") {
+                metaRefreshDebounce.restart();
+            }
+        }
+    }
+
+    Process {
+        id: activeWsProc
+        command: ["sh", "-c", "hyprctl activeworkspace -j 2>/dev/null || echo '{}'"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const obj = JSON.parse(text);
+                    const lay = String(obj.tiledLayout || "").trim().toLowerCase();
+                    if (lay.length > 0) {
+                        root.currentLayout = lay;
+                        if (ShellState.activeLayout !== lay) ShellState.activeLayout = lay;
+                    }
+                } catch (e) {}
+            }
+        }
+    }
+
+    Component.onCompleted: refreshWorkspaceMeta()
+
     // ---- Live workspace hover preview state ----
     property int previewWsId: -1
     property var previewAnchor: null
@@ -135,11 +228,21 @@ Row {
                 try {
                     const arr = JSON.parse(text);
                     const out = [];
+                    let spCount = 0;
+                    let spName = "";
                     if (Array.isArray(arr)) {
                         for (let i = 0; i < arr.length; i++) {
                             const c = arr[i];
                             if (!c || !c.mapped || c.hidden || !c.address || c.address === "0x0") continue;
                             const wid = c.workspace ? Number(c.workspace.id) : 0;
+                            const wname = c.workspace ? String(c.workspace.name || "") : "";
+                            if (wid < 0 || wname.indexOf("special:") === 0) {
+                                spCount++;
+                                if (!spName && wname.indexOf("special:") === 0) {
+                                    spName = wname.slice("special:".length);
+                                }
+                                continue;
+                            }
                             if (wid <= 0) continue;
                             out.push({
                                 address: String(c.address),
@@ -152,6 +255,8 @@ Row {
                     }
                     out.sort((a, b) => a.focusHistoryID - b.focusHistoryID);
                     root.allClients = out;
+                    root.specialCount = spCount;
+                    root.specialName = spName;
                     if (root.previewWsId > 0) {
                         root.previewClients = root.filterPreviewClients(root.previewWsId);
                     }
@@ -235,6 +340,7 @@ Row {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onClicked: (mouse) => {
                     root.previewWsId = -1;
+                    root.layoutMenuOpen = false;
                     if (mouse.button === Qt.RightButton) {
                         if (root.parentBar) root.parentBar.activePopup = "";
                         if (!wsBtn.isFocused) {
@@ -244,6 +350,262 @@ Row {
                     }
                     if (root.parentBar) root.parentBar.activePopup = "";
                     Hyprland.dispatch("hl.dsp.focus({ workspace = " + wsBtn.wsId + " })");
+                }
+            }
+        }
+    }
+
+    // Special / Scratchpad Workspace Badge (shown only when windows exist in a special:* workspace)
+    Rectangle {
+        id: specialPill
+        visible: root.specialCount > 0
+        readonly property bool isHovered: spHover.hovered && (!root.parentBar || root.parentBar.pointerInsideBar)
+        width: visible ? (spRow.implicitWidth + 14) : 0
+        height: Theme.barHeight
+        radius: Theme.moduleRadius
+        color: isHovered ? root.hoverColor : "transparent"
+
+        Rectangle {
+            visible: root.useScrim && !specialPill.isHovered
+            anchors.centerIn: parent
+            width: parent.width - 2
+            height: Math.max(18, Theme.barHeight - 4)
+            radius: Config.cornerRadius
+            color: root.scrimColor
+            border.width: 1
+            border.color: root.scrimBorder
+        }
+
+        Row {
+            id: spRow
+            anchors.centerIn: parent
+            spacing: 4
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "󰖲"
+                color: Theme.primary
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSmall + 1
+                style: Text.Normal
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: String(root.specialCount)
+                color: root.fgColor
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.max(9, Theme.fontSizeSmall - 1)
+                font.bold: true
+                style: Text.Normal
+            }
+        }
+
+        HoverHandler {
+            id: spHover
+            cursorShape: Qt.PointingHandCursor
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: {
+                root.layoutMenuOpen = false;
+                if (root.parentBar) root.parentBar.activePopup = "";
+                const nm = String(root.specialName || "").replace(/[^a-zA-Z0-9_-]/g, "");
+                if (nm.length > 0) {
+                    Quickshell.execDetached(["hyprctl", "dispatch", "togglespecialworkspace", nm]);
+                } else {
+                    Quickshell.execDetached(["hyprctl", "dispatch", "togglespecialworkspace"]);
+                }
+            }
+        }
+    }
+
+    // Clickable Hyprland Layout Mode Pill (Left-click / Scroll = cycle all 4, Right-click = picker menu)
+    Rectangle {
+        id: layoutPill
+        readonly property bool isHovered: layHover.hovered && (!root.parentBar || root.parentBar.pointerInsideBar)
+        width: layRow.implicitWidth + 12
+        height: Theme.barHeight
+        radius: Theme.moduleRadius
+        color: (isHovered || root.layoutMenuOpen) ? root.hoverColor : "transparent"
+
+        Rectangle {
+            visible: root.useScrim && !layoutPill.isHovered && !root.layoutMenuOpen
+            anchors.centerIn: parent
+            width: parent.width - 2
+            height: Math.max(18, Theme.barHeight - 4)
+            radius: Config.cornerRadius
+            color: root.scrimColor
+            border.width: 1
+            border.color: root.scrimBorder
+        }
+
+        Row {
+            id: layRow
+            anchors.centerIn: parent
+            spacing: 4
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.currentLayoutMeta.glyph
+                color: root.currentLayout === "dwindle" ? root.mutedColor : Theme.primary
+                opacity: root.currentLayout === "dwindle" ? 0.85 : 1.0
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSmall + 1
+                style: Text.Normal
+                Behavior on color { ColorAnimation { duration: 180 } }
+            }
+        }
+
+        HoverHandler {
+            id: layHover
+            cursorShape: Qt.PointingHandCursor
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onClicked: (mouse) => {
+                root.previewWsId = -1;
+                if (root.parentBar) root.parentBar.activePopup = "";
+                if (mouse.button === Qt.RightButton) {
+                    root.layoutMenuOpen = !root.layoutMenuOpen;
+                } else {
+                    root.cycleWorkspaceLayout(1);
+                }
+            }
+            onWheel: (wheel) => {
+                if (wheel.angleDelta.y > 0) root.cycleWorkspaceLayout(-1);
+                else if (wheel.angleDelta.y < 0) root.cycleWorkspaceLayout(1);
+            }
+        }
+    }
+
+    // Layout Picker Popover (right-click on layout badge -> choose any Hyprland layout directly)
+    LazyLoader {
+        active: root.layoutMenuOpen
+
+        PanelWindow {
+            id: layoutMenuWin
+            screen: root.parentBar ? root.parentBar.screen : null
+            anchors { top: true; bottom: true; left: true; right: true }
+            color: "transparent"
+            exclusionMode: ExclusionMode.Ignore
+            WlrLayershell.layer: WlrLayer.Overlay
+            WlrLayershell.namespace: "quickshell-layout-menu"
+            WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
+
+            FocusScope {
+                anchors.fill: parent
+                focus: true
+                Component.onCompleted: Qt.callLater(() => forceActiveFocus())
+                Keys.onEscapePressed: root.layoutMenuOpen = false
+
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: root.layoutMenuOpen = false
+                }
+
+                Rectangle {
+                    id: layoutMenuCard
+                    width: 214
+                    height: layMenuCol.implicitHeight + 16
+                    x: {
+                        const p = layoutPill.mapToItem(null, 0, 0);
+                        const base = root.parentBar ? root.parentBar.margins.left : Theme.barMargin;
+                        const maxX = Math.max(Theme.popupGapLeft, layoutMenuWin.width - width - Theme.popupGapRight);
+                        return Math.round(Math.max(Theme.popupGapLeft, Math.min(maxX, base + p.x)));
+                    }
+                    y: (root.parentBar ? (root.parentBar.margins.top + root.parentBar.height) : (Theme.barMargin + Theme.barHeight)) + Theme.popupGapTop
+                    radius: Theme.popupRadius
+                    color: Theme.alpha(Theme.surface, 0.97)
+                    border.width: Theme.popupBorderWidth
+                    border.color: Theme.popupBorderColor
+
+                    MouseArea { anchors.fill: parent }
+
+                    ColumnLayout {
+                        id: layMenuCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 8
+                        spacing: 3
+
+                        Text {
+                            Layout.leftMargin: 6
+                            Layout.bottomMargin: 2
+                            text: "WORKSPACE LAYOUT"
+                            color: Theme.on_surface_variant
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                            font.bold: true
+                            font.letterSpacing: 0.7
+                        }
+
+                        Repeater {
+                            model: root.hyprLayouts
+                            delegate: Rectangle {
+                                id: layOpt
+                                required property var modelData
+                                readonly property bool active: root.currentLayout === modelData.id
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 34
+                                radius: Config.cornerRadius
+                                color: active ? Theme.alpha(Theme.primary, 0.20)
+                                              : (layOptM.containsMouse ? Theme.surface_variant : "transparent")
+                                border.width: active ? 1 : 0
+                                border.color: Theme.alpha(Theme.primary, 0.65)
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    spacing: 8
+
+                                    Text {
+                                        text: layOpt.modelData.glyph
+                                        color: layOpt.active ? Theme.primary : Theme.on_surface_variant
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 14
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 0
+                                        Text {
+                                            text: layOpt.modelData.label
+                                            color: layOpt.active ? Theme.foreground : Theme.on_surface
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.fontSizeSmall
+                                            font.bold: layOpt.active
+                                        }
+                                        Text {
+                                            text: layOpt.modelData.desc
+                                            color: Theme.outline
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 9
+                                        }
+                                    }
+
+                                    Text {
+                                        visible: layOpt.active
+                                        text: "󰄬"
+                                        color: Theme.primary
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: layOptM
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.applyWorkspaceLayout(layOpt.modelData.id)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

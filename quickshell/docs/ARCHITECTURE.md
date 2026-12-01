@@ -46,7 +46,7 @@ System Services (UPower, PipeWire, NetworkManager, BlueZ, Hyprland, awww, dsearc
 ├── qmldir                      # Registers all singletons and components across subdirectories
 ├── Config.qml                  # Core persisted settings (~/.config/quickshell/settings.json)
 ├── Theme.qml                   # Core live theme palette (palette.json + ~/.config/theme/state/mode)
-├── Makefile                    # Builds prgnotifier & delegates dtheme to ~/Projects/dtheme
+├── Makefile                    # Delegates dtheme build/install to ~/Projects/dtheme
 ├── settings.json               # Persisted user preferences (git-ignored)
 ├── palette.json                # Generated live theme palette (written by dtheme)
 │
@@ -79,7 +79,7 @@ System Services (UPower, PipeWire, NetworkManager, BlueZ, Hyprland, awww, dsearc
 │   ├── BluetoothModule.qml     # Thin Bluetooth icon pill -> BluetoothPopup (right-click toggles)
 │   ├── VolumeModule.qml        # Thin Volume icon pill -> VolumePopup (scroll, right-click mute, middle-click sink cycle)
 │   ├── CaffeineModule.qml      # Thin Caffeine icon pill (click toggles)
-│   ├── Workspaces.qml          # Hyprland workspace strip
+│   ├── Workspaces.qml          # Hyprland workspace strip, live previews, scratchpad badge & 4-layout switcher
 │   ├── MprisModule.qml         # Media playback bar module
 │   ├── ActivityPillModule.qml  # Active capture/focus/background activity indicator
 │   ├── ClockModule.qml         # Clock pill -> CalendarPopup / ClockFormatPopup
@@ -133,8 +133,8 @@ System Services (UPower, PipeWire, NetworkManager, BlueZ, Hyprland, awww, dsearc
 │   ├── SettingsCenter.qml      # Modular lazy-loaded All Settings modal (Hyprland + Shell + 1-click dshell sync)
 │   └── PolkitDialog.qml        # Native Polkit authentication prompt
 │
-├── launcher/                   # Launcher.qml + search/preview/widget subviews
-├── widgets/                    # Desktop.qml (stackable widgets, marquee select, undo/redo, Folder Quick-Peek) + StocksWidget + WidgetCatalog.js
+├── launcher/                   # Launcher.qml + WallpaperPickerView, WidgetsView, PreviewPane, ResultDelegate, DsearchProvider
+├── widgets/                    # Desktop.qml + DesktopMarquee, DesktopContextMenu, FolderWidget (Quick-Peek), WidgetFrame, WidgetCatalog.js, StocksWidget...
 ├── scripts/                    # Helper scripts (wallpaper_contrast.py, fetch_stocks.py, pick_folder.py, battery_history.py, ...)
 ├── data/                       # Static data (emoji.json, etc.)
 └── docs/                       # Guides (ARCHITECTURE.md, THEMING.md, LAUNCHER.md, NOTIFICATIONS.md, ...)
@@ -167,7 +167,7 @@ Invoke any handler via `quickshell ipc call <target> <method> [args...]`:
 | `lockscreen` | `lock`, `isLocked`, `testPam`, `lastProbe` | `LockScreen.qml` |
 | `notifications` | `toggleDnd`, `setDnd(bool)`, `isDnd`, `clear`, `clearHistory`, `toggleCenter` | `NotificationDaemon.qml` |
 | `capture` | `toggle(mode)`, `open(mode)`, `region`, `window`, `fullscreen`, `scroll`, `record`, `colorpicker`, `stop` | `CaptureStudio.qml` |
-| `osd` | `volumeUp`, `volumeDown`, `volumeToggle`, `micToggle`, `brightnessUp`, `brightnessDown`, `display(icon,label,pct)`, `caps(bool)`, `num(bool)`, `checkCaps`, `checkNum` | `OsdOverlay.qml` |
+| `osd` | `volumeUp`, `volumeDown`, `volumeToggle`, `micToggle`, `brightnessUp`, `brightnessDown`, `display(icon,label,pct)`, `caps(bool)`, `num(bool)`, `checkCaps`, `checkNum`, `layout(name)` | `OsdOverlay.qml` |
 | `powermenu` | `toggle`, `open`, `close` | `PowerMenu.qml` |
 | `switcher` | `toggle`, `open`, `close`, `next`, `prev` | `WindowSwitcher.qml` |
 | `mode` | `set(name)`, `toggle(name)`, `off`, `status` | `FocusModes.qml` |

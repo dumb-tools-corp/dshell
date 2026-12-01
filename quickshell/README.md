@@ -11,7 +11,7 @@ Personal Linux desktop configuration built around **Hyprland** and **Quickshell*
 - `widgets/` (`Desktop.qml` + widget catalog) provides a wallpaper-level surface with draggable, persisted desktop widgets plus a right-click context menu.
 - `launcher/` (`Launcher.qml` + subviews) provides application/command search, hybrid file and image search, clipboard history, emoji selection, snippets, calculator and unit conversion, configurable bangs, and file OCR.
 - `overlays/` holds fullscreen/modal overlays: `LockScreen.qml` (replicated by the synced SDDM `quickshell-lock` theme), `CaptureStudio.qml`, `WindowSwitcher.qml`, `KeybindsOverlay.qml`, and `PolkitDialog.qml`.
-- `scripts/` contains shell helpers (`battery_history.py`, `battery_limit.sh`, `prgnotifier.c`, etc.); the `dtheme` theme engine lives in `~/Projects/dtheme/` (config/runtime in `~/.config/theme/`) and is delegated by `Makefile`.
+- `scripts/` contains shell helpers (`wallpaper_contrast.py`, `fetch_stocks.py`, `pick_folder.py`, `battery_history.py`, `battery_limit.sh`, etc.); the `dtheme` theme engine lives in `~/Projects/dtheme/` (config/runtime in `~/.config/theme/`) and is delegated by `Makefile`.
 - `docs/` contains architecture, theming, launcher, notification, and performance guides.
 
 ## Launcher
@@ -116,7 +116,7 @@ This repository is a collection of desktop configuration files rather than a uni
 
 The shell entry point is `shell.qml`. Quickshell should load the repository's shell entry point, with the repository's QML modules and supporting data kept together. dsearch must be installed and available on PATH.
 
-Build and install the native helpers (`dtheme`, `prgnotifier`) into `~/.local/bin` with:
+Build and install the native `dtheme` helper into `~/.local/bin` with:
 
 ```sh
 make install

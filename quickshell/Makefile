@@ -1,22 +1,13 @@
 # Native helpers used by the shell. `make install` puts them in ~/.local/bin.
-#   prgnotifier - volume / brightness / mic notifier (local C helper)
-#   dtheme      - inspiration-driven adaptive theme engine in ~/Projects/dtheme (delegated below)
+#   dtheme - inspiration-driven adaptive theme engine in ~/Projects/dtheme (delegated below)
+# Note: volume / brightness / mic / lock OSD is now handled natively by overlays/OsdOverlay.qml.
 PREFIX     ?= $(HOME)/.local
 DTHEME_DIR ?= $(HOME)/Projects/dtheme
-CC         ?= cc
-CFLAGS     ?= -O2 -Wall -Wextra
 
-LOCAL_TOOLS := prgnotifier
-
-all: $(addprefix build/,$(LOCAL_TOOLS))
+all:
 	@if [ -f "$(DTHEME_DIR)/Makefile" ]; then $(MAKE) -C "$(DTHEME_DIR)" all; fi
 
-build/%: scripts/%.c
-	@mkdir -p build
-	$(CC) $(CFLAGS) -o $@ $< -lm
-
-install: $(addprefix build/,$(LOCAL_TOOLS))
-	@for t in $(LOCAL_TOOLS); do install -Dm755 build/$$t $(PREFIX)/bin/$$t; done
+install:
 	@if [ -f "$(DTHEME_DIR)/Makefile" ]; then $(MAKE) -C "$(DTHEME_DIR)" PREFIX="$(PREFIX)" install; fi
 
 clean:

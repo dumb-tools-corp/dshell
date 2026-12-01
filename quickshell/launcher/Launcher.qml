@@ -1793,7 +1793,7 @@ PanelWindow {
     onCurrentChanged: previewDebounce.restart()
 
     function ensureVisible() {
-        if (wallpaperGrid) wallGridView.positionViewAtIndex(selected, GridView.Contain);
+        if (wallpaperGrid) wallGridView.ensureVisible(selected);
         else if (grid) gridView.positionViewAtIndex(selected, GridView.Contain);
         else if (selected === 0) listView.positionViewAtBeginning();
         else listView.positionViewAtIndex(selected, ListView.Contain);
@@ -2486,107 +2486,19 @@ PanelWindow {
                         }
                     }
 
-                    // ---- Integrated Wallpaper Picker Grid (same 760x520 Launcher frame)
-                    GridView {
+                    // ---- Integrated Wallpaper Picker Grid (extracted to WallpaperPickerView.qml)
+                    WallpaperPickerView {
                         id: wallGridView
                         anchors.fill: parent
                         anchors.margins: 8
                         visible: root.wallpaperGrid && root.results.length > 0
-                        clip: true
-                        model: root.wallpaperGrid ? root.results : []
-                        boundsBehavior: Flickable.StopAtBounds
-                        readonly property int cols: 3
-                        cellWidth: Math.floor(width / cols)
-                        cellHeight: Math.round((cellWidth - 12) * (9.0 / 16.0)) + 30
+                        items: root.wallpaperGrid ? root.results : []
+                        selectedIndex: root.selected
                         onWidthChanged: root.wallGridCols = cols
-
-                        delegate: Item {
-                            id: wCell
-                            required property var modelData
-                            required property int index
-                            readonly property bool isSel: index === root.selected
-                            width: wallGridView.cellWidth
-                            height: wallGridView.cellHeight
-
-                            Rectangle {
-                                anchors.fill: parent
-                                anchors.margins: 4
-                                radius: 0
-                                color: wCell.isSel ? Theme.alpha(Theme.primary, 0.16) : Theme.alpha(Theme.surface_variant, 0.55)
-                                border.width: wCell.isSel ? 2 : 1
-                                border.color: wCell.isSel ? Theme.primary : Theme.outline_variant
-                                clip: true
-
-                                ColumnLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 3
-                                    spacing: 4
-
-                                    Rectangle {
-                                        Layout.fillWidth: true
-                                        Layout.fillHeight: true
-                                        color: Theme.background
-                                        clip: true
-
-                                        Image {
-                                            anchors.fill: parent
-                                            source: (wCell.modelData.thumbPath || wCell.modelData.wallPath) ? ("file://" + (wCell.modelData.thumbPath || wCell.modelData.wallPath)) : ""
-                                            fillMode: Image.PreserveAspectCrop
-                                            asynchronous: true
-                                            cache: true
-                                            sourceSize.width: 320
-                                            sourceSize.height: 180
-                                        }
-
-                                        Rectangle {
-                                            visible: !!wCell.modelData.isActive
-                                            anchors.top: parent.top
-                                            anchors.right: parent.right
-                                            anchors.margins: 5
-                                            width: activeTag.implicitWidth + 10
-                                            height: 16
-                                            color: Theme.primary
-
-                                            Text {
-                                                id: activeTag
-                                                anchors.centerIn: parent
-                                                text: "ACTIVE"
-                                                color: Theme.on_primary
-                                                font.family: Theme.fontFamily
-                                                font.pixelSize: 9
-                                                font.bold: true
-                                            }
-                                        }
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        Layout.leftMargin: 4
-                                        Layout.rightMargin: 4
-                                        text: String(wCell.modelData.title || "")
-                                        elide: Text.ElideRight
-                                        color: wCell.isSel ? Theme.foreground : Theme.on_surface_variant
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: 10
-                                        font.bold: wCell.isSel
-                                    }
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onEntered: root.selected = wCell.index
-                                    onClicked: (ev) => {
-                                        root.selected = wCell.index;
-                                        const shift = (ev.modifiers & Qt.ShiftModifier) !== 0;
-                                        root.runAction(wCell.modelData, wCell.modelData.actions[shift ? 1 : 0]);
-                                    }
-                                    onDoubleClicked: {
-                                        root.selected = wCell.index;
-                                        root.runAction(wCell.modelData, wCell.modelData.actions[1]);
-                                    }
-                                }
+                        onItemHovered: (idx) => { root.selected = idx; }
+                        onItemActivated: (item, actIdx) => {
+                            if (item && item.actions && item.actions[actIdx]) {
+                                root.runAction(item, item.actions[actIdx]);
                             }
                         }
                     }

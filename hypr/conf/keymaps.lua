@@ -29,19 +29,40 @@ local function set_active_column_width(width)
 	hl.dispatch(hl.dsp.layout("colresize " .. tostring(width)))
 end
 
--- 1. Toggle the active workspace between master and scrolling.
--- Use Hyprland's Lua workspace API; never shell out from a bind callback.
-hl.bind(mod .. " + M", function()
+-- 1. Cycle the active workspace through all built-in Hyprland layouts
+--    (dwindle -> master -> scrolling -> monocle) with native Quickshell OSD feedback.
+local hypr_layouts = { "dwindle", "master", "scrolling", "monocle" }
+
+local function cycle_workspace_layout(step)
 	local workspace = hl.get_active_workspace()
 	if not workspace or not workspace.addressable_name then
 		return
 	end
 
-	local next_layout = workspace.tiled_layout == "scrolling" and "master" or "scrolling"
+	local cur = tostring(workspace.tiled_layout or "dwindle"):lower()
+	local idx = 1
+	for i, name in ipairs(hypr_layouts) do
+		if name == cur then
+			idx = i
+			break
+		end
+	end
+
+	local next_idx = ((idx - 1 + step) % #hypr_layouts) + 1
+	local next_layout = hypr_layouts[next_idx]
 	hl.workspace_rule({
 		workspace = workspace.addressable_name,
 		layout = next_layout,
 	})
+	hl.exec_cmd("quickshell ipc call osd layout " .. next_layout)
+end
+
+hl.bind(mod .. " + M", function()
+	cycle_workspace_layout(1)
+end)
+
+hl.bind(mod .. " + SHIFT + M", function()
+	cycle_workspace_layout(-1)
 end)
 
 -- 2. Per-window width controls for the scrolling layout.

@@ -1190,20 +1190,6 @@ PanelWindow {
         }
     }
 
-    // Rubber-band marquee selection rectangle
-    Rectangle {
-        visible: root.marqueeActive
-        z: 9975
-        x: Math.min(root.marqueeStartX, root.marqueeCurX)
-        y: Math.min(root.marqueeStartY, root.marqueeCurY)
-        width: Math.abs(root.marqueeCurX - root.marqueeStartX)
-        height: Math.abs(root.marqueeCurY - root.marqueeStartY)
-        radius: Config.cornerRadius
-        color: Theme.alpha(Theme.primary, 0.14)
-        border.width: 1
-        border.color: Theme.primary
-    }
-
     // Left-click outside dismisses context menu.
     MouseArea {
         anchors.fill: parent
@@ -1403,231 +1389,33 @@ PanelWindow {
         }
     }
 
-    // Live magnetic snap guide lines + coordinate badge (zero cost when idle)
-    Item {
-        anchors.fill: parent
-        z: 9990
-        visible: root.snapGuideX >= 0 || root.snapGuideY >= 0 || root.snapBadgeText.length > 0
+    // Modular Marquee, Magnetic Snap Guides & Floating Multi-Selection Toolbar
+    DesktopMarquee {
+        marqueeActive: root.marqueeActive
+        marqueeStartX: root.marqueeStartX
+        marqueeStartY: root.marqueeStartY
+        marqueeCurX: root.marqueeCurX
+        marqueeCurY: root.marqueeCurY
+        snapGuideX: root.snapGuideX
+        snapGuideY: root.snapGuideY
+        snapBadgeText: root.snapBadgeText
+        snapBadgeX: root.snapBadgeX
+        snapBadgeY: root.snapBadgeY
+        selectedCount: root.selectedKeys.length
+        selectedWidgetCount: root.selectedWidgetIds().length
+        selectionBounds: root.selectionBounds
+        spacingDragging: root.spacingDragging
+        activeSpacingAxis: root.activeSpacingAxis
+        activeSpacingPx: root.activeSpacingPx
 
-        Rectangle {
-            visible: root.snapGuideX >= 0
-            x: Math.round(root.snapGuideX)
-            y: 0
-            width: 1
-            height: parent.height
-            color: Theme.alpha(Theme.primary, 0.78)
-        }
-        Rectangle {
-            visible: root.snapGuideY >= 0
-            x: 0
-            y: Math.round(root.snapGuideY)
-            width: parent.width
-            height: 1
-            color: Theme.alpha(Theme.primary, 0.78)
-        }
-        Rectangle {
-            visible: root.snapBadgeText.length > 0
-            x: root.snapBadgeX
-            y: root.snapBadgeY
-            width: snapLbl.implicitWidth + 14
-            height: 20
-            radius: Config.cornerRadius
-            color: Theme.alpha(Theme.surface, 0.94)
-            border.width: 1
-            border.color: Theme.primary
-            Text {
-                id: snapLbl
-                anchors.centerIn: parent
-                text: root.snapBadgeText
-                color: Theme.foreground
-                font.family: Theme.fontFamily
-                font.pixelSize: 10
-                font.bold: true
-            }
-        }
-    }
-
-    // ---- Floating Multi-Selection Toolbar & Live Draggable Equal-Spacing Scrubber ----
-    Rectangle {
-        id: selectionBar
-        visible: root.selectedKeys.length >= 2 && !root.marqueeActive
-        z: 9992
-        width: selRow.implicitWidth + 16
-        height: 36
-        x: Math.max(14, Math.min(root.width - width - 14, root.selectionBounds.x + root.selectionBounds.w / 2 - width / 2))
-        y: {
-            const topSafe = Config.barHeight + Config.barMargin + Theme.popupGapTop;
-            const above = root.selectionBounds.y - height - 10;
-            if (above >= topSafe) return above;
-            return Math.min(root.height - height - 14, root.selectionBounds.y + root.selectionBounds.h + 10);
-        }
-        radius: Theme.popupRadius
-        color: Theme.alpha(Theme.surface, 0.96)
-        border.width: Theme.popupBorderWidth
-        border.color: Theme.popupBorderColor
-
-        RowLayout {
-            id: selRow
-            anchors.centerIn: parent
-            spacing: 6
-
-            // Selection count badge
-            Rectangle {
-                Layout.preferredWidth: cntLbl.implicitWidth + 12
-                Layout.preferredHeight: 24
-                radius: Config.cornerRadius
-                color: Theme.alpha(Theme.primary, 0.20)
-                border.width: 1; border.color: Theme.alpha(Theme.primary, 0.5)
-                Text {
-                    id: cntLbl; anchors.centerIn: parent
-                    text: root.selectedKeys.length + " selected"
-                    color: Theme.primary
-                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
-                }
-            }
-
-            // One-click Stack Selected Widgets (shown when 2+ widgets are selected)
-            Rectangle {
-                visible: root.selectedWidgetIds().length >= 2
-                Layout.preferredWidth: stkLbl.implicitWidth + 14
-                Layout.preferredHeight: 24
-                radius: Config.cornerRadius
-                color: stkM.containsMouse ? Theme.primary : Theme.alpha(Theme.primary, 0.16)
-                border.width: 1; border.color: Theme.primary
-                Text {
-                    id: stkLbl; anchors.centerIn: parent
-                    text: "󰓩 Stack"
-                    color: stkM.containsMouse ? Theme.on_primary : Theme.primary
-                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
-                }
-                MouseArea {
-                    id: stkM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: root.stackSelectedWidgets()
-                }
-            }
-
-            // One-click Equal Space Horizontal
-            Rectangle {
-                Layout.preferredWidth: spHLbl.implicitWidth + 14
-                Layout.preferredHeight: 24
-                radius: Config.cornerRadius
-                color: spHM.containsMouse ? Theme.primary : Theme.surface_variant
-                border.width: 1; border.color: spHM.containsMouse ? Theme.primary : Theme.outline_variant
-                Text {
-                    id: spHLbl; anchors.centerIn: parent
-                    text: "󰘞 Space H"
-                    color: spHM.containsMouse ? Theme.on_primary : Theme.foreground
-                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
-                }
-                MouseArea {
-                    id: spHM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: root.distributeEqually("h")
-                }
-            }
-
-            // One-click Equal Space Vertical
-            Rectangle {
-                Layout.preferredWidth: spVLbl.implicitWidth + 14
-                Layout.preferredHeight: 24
-                radius: Config.cornerRadius
-                color: spVM.containsMouse ? Theme.primary : Theme.surface_variant
-                border.width: 1; border.color: spVM.containsMouse ? Theme.primary : Theme.outline_variant
-                Text {
-                    id: spVLbl; anchors.centerIn: parent
-                    text: "󰘟 Space V"
-                    color: spVM.containsMouse ? Theme.on_primary : Theme.foreground
-                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
-                }
-                MouseArea {
-                    id: spVM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: root.distributeEqually("v")
-                }
-            }
-
-            // Live Draggable Equal-Spacing Handle (press & drag horizontally to scrub exact equal gap)
-            Rectangle {
-                Layout.preferredWidth: dragGapLbl.implicitWidth + 16
-                Layout.preferredHeight: 24
-                radius: Config.cornerRadius
-                color: root.spacingDragging ? Theme.primary : (dragGapM.containsMouse ? Theme.alpha(Theme.primary, 0.25) : Theme.background)
-                border.width: 1
-                border.color: (root.spacingDragging || dragGapM.containsMouse) ? Theme.primary : Theme.outline
-
-                Text {
-                    id: dragGapLbl; anchors.centerIn: parent
-                    text: (root.activeSpacingAxis === "h" ? "↔" : "↕") + " Gap " + root.activeSpacingPx + "px"
-                    color: root.spacingDragging ? Theme.on_primary : Theme.foreground
-                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
-                }
-
-                MouseArea {
-                    id: dragGapM
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.SizeHorCursor
-                    property real startMouseX: 0
-                    property int startGap: 16
-                    onPressed: (mouse) => {
-                        const pt = mapToItem(root, mouse.x, mouse.y);
-                        startMouseX = pt.x;
-                        root.beginLiveSpacing(root.activeSpacingAxis);
-                        startGap = root.activeSpacingPx;
-                    }
-                    onPositionChanged: (mouse) => {
-                        if (!root.spacingDragging) return;
-                        const pt = mapToItem(root, mouse.x, mouse.y);
-                        const delta = Math.round((pt.x - startMouseX) * 0.6);
-                        root.updateLiveSpacing(startGap + delta);
-                    }
-                    onReleased: root.endLiveSpacing()
-                }
-            }
-
-            // Align Top
-            Rectangle {
-                Layout.preferredWidth: 24; Layout.preferredHeight: 24; radius: Config.cornerRadius
-                color: alTM.containsMouse ? Theme.surface_variant : "transparent"
-                border.width: 1; border.color: Theme.outline_variant
-                Text { anchors.centerIn: parent; text: "󰘡"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 12 }
-                MouseArea { id: alTM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.alignSelection("top") }
-            }
-
-            // Align Left
-            Rectangle {
-                Layout.preferredWidth: 24; Layout.preferredHeight: 24; radius: Config.cornerRadius
-                color: alLM.containsMouse ? Theme.surface_variant : "transparent"
-                border.width: 1; border.color: Theme.outline_variant
-                Text { anchors.centerIn: parent; text: "󰘠"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 12 }
-                MouseArea { id: alLM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.alignSelection("left") }
-            }
-
-            // Tidy Grid
-            Rectangle {
-                Layout.preferredWidth: 24; Layout.preferredHeight: 24; radius: Config.cornerRadius
-                color: grdM.containsMouse ? Theme.surface_variant : "transparent"
-                border.width: 1; border.color: Theme.outline_variant
-                Text { anchors.centerIn: parent; text: "󰕰"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 12 }
-                MouseArea { id: grdM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.alignSelection("grid") }
-            }
-
-            // Remove selected items from desktop (Delete / Backspace)
-            Rectangle {
-                Layout.preferredWidth: 24; Layout.preferredHeight: 24; radius: Config.cornerRadius
-                color: delSelM.containsMouse ? Theme.error : Theme.alpha(Theme.error, 0.14)
-                border.width: 1; border.color: delSelM.containsMouse ? Theme.error : Theme.alpha(Theme.error, 0.45)
-                Text { anchors.centerIn: parent; text: "󰆴"; color: delSelM.containsMouse ? Theme.on_primary : Theme.error; font.family: Theme.fontFamily; font.pixelSize: 12 }
-                MouseArea { id: delSelM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.removeSelectedItems() }
-            }
-
-            // Clear selection
-            Rectangle {
-                Layout.preferredWidth: 24; Layout.preferredHeight: 24; radius: Config.cornerRadius
-                color: clrSelM.containsMouse ? Theme.surface_variant : "transparent"
-                border.width: 1; border.color: Theme.outline_variant
-                Text { anchors.centerIn: parent; text: "✕"; color: clrSelM.containsMouse ? Theme.foreground : Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 10 }
-                MouseArea { id: clrSelM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.clearSelection() }
-            }
-        }
+        onStackRequested: root.stackSelectedWidgets()
+        onDistributeRequested: (axis) => root.distributeEqually(axis)
+        onBeginSpacingRequested: (axis) => root.beginLiveSpacing(axis)
+        onUpdateSpacingRequested: (px) => root.updateLiveSpacing(px)
+        onEndSpacingRequested: root.endLiveSpacing()
+        onAlignRequested: (mode) => root.alignSelection(mode)
+        onRemoveSelectedRequested: root.removeSelectedItems()
+        onClearSelectionRequested: root.clearSelection()
     }
 
     // Subtle floating "Widgets" customize pill in bottom-right corner of desktop (hideable in Config)
@@ -1675,293 +1463,56 @@ PanelWindow {
         }
     }
 
-    // Right-click desktop context menu
-    Rectangle {
+    // Modular Right-Click Desktop Context Menu
+    DesktopContextMenu {
         id: contextMenu
         visible: root.menuOpen
-        z: 9999
-        width: 256
-        height: menuColumn.implicitHeight + 18
-        radius: Theme.popupRadius
-        color: Theme.surface
-        border.width: Theme.popupBorderWidth
-        border.color: Theme.popupBorderColor
+        undoCount: root.desktopUndoStack.length
+        hasStacks: Array.isArray(Config.desktopWidgetStacks) && Config.desktopWidgetStacks.length > 0
 
-        Column {
-            id: menuColumn
-            anchors.fill: parent
-            anchors.margins: 8
-            spacing: 3
-
-            Text {
-                text: "DESKTOP"
-                leftPadding: 10
-                topPadding: 7
-                bottomPadding: 7
-                color: Theme.on_surface_variant
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSizeSmall
-                font.bold: true
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 36
-                radius: Config.cornerRadius
-                color: addFolderAction.containsMouse ? Theme.alpha(Theme.primary, 0.18) : "transparent"
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    text: "󰉋  Add folder to Desktop…"
-                    color: Theme.primary
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
-                    font.bold: true
-                }
-                MouseArea {
-                    id: addFolderAction
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        const px = Math.round(root.lastContextX - 48);
-                        const py = Math.round(root.lastContextY - 51);
-                        root.releaseDesktopFocus();
-                        root.openFolderPortal(px, py);
-                    }
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 36
-                radius: Config.cornerRadius
-                color: pasteFolderAction.containsMouse ? Theme.surface_variant : "transparent"
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    text: "󰅌  Paste folder to Desktop"
-                    color: Theme.foreground
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
-                }
-                MouseArea {
-                    id: pasteFolderAction
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        const px = Math.round(root.lastContextX - 48);
-                        const py = Math.round(root.lastContextY - 51);
-                        root.releaseDesktopFocus();
-                        root.pasteFolderFromClipboard(px, py);
-                    }
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: Theme.outline_variant
-            }
-
-            Rectangle {
-                visible: root.desktopUndoStack.length > 0
-                width: parent.width
-                height: 36
-                radius: Config.cornerRadius
-                color: undoCtxAction.containsMouse ? Theme.surface_variant : "transparent"
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    text: "󰕌  Undo layout (" + root.desktopUndoStack.length + ")"
-                    color: Theme.warning
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
-                    font.bold: true
-                }
-                MouseArea {
-                    id: undoCtxAction
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        root.menuOpen = false;
-                        root.undoDesktopLayout();
-                    }
-                }
-            }
-
-            Rectangle {
-                visible: Array.isArray(Config.desktopWidgetStacks) && Config.desktopWidgetStacks.length > 0
-                width: parent.width
-                height: 36
-                radius: Config.cornerRadius
-                color: eqStackAction.containsMouse ? Theme.surface_variant : "transparent"
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    text: "󰓩  Equalize stack sizes"
-                    color: Theme.foreground
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
-                }
-                MouseArea {
-                    id: eqStackAction
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        root.menuOpen = false;
-                        root.pushDesktopUndo("Equalize stacks");
-                        Config.equalizeAllStacks(root.screenName);
-                        Notify.status("Equalized stacked widget sizes");
-                    }
-                }
-            }
-
-            Rectangle {
-                visible: Array.isArray(Config.desktopWidgetStacks) && Config.desktopWidgetStacks.length > 0
-                width: parent.width
-                height: 36
-                radius: Config.cornerRadius
-                color: unstackAllAction.containsMouse ? Theme.surface_variant : "transparent"
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    text: "󰓪  Unstack all widgets"
-                    color: Theme.foreground
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
-                }
-                MouseArea {
-                    id: unstackAllAction
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        root.menuOpen = false;
-                        root.pushDesktopUndo("Unstack all");
-                        Config.unstackAll(root.screenName);
-                        Notify.status("Unstacked all widgets");
-                    }
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 36
-                radius: Config.cornerRadius
-                color: pickerAction.containsMouse ? Theme.surface_variant : "transparent"
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    text: "󰕮  Customize widgets…"
-                    color: Theme.foreground
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
-                }
-                MouseArea {
-                    id: pickerAction
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        root.releaseDesktopFocus();
-                        root.pickerRequested();
-                    }
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 36
-                radius: Config.cornerRadius
-                color: autoHideAction.containsMouse ? Theme.surface_variant : "transparent"
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    text: Config.autoHideBar ? "󰘕  Pin top bar" : "󰘔  Auto-hide top bar"
-                    color: Theme.foreground
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
-                }
-                MouseArea {
-                    id: autoHideAction
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        Config.set("autoHideBar", !Config.autoHideBar);
-                        root.menuOpen = false;
-                    }
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: Theme.outline_variant
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 36
-                radius: Config.cornerRadius
-                color: wallpaperAction.containsMouse ? Theme.surface_variant : "transparent"
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    text: "󰸉  Change wallpaper…"
-                    color: Theme.foreground
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
-                }
-                MouseArea {
-                    id: wallpaperAction
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        root.releaseDesktopFocus();
-                        root.wallpaperRequested();
-                    }
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 36
-                radius: Config.cornerRadius
-                color: configAction.containsMouse ? Theme.surface_variant : "transparent"
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    text: "󰒓  Open Quickshell config"
-                    color: Theme.foreground
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
-                }
-                MouseArea {
-                    id: configAction
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        root.releaseDesktopFocus();
-                        Quickshell.execDetached([Config.terminalCmd, "-e", "nvim", Config.configDir]);
-                    }
-                }
-            }
+        onAddFolderRequested: {
+            const px = Math.round(root.lastContextX - 48);
+            const py = Math.round(root.lastContextY - 51);
+            root.releaseDesktopFocus();
+            root.openFolderPortal(px, py);
+        }
+        onPasteFolderRequested: {
+            const px = Math.round(root.lastContextX - 48);
+            const py = Math.round(root.lastContextY - 51);
+            root.releaseDesktopFocus();
+            root.pasteFolderFromClipboard(px, py);
+        }
+        onUndoRequested: {
+            root.menuOpen = false;
+            root.undoDesktopLayout();
+        }
+        onEqualizeStacksRequested: {
+            root.menuOpen = false;
+            root.pushDesktopUndo("Equalize stacks");
+            Config.equalizeAllStacks(root.screenName);
+            Notify.status("Equalized stacked widget sizes");
+        }
+        onUnstackAllRequested: {
+            root.menuOpen = false;
+            root.pushDesktopUndo("Unstack all");
+            Config.unstackAll(root.screenName);
+            Notify.status("Unstacked all widgets");
+        }
+        onPickerRequested: {
+            root.releaseDesktopFocus();
+            root.pickerRequested();
+        }
+        onToggleAutoHideRequested: {
+            Config.set("autoHideBar", !Config.autoHideBar);
+            root.menuOpen = false;
+        }
+        onWallpaperRequested: {
+            root.releaseDesktopFocus();
+            root.wallpaperRequested();
+        }
+        onOpenConfigRequested: {
+            root.releaseDesktopFocus();
+            Quickshell.execDetached([Config.terminalCmd, "-e", "nvim", Config.configDir]);
         }
     }
 
