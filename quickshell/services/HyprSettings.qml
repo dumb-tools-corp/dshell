@@ -217,7 +217,7 @@ Singleton {
         const cmd = "hyprctl eval \"" + luaExpr + "\" >/dev/null 2>&1 || hyprctl keyword " + kw + " >/dev/null 2>&1 || true";
         Quickshell.execDetached(["sh", "-c", cmd]);
 
-        if (path === "general.gaps_out") {
+        if (path === "general.gaps_out" || path === "general.border_size") {
             gapSyncTimer.restart();
         }
         if (!skipHistory) {

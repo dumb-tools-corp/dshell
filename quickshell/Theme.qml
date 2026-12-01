@@ -21,11 +21,17 @@ Singleton {
     readonly property int popupRadius: Config.cornerRadius
     readonly property color popupBorderColor: isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.14)
     readonly property int popupBorderWidth: 1
-    // Synced with Hyprland general:gaps_out so popups align with tiled windows.
-    property int popupGapTop: 11
-    property int popupGapRight: 11
-    property int popupGapBottom: 11
-    property int popupGapLeft: 11
+    // Synced with Hyprland general:gaps_out & general:border_size so popups
+    // align cleanly with tiled windows without breaking their outer border.
+    property int windowGapTop: 11
+    property int windowGapRight: 11
+    property int windowGapBottom: 11
+    property int windowGapLeft: 11
+    property int windowBorderSize: 1
+    readonly property int popupGapTop: windowGapTop + windowBorderSize
+    readonly property int popupGapRight: windowGapRight + windowBorderSize
+    readonly property int popupGapBottom: windowGapBottom + windowBorderSize
+    readonly property int popupGapLeft: windowGapLeft + windowBorderSize
 
     // Theme mode tracked from ~/.config/theme/state/mode (symlinked at ~/.config/hypr/theme-mode).
     readonly property string dthemeBin: Quickshell.env("HOME") + "/.local/bin/dtheme"
@@ -163,9 +169,12 @@ Singleton {
         }
     }
 
-    function applyGapsOut(raw) {
+    function applyWindowMetrics(raw) {
+        const parts = String(raw || "").split("===SEP===");
+        const gapsRaw = (parts[0] || "").trim();
+        const borderRaw = (parts[1] || "").trim();
         try {
-            const obj = JSON.parse(raw);
+            const obj = JSON.parse(gapsRaw || "{}");
             const spec = typeof obj.css === "string" ? obj.css
                        : (typeof obj.custom === "string" ? obj.custom : "");
             let vals = [];
@@ -175,25 +184,31 @@ Singleton {
                 vals = [obj.int];
             }
             if (vals.length === 1) {
-                root.popupGapTop = vals[0];
-                root.popupGapRight = vals[0];
-                root.popupGapBottom = vals[0];
-                root.popupGapLeft = vals[0];
+                root.windowGapTop = vals[0];
+                root.windowGapRight = vals[0];
+                root.windowGapBottom = vals[0];
+                root.windowGapLeft = vals[0];
             } else if (vals.length === 2) {
-                root.popupGapTop = vals[0];
-                root.popupGapBottom = vals[0];
-                root.popupGapRight = vals[1];
-                root.popupGapLeft = vals[1];
+                root.windowGapTop = vals[0];
+                root.windowGapBottom = vals[0];
+                root.windowGapRight = vals[1];
+                root.windowGapLeft = vals[1];
             } else if (vals.length === 3) {
-                root.popupGapTop = vals[0];
-                root.popupGapRight = vals[1];
-                root.popupGapLeft = vals[1];
-                root.popupGapBottom = vals[2];
+                root.windowGapTop = vals[0];
+                root.windowGapRight = vals[1];
+                root.windowGapLeft = vals[1];
+                root.windowGapBottom = vals[2];
             } else if (vals.length >= 4) {
-                root.popupGapTop = vals[0];
-                root.popupGapRight = vals[1];
-                root.popupGapBottom = vals[2];
-                root.popupGapLeft = vals[3];
+                root.windowGapTop = vals[0];
+                root.windowGapRight = vals[1];
+                root.windowGapBottom = vals[2];
+                root.windowGapLeft = vals[3];
+            }
+        } catch (e) {}
+        try {
+            const bObj = JSON.parse(borderRaw || "{}");
+            if (typeof bObj.int === "number" && bObj.int >= 0) {
+                root.windowBorderSize = Math.round(bObj.int);
             }
         } catch (e) {}
     }
@@ -204,9 +219,14 @@ Singleton {
 
     Process {
         id: gapsProc
-        command: ["sh", "-c", "hyprctl getoption general:gaps_out -j 2>/dev/null || echo '{}'"]
+        command: [
+            "sh", "-c",
+            "hyprctl getoption general:gaps_out -j 2>/dev/null || echo '{}'; " +
+            "echo '===SEP==='; " +
+            "hyprctl getoption general:border_size -j 2>/dev/null || echo '{}'"
+        ]
         stdout: StdioCollector {
-            onStreamFinished: root.applyGapsOut(text)
+            onStreamFinished: root.applyWindowMetrics(text)
         }
     }
 
