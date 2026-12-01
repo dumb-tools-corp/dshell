@@ -292,7 +292,9 @@ Singleton {
         id: setProfileProc
         onExited: {
             root.refreshPowerProfile();
-            Notify.status("Power profile: " + root.powerProfileLabel);
+            if (!Config.nativeOsdEnabled) {
+                Notify.status("Power profile: " + root.powerProfileLabel);
+            }
         }
     }
 

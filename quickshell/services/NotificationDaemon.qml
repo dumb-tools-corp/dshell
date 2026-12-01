@@ -669,7 +669,7 @@ Scope {
         PanelWindow {
             screen: root.targetScreen
             anchors.bottom: true
-            margins.bottom: root.bottomMargin
+            margins.bottom: ShellState.osdVisible ? 110 : root.bottomMargin
             implicitWidth: Math.max(256, stack.implicitWidth)
             implicitHeight: stack.implicitHeight
             color: "transparent"

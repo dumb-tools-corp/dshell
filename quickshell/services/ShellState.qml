@@ -32,6 +32,9 @@ Singleton {
     // ---- Native XDG Portal File/Folder Picker active (lets overlay windows temporarily yield) ----
     property bool nativePickerActive: false
 
+    // ---- Native OSD Pill visibility (lets NotificationDaemon stack above it without overlap) ----
+    property bool osdVisible: false
+
     // ---- Reference to NotificationDaemon (wired by shell.qml) ----
     property var notificationDaemon: null
 

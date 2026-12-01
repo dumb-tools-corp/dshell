@@ -20,6 +20,8 @@ Scope {
 
     property bool armed: false
     property bool shown: false
+    onShownChanged: ShellState.osdVisible = shown
+    Component.onDestruction: ShellState.osdVisible = false
     property string osdIcon: "󰕾"
     property string osdLabel: ""
     property int osdPercent: -1       // -1 = status-only pill (no progress bar)
@@ -214,7 +216,7 @@ Scope {
             screen: root.targetScreen
             anchors { bottom: true }
             margins.bottom: 46
-            implicitWidth: Math.max(210, Math.min(340, pillRow.implicitWidth + 30))
+            implicitWidth: Math.max(210, Math.min(440, pillRow.implicitWidth + 32))
             implicitHeight: root.osdPercent >= 0 ? 52 : 40
             color: "transparent"
             exclusionMode: ExclusionMode.Ignore
