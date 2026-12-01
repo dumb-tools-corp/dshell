@@ -210,8 +210,7 @@ Row {
                 font.bold: true
                 color: wsBtn.isFocused ? root.fgColor : root.mutedColor
                 opacity: wsBtn.isFocused ? 1.0 : (wsBtn.isOccupied ? 0.85 : 0.42)
-                style: root.textHalo ? Text.Raised : Text.Normal
-                styleColor: root.haloColor
+                style: Text.Normal
 
                 Behavior on opacity { NumberAnimation { duration: 150 } }
                 Behavior on color { ColorAnimation { duration: 200 } }

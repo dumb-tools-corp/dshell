@@ -73,8 +73,7 @@ Rectangle {
         font.pixelSize: Theme.fontSize
         font.bold: true
         color: root.glyphColor
-        style: root.textHalo ? Text.Raised : Text.Normal
-        styleColor: root.haloColor
+        style: Text.Normal
         Behavior on color { ColorAnimation { duration: 200 } }
     }
 

@@ -244,12 +244,7 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                     readonly property bool useDarkInk: parent.showScrim ? !Theme.isDark : root.adaptiveLightBg
                     color: parent.smartOn ? (useDarkInk ? "#101016" : "#f8f8fc") : Theme.foreground
-                    style: parent.showScrim ? Text.Normal : Text.Raised
-                    styleColor: parent.smartOn
-                        ? (useDarkInk
-                            ? Qt.rgba(1, 1, 1, root.adaptiveBusyBg ? 0.90 : 0.74)
-                            : Qt.rgba(0, 0, 0, root.adaptiveBusyBg ? 0.94 : 0.82))
-                        : Qt.rgba(0, 0, 0, 0.55)
+                    style: Text.Normal
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeSmall
                     font.bold: true

@@ -165,8 +165,7 @@ Item {
                 font.family: Theme.fontFamily
                 font.pixelSize: Math.max(9, Theme.fontSizeSmall - 1)
                 font.bold: root.cpuPct >= 75
-                style: root.textHalo ? Text.Raised : Text.Normal
-                styleColor: root.haloColor
+                style: Text.Normal
             }
 
             Text {
@@ -175,8 +174,7 @@ Item {
                 color: root.ramPct >= 88 ? Theme.error : root.fgColor
                 font.family: Theme.fontFamily
                 font.pixelSize: Math.max(9, Theme.fontSizeSmall - 1)
-                style: root.textHalo ? Text.Raised : Text.Normal
-                styleColor: root.haloColor
+                style: Text.Normal
             }
 
             Text {
@@ -186,8 +184,7 @@ Item {
                 color: root.tempC >= 82 ? Theme.error : (root.tempC >= 70 ? Theme.warning : root.mutedColor)
                 font.family: Theme.fontFamily
                 font.pixelSize: Math.max(9, Theme.fontSizeSmall - 1)
-                style: root.textHalo ? Text.Raised : Text.Normal
-                styleColor: root.haloColor
+                style: Text.Normal
             }
         }
 

@@ -66,8 +66,7 @@ Rectangle {
             font.pixelSize: Theme.fontSize
             font.bold: true
             color: (root.activePlayer && root.activePlayer.isPlaying) ? root.fgColor : root.mutedColor
-            style: root.textHalo ? Text.Raised : Text.Normal
-            styleColor: root.haloColor
+            style: Text.Normal
             Behavior on color { ColorAnimation { duration: 200 } }
         }
 
@@ -89,8 +88,7 @@ Rectangle {
             font.bold: true
             font.italic: root.activePlayer && !root.activePlayer.isPlaying
             color: (root.activePlayer && root.activePlayer.isPlaying) ? root.fgColor : root.mutedColor
-            style: root.textHalo ? Text.Raised : Text.Normal
-            styleColor: root.haloColor
+            style: Text.Normal
             Behavior on color { ColorAnimation { duration: 200 } }
         }
     }

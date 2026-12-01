@@ -107,8 +107,7 @@ Rectangle {
         font.pixelSize: Theme.fontSize
         font.bold: true
         color: root.fgColor
-        style: root.textHalo ? Text.Raised : Text.Normal
-        styleColor: root.haloColor
+        style: Text.Normal
         Behavior on color { ColorAnimation { duration: 200 } }
     }
 

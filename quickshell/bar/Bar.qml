@@ -137,9 +137,7 @@ PanelWindow {
     }
 
     function modIsBusy(key) {
-        if (!barWindow.smartContrastActive || barWindow.effectiveBgAlpha >= 0.28) return false;
-        const e = barWindow.modEntry(key);
-        return !!(e && e.busy && !e.split);
+        return false;
     }
 
     function modFg(key) {

@@ -70,8 +70,7 @@ Rectangle {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSize
             color: root.isDnd ? Theme.warning : (root.unread > 0 ? Theme.primary : root.fgColor)
-            style: root.textHalo ? Text.Raised : Text.Normal
-            styleColor: root.haloColor
+            style: Text.Normal
             Behavior on color { ColorAnimation { duration: 160 } }
         }
 
@@ -83,8 +82,7 @@ Rectangle {
             font.pixelSize: Math.max(9, Theme.fontSizeSmall - 1)
             font.bold: true
             color: Theme.primary
-            style: root.textHalo ? Text.Raised : Text.Normal
-            styleColor: root.haloColor
+            style: Text.Normal
         }
     }
 

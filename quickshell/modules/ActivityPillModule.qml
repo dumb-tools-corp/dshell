@@ -138,8 +138,7 @@ Row {
                 font.family: Theme.fontFamily
                 font.pixelSize: Math.max(9, Theme.fontSizeSmall - 1)
                 font.bold: true
-                style: root.textHalo ? Text.Raised : Text.Normal
-                styleColor: root.haloColor
+                style: Text.Normal
             }
         }
 
