@@ -19,7 +19,7 @@ Singleton {
     readonly property int moduleWidth: 31
     readonly property int moduleRadius: 0
     readonly property int popupRadius: Config.cornerRadius
-    readonly property color popupBorderColor: "#ffffff"
+    readonly property color popupBorderColor: isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.14)
     readonly property int popupBorderWidth: 1
     // Synced with Hyprland general:gaps_out so popups align with tiled windows.
     property int popupGapTop: 11
