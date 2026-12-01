@@ -42,8 +42,8 @@ PanelWindow {
         top: true
         left: true
     }
-    margins.top: parentBar ? parentBar.margins.bottom + parentBar.height + 6
-                              : Theme.barMargin + Theme.barHeight + 6
+    margins.top: parentBar ? parentBar.margins.top + parentBar.height + Theme.popupGapTop
+                              : Theme.barMargin + Theme.barHeight + Theme.popupGapTop
     margins.left: 0
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
@@ -71,8 +71,14 @@ PanelWindow {
             x = px;
         else
             x = px + anchorItem.width / 2 - implicitWidth / 2;
-        const maxX = screenW - implicitWidth - 6;
-        margins.left = Math.round(Math.max(6, Math.min(maxX, x)));
+        const maxX = screenW - implicitWidth - Theme.popupGapRight;
+        margins.left = Math.round(Math.max(Theme.popupGapLeft, Math.min(maxX, x)));
+    }
+
+    Connections {
+        target: Theme
+        function onPopupGapLeftChanged() { if (root.visible) root.reposition(); }
+        function onPopupGapRightChanged() { if (root.visible) root.reposition(); }
     }
 
     onOpenChanged: {

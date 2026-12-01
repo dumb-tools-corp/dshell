@@ -19,6 +19,23 @@ Rectangle {
     readonly property int unread: notifications ? Number(notifications.unreadCount || 0) : 0
     readonly property bool isOpen: !!(notifications && notifications.centerOpen)
     readonly property bool isHovered: hoverHandler.hovered && (!parentBar || parentBar.pointerInsideBar)
+    readonly property string tooltipText: {
+        if (isDnd) return "Do Not Disturb: On\nRight-click to disable";
+        if (unread > 0) return unread + " unread notification" + (unread === 1 ? "" : "s");
+        return "Notifications · All caught up";
+    }
+
+    onIsHoveredChanged: {
+        if (!parentBar || !parentBar.showTooltip) return;
+        if (isHovered && !isOpen && parentBar.activePopup === "") {
+            parentBar.showTooltip(root, tooltipText);
+        } else {
+            parentBar.hideTooltip(root);
+        }
+    }
+    onTooltipTextChanged: {
+        if (isHovered && parentBar && parentBar.updateTooltip) parentBar.updateTooltip(root, tooltipText);
+    }
 
     width: (unread > 0 && !isDnd) ? Math.max(Theme.moduleWidth, bellRow.implicitWidth + 14) : Theme.moduleWidth
     height: Theme.barHeight

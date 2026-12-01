@@ -4,6 +4,7 @@ import ".."
 
 // Windows 11 / GNOME style quick-setting tile: filled with the accent colour when on.
 // The body toggles; the optional chevron on the right opens the detailed popup.
+// Keyboard-accessible via Tab/arrows, Enter/Space (toggle), and Right (detail submenu).
 Rectangle {
     id: root
 
@@ -15,16 +16,28 @@ Rectangle {
     signal clicked()
     signal detailClicked()
 
+    activeFocusOnTab: true
     Layout.fillWidth: true
     Layout.preferredWidth: 1            // equal column widths
     implicitHeight: 52
     radius: Config.cornerRadius
     color: active ? (bodyMouse.containsMouse ? Qt.lighter(Theme.primary, 1.1) : Theme.primary)
-                  : (bodyMouse.containsMouse ? Theme.alpha(Theme.foreground, 0.10) : Theme.surface_variant)
-    border.color: active ? "transparent" : Theme.outline_variant
-    border.width: 1
+                  : ((bodyMouse.containsMouse || activeFocus) ? Theme.alpha(Theme.foreground, 0.10) : Theme.surface_variant)
+    border.color: activeFocus ? (active ? Theme.foreground : Theme.primary)
+                : (active ? "transparent" : Theme.outline_variant)
+    border.width: activeFocus ? 2 : 1
 
     Behavior on color { ColorAnimation { duration: 100 } }
+
+    Keys.onReturnPressed: (ev) => { ev.accepted = true; root.clicked(); }
+    Keys.onEnterPressed: (ev) => { ev.accepted = true; root.clicked(); }
+    Keys.onSpacePressed: (ev) => { ev.accepted = true; root.clicked(); }
+    Keys.onRightPressed: (ev) => {
+        if (root.hasDetail && (ev.modifiers & Qt.ControlModifier)) {
+            ev.accepted = true;
+            root.detailClicked();
+        }
+    }
 
     MouseArea {
         id: bodyMouse

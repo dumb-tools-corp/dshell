@@ -570,14 +570,20 @@ Scope {
             id: centerWin
             property bool _animShown: false
             property bool _closing: false
+            property int selectedIndex: -1
             readonly property bool open: root.centerOpen
+
+            function clampSelection() {
+                if (historyModel.count === 0) selectedIndex = -1;
+                else if (selectedIndex >= historyModel.count) selectedIndex = historyModel.count - 1;
+            }
 
             visible: open || _closing
             screen: root.targetScreen
             anchors.top: true
             anchors.right: true
-            margins.top: Theme.barHeight + Theme.barMargin + 6
-            margins.right: 8
+            margins.top: Theme.barHeight + Theme.barMargin + Theme.popupGapTop
+            margins.right: Theme.popupGapRight
             implicitWidth: 364
             implicitHeight: Math.min(620, Math.max(220, centerCol.implicitHeight + 28))
             color: "transparent"
@@ -595,18 +601,70 @@ Scope {
             }
 
             Component.onCompleted: {
-                if (open) Qt.callLater(() => { if (centerWin.open) centerWin._animShown = true; });
+                if (open) {
+                    centerWin.selectedIndex = historyModel.count > 0 ? 0 : -1;
+                    Qt.callLater(() => {
+                        if (centerWin.open) {
+                            centerWin._animShown = true;
+                            centerKeyScope.forceActiveFocus();
+                        }
+                    });
+                }
             }
 
             onOpenChanged: {
                 if (open) {
                     centerCloseTimer.stop();
                     _closing = false;
-                    Qt.callLater(() => { if (centerWin.open) centerWin._animShown = true; });
+                    centerWin.selectedIndex = historyModel.count > 0 ? 0 : -1;
+                    Qt.callLater(() => {
+                        if (centerWin.open) {
+                            centerWin._animShown = true;
+                            centerKeyScope.forceActiveFocus();
+                        }
+                    });
                 } else {
                     _animShown = false;
                     _closing = true;
                     centerCloseTimer.restart();
+                }
+            }
+
+            Connections {
+                target: historyModel
+                function onCountChanged() { centerWin.clampSelection(); }
+            }
+
+            Item {
+                id: centerKeyScope
+                focus: true
+                Keys.onPressed: (ev) => {
+                    if (ev.key === Qt.Key_Down || ev.key === Qt.Key_J) {
+                        if (historyModel.count > 0) {
+                            centerWin.selectedIndex = (centerWin.selectedIndex + 1) % historyModel.count;
+                            historyList.positionViewAtIndex(centerWin.selectedIndex, ListView.Contain);
+                        }
+                        ev.accepted = true;
+                    } else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_K) {
+                        if (historyModel.count > 0) {
+                            centerWin.selectedIndex = centerWin.selectedIndex <= 0 ? (historyModel.count - 1) : (centerWin.selectedIndex - 1);
+                            historyList.positionViewAtIndex(centerWin.selectedIndex, ListView.Contain);
+                        }
+                        ev.accepted = true;
+                    } else if (ev.key === Qt.Key_Delete || ev.key === Qt.Key_Backspace
+                               || (ev.key === Qt.Key_D && !(ev.modifiers & Qt.ShiftModifier))) {
+                        if (centerWin.selectedIndex >= 0 && centerWin.selectedIndex < historyModel.count) {
+                            root.removeHistory(historyModel.get(centerWin.selectedIndex).hid);
+                            centerWin.clampSelection();
+                        }
+                        ev.accepted = true;
+                    } else if (ev.key === Qt.Key_M || (ev.key === Qt.Key_D && (ev.modifiers & Qt.ShiftModifier))) {
+                        root.dnd = !root.dnd;
+                        ev.accepted = true;
+                    } else if (ev.key === Qt.Key_C && (ev.modifiers & Qt.ShiftModifier)) {
+                        root.clearHistory();
+                        ev.accepted = true;
+                    }
                 }
             }
 
@@ -746,6 +804,7 @@ Scope {
 
                     // History list
                     ListView {
+                        id: historyList
                         visible: historyModel.count > 0
                         width: parent.width
                         height: Math.min(480, contentHeight)
@@ -756,6 +815,7 @@ Scope {
 
                         delegate: Rectangle {
                             id: hCard
+                            required property int index
                             required property int hid
                             required property string appName
                             required property string summary
@@ -763,14 +823,15 @@ Scope {
                             required property string glyph
                             required property int urgency
                             required property double ts
+                            readonly property bool isSelected: centerWin.selectedIndex === index
 
                             width: ListView.view.width
                             implicitHeight: hBodyCol.implicitHeight + 16
                             height: implicitHeight
                             radius: Config.cornerRadius
-                            color: Theme.alpha(Theme.surface_variant, 0.62)
-                            border.width: 1
-                            border.color: hCard.urgency === 2 ? Theme.alpha(Theme.error, 0.65) : Theme.outline_variant
+                            color: isSelected ? Theme.surface_variant : Theme.alpha(Theme.surface_variant, 0.62)
+                            border.width: isSelected ? 2 : 1
+                            border.color: isSelected ? Theme.primary : (hCard.urgency === 2 ? Theme.alpha(Theme.error, 0.65) : Theme.outline_variant)
 
                             Rectangle {
                                 width: 3; height: parent.height; radius: Config.cornerRadius

@@ -48,6 +48,55 @@ PanelWindow {
     property var trayAnchor: null
     readonly property bool pointerInsideBar: hoverSensor.hovered
 
+    // ---- Shared lightweight bar hover tooltip host ----
+    property var tooltipAnchor: null
+    property string tooltipText: ""
+    property bool tooltipVisible: false
+
+    Timer {
+        id: tooltipDelay
+        interval: 320
+        repeat: false
+        onTriggered: {
+            if (barWindow.tooltipAnchor && barWindow.tooltipText.length > 0
+                    && barWindow.activePopup === "" && barWindow.pointerInsideBar) {
+                barWindow.tooltipVisible = true;
+            }
+        }
+    }
+
+    function showTooltip(anchor, text) {
+        if (!anchor || !text || barWindow.activePopup !== "") {
+            hideTooltip(anchor);
+            return;
+        }
+        const alreadyShowing = barWindow.tooltipVisible;
+        barWindow.tooltipAnchor = anchor;
+        barWindow.tooltipText = String(text);
+        if (alreadyShowing) {
+            tooltipDelay.stop();
+            barWindow.tooltipVisible = true;
+        } else {
+            tooltipDelay.restart();
+        }
+    }
+
+    function updateTooltip(anchor, text) {
+        if (barWindow.tooltipAnchor === anchor) {
+            barWindow.tooltipText = String(text || "");
+            if (barWindow.tooltipText.length === 0) barWindow.tooltipVisible = false;
+        }
+    }
+
+    function hideTooltip(anchor) {
+        if (anchor && barWindow.tooltipAnchor && barWindow.tooltipAnchor !== anchor) return;
+        tooltipDelay.stop();
+        barWindow.tooltipVisible = false;
+        barWindow.tooltipAnchor = null;
+    }
+
+    onPointerInsideBarChanged: if (!pointerInsideBar) hideTooltip(null)
+
     // Auto-hide keeps a tiny hover target at the top edge so the bar can
     // always be revealed without reserving the full bar height.
     property bool barShown: !Config.autoHideBar
@@ -250,6 +299,7 @@ PanelWindow {
     }
 
     onActivePopupChanged: {
+        if (activePopup !== "") hideTooltip(null);
         const prev = _prevActivePopup;
         _prevActivePopup = activePopup;
         if (prev !== "" && prev !== activePopup && prev !== "battery" && prev !== "settings") {
@@ -587,5 +637,52 @@ PanelWindow {
         parentBar: barWindow
         anchorItem: settingsCornerHotspot
         open: barWindow.activePopup === "settings"
+    }
+
+    // Shared bar icon hover tooltip (lazy-loaded, non-interactive click-through overlay)
+    LazyLoader {
+        active: barWindow.tooltipVisible && barWindow.tooltipAnchor !== null && barWindow.tooltipText.length > 0
+
+        PanelWindow {
+            id: tooltipWin
+            screen: barWindow.screen
+            anchors { top: true; left: true }
+            margins.top: barWindow.margins.top + barWindow.height + Theme.popupGapTop
+            margins.left: {
+                if (!barWindow.tooltipAnchor) return Theme.popupGapLeft;
+                const p = barWindow.tooltipAnchor.mapToItem(null, 0, 0);
+                const screenW = barWindow.width + barWindow.margins.left + barWindow.margins.right;
+                const desired = p.x + barWindow.margins.left + barWindow.tooltipAnchor.width / 2 - implicitWidth / 2;
+                return Math.round(Math.max(Theme.popupGapLeft, Math.min(screenW - implicitWidth - Theme.popupGapRight, desired)));
+            }
+            implicitWidth: Math.min(300, Math.ceil(tipText.implicitWidth) + 20)
+            implicitHeight: Math.ceil(tipText.implicitHeight) + 14
+            color: "transparent"
+            exclusionMode: ExclusionMode.Ignore
+            WlrLayershell.layer: WlrLayer.Overlay
+            WlrLayershell.namespace: "quickshell-tooltip"
+            WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+            mask: Region {}
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Theme.popupRadius
+                color: Theme.alpha(Theme.surface, 0.96)
+                border.width: 1
+                border.color: Theme.outline_variant
+
+                Text {
+                    id: tipText
+                    anchors.centerIn: parent
+                    width: Math.min(280, implicitWidth)
+                    text: barWindow.tooltipText
+                    wrapMode: Text.WordWrap
+                    lineHeight: 1.25
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.foreground
+                }
+            }
+        }
     }
 }

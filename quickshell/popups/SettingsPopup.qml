@@ -2,12 +2,13 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.Mpris
 import ".."
 import "./panels"
 
 // Unified top-right Control Center composing the exact same shared domain panels
-// (BatteryPanel, WifiPanel, BluetoothPanel, AudioPanel, GeneralSettingsPanel)
-// used by the direct bar popups — zero duplicated UI or hardware state.
+// (BatteryPanel, WifiPanel, BluetoothPanel, AudioPanel, DisplayPanel, GeneralSettingsPanel)
+// used by the direct bar popups — lazy-loaded on demand so idle RSS stays low.
 PopupBase {
     id: root
 
@@ -25,7 +26,7 @@ PopupBase {
         NumberAnimation { duration: 170; easing.type: Easing.OutCubic }
     }
 
-    // Active view: "main" | "general" | "wifi" | "bluetooth" | "battery" | "audio"
+    // Active view: "main" | "general" | "wifi" | "bluetooth" | "battery" | "audio" | "display"
     property string activeView: "main"
     property string confirmPowerAction: ""
     property var usbDrives: []
@@ -33,14 +34,29 @@ PopupBase {
     readonly property var notifDaemon: parentBar ? parentBar.notifications : null
     readonly property bool dndOn: notifDaemon ? notifDaemon.dnd : false
 
+    // Active MPRIS player for the compact Now-Playing card
+    readonly property var activePlayer: {
+        const list = (Mpris.players && Mpris.players.values) ? Mpris.players.values : [];
+        if (list.length === 0) return null;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].isPlaying && list[i].trackTitle) return list[i];
+        }
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].trackTitle) return list[i];
+        }
+        return null;
+    }
+    readonly property bool hasMedia: !!activePlayer && String(activePlayer.trackTitle || "").length > 0
+
     escapeCloses: root.activeView === "main"
 
     readonly property int activeColHeight: {
-        if (activeView === "general") return generalPanel.implicitHeight;
-        if (activeView === "wifi") return wifiPanel.implicitHeight;
-        if (activeView === "bluetooth") return btPanel.implicitHeight;
-        if (activeView === "battery") return batteryPanel.implicitHeight;
-        if (activeView === "audio") return audioPanel.implicitHeight;
+        if (activeView === "general") return generalLoader.item ? generalLoader.item.implicitHeight : 280;
+        if (activeView === "wifi") return wifiLoader.item ? wifiLoader.item.implicitHeight : 280;
+        if (activeView === "bluetooth") return btLoader.item ? btLoader.item.implicitHeight : 280;
+        if (activeView === "battery") return batteryLoader.item ? batteryLoader.item.implicitHeight : 320;
+        if (activeView === "audio") return audioLoader.item ? audioLoader.item.implicitHeight : 280;
+        if (activeView === "display") return displayLoader.item ? displayLoader.item.implicitHeight : 280;
         return mainCol.implicitHeight;
     }
 
@@ -48,6 +64,9 @@ PopupBase {
         root.confirmPowerAction = "";
         root.activeView = name;
         viewScroll.contentY = 0;
+        if (name === "main" && root.open) {
+            Qt.callLater(() => { if (root.open && root.activeView === "main") tileNetwork.forceActiveFocus(); });
+        }
     }
 
     function triggerPowerAction(action) {
@@ -130,12 +149,19 @@ PopupBase {
         sequence: "Escape"
         enabled: root.visible && !root.escapeCloses
         onActivated: {
-            if (root.activeView === "wifi" && wifiPanel.hasPrompt) {
-                wifiPanel.cancelPrompt();
+            if (root.activeView === "wifi" && wifiLoader.item && wifiLoader.item.hasPrompt) {
+                wifiLoader.item.cancelPrompt();
             } else {
                 root.openView("main");
             }
         }
+    }
+
+    Shortcut {
+        sequence: "Backspace"
+        enabled: root.visible && root.activeView !== "main"
+                 && !(root.activeView === "wifi" && wifiLoader.item && wifiLoader.item.hasPrompt)
+        onActivated: root.openView("main")
     }
 
     Component.onCompleted: Brightness.refresh()
@@ -148,7 +174,10 @@ PopupBase {
             Caffeine.refresh();
             Battery.refreshPowerProfile();
             Brightness.refresh();
+            Display.refresh();
+            WifiState.refreshDetails();
             if (!usbScanProc.running) usbScanProc.running = true;
+            Qt.callLater(() => { if (root.open && root.activeView === "main") tileNetwork.forceActiveFocus(); });
         }
     }
 
@@ -186,12 +215,18 @@ PopupBase {
                     spacing: 6
 
                     Rectangle {
+                        id: batPill
+                        activeFocusOnTab: true
                         Layout.fillWidth: true
                         height: 30
                         radius: Config.cornerRadius
-                        color: batPillMouse.containsMouse ? Theme.surface_variant : "transparent"
-                        border.width: 1
-                        border.color: Theme.outline_variant
+                        color: (batPillMouse.containsMouse || activeFocus) ? Theme.surface_variant : "transparent"
+                        border.width: activeFocus ? 2 : 1
+                        border.color: activeFocus ? Theme.primary : Theme.outline_variant
+
+                        Keys.onReturnPressed: root.openView("battery")
+                        Keys.onSpacePressed: root.openView("battery")
+                        KeyNavigation.down: tileNetwork
 
                         RowLayout {
                             anchors.fill: parent
@@ -226,15 +261,20 @@ PopupBase {
                             required property var modelData
                             readonly property bool armed: root.confirmPowerAction === modelData.id
 
+                            activeFocusOnTab: true
                             width: 30
                             height: 30
                             radius: Config.cornerRadius
                             color: armed ? Theme.error
-                                 : (pMouse.containsMouse
+                                 : ((pMouse.containsMouse || activeFocus)
                                     ? (modelData.danger ? Theme.alpha(Theme.error, 0.22) : Theme.surface_variant)
                                     : "transparent")
-                            border.width: 1
-                            border.color: armed ? Theme.error : Theme.outline_variant
+                            border.width: activeFocus ? 2 : 1
+                            border.color: armed ? Theme.error : (activeFocus ? Theme.primary : Theme.outline_variant)
+
+                            Keys.onReturnPressed: root.triggerPowerAction(pBtn.modelData.id)
+                            Keys.onSpacePressed: root.triggerPowerAction(pBtn.modelData.id)
+                            KeyNavigation.down: tileBt
 
                             Text {
                                 anchors.centerIn: parent
@@ -278,7 +318,7 @@ PopupBase {
                     }
                 }
 
-                // Quick Settings Tiles (2x4) — body toggles or opens shared inline panel
+                // Quick Settings Tiles (2x5) with full keyboard arrow & Tab navigation
                 GridLayout {
                     Layout.fillWidth: true
                     columns: 2
@@ -286,16 +326,29 @@ PopupBase {
                     rowSpacing: 8
 
                     QuickTile {
-                        glyph: WifiState.wifiOn ? "󰤨" : "󰤭"
-                        title: "Wi-Fi"
-                        subtitle: WifiState.wifiOn ? (WifiState.ssid || "On") : "Off"
-                        active: WifiState.wifiOn
+                        id: tileNetwork
+                        glyph: WifiState.networkIcon
+                        title: WifiState.wiredConnected && !WifiState.isConnected ? "Ethernet" : (WifiState.wiredConnected ? "Network" : "Wi-Fi")
+                        subtitle: {
+                            if (WifiState.wiredConnected) {
+                                const w = WifiState.wiredIp || WifiState.wiredConnection || "Wired";
+                                return WifiState.anyVpnActive ? (w + " · VPN") : w;
+                            }
+                            if (!WifiState.wifiOn) return "Off";
+                            const s = WifiState.ssid || "On";
+                            return WifiState.anyVpnActive ? (s + " · VPN") : s;
+                        }
+                        active: WifiState.hasInternet || WifiState.wifiOn
                         hasDetail: true
                         onClicked: root.openView("wifi")
                         onDetailClicked: root.openView("wifi")
+                        KeyNavigation.up: batPill
+                        KeyNavigation.right: tileBt
+                        KeyNavigation.down: tileDnd
                     }
 
                     QuickTile {
+                        id: tileBt
                         glyph: BluetoothPower.enabled ? "󰂯" : "󰂲"
                         title: "Bluetooth"
                         subtitle: BluetoothPower.subtitle
@@ -303,9 +356,13 @@ PopupBase {
                         hasDetail: true
                         onClicked: root.openView("bluetooth")
                         onDetailClicked: root.openView("bluetooth")
+                        KeyNavigation.up: batPill
+                        KeyNavigation.left: tileNetwork
+                        KeyNavigation.down: tileNightLight
                     }
 
                     QuickTile {
+                        id: tileDnd
                         glyph: root.dndOn ? "󰂛" : "󰂚"
                         title: "Do Not Disturb"
                         subtitle: root.dndOn ? "Silenced" : (root.notifDaemon && root.notifDaemon.history.count > 0 ? (root.notifDaemon.history.count + " saved") : "Off")
@@ -323,33 +380,49 @@ PopupBase {
                             root.dismiss();
                             if (root.notifDaemon) root.notifDaemon.openCenter();
                         }
+                        KeyNavigation.up: tileNetwork
+                        KeyNavigation.right: tileNightLight
+                        KeyNavigation.down: tileCaffeine
                     }
 
                     QuickTile {
+                        id: tileNightLight
                         glyph: NightLight.enabled ? "󰖔" : "󰖨"
                         title: "Night Light"
                         subtitle: NightLight.enabled ? NightLight.temp : "Off"
                         active: NightLight.enabled
                         onClicked: NightLight.toggle()
+                        KeyNavigation.up: tileBt
+                        KeyNavigation.left: tileDnd
+                        KeyNavigation.down: tileTheme
                     }
 
                     QuickTile {
+                        id: tileCaffeine
                         glyph: Caffeine.active ? "󰅶" : "󰛊"
                         title: "Caffeine"
                         subtitle: Caffeine.active ? "Keep awake" : "Off"
                         active: Caffeine.active
                         onClicked: Caffeine.toggle()
+                        KeyNavigation.up: tileDnd
+                        KeyNavigation.right: tileTheme
+                        KeyNavigation.down: tilePower
                     }
 
                     QuickTile {
+                        id: tileTheme
                         glyph: Theme.isDark ? "󰖔" : "󰖙"
                         title: Theme.isDark ? "Dark Mode" : "Light Mode"
                         subtitle: "Switch theme"
                         active: !Theme.isDark
                         onClicked: Theme.toggleMode()
+                        KeyNavigation.up: tileNightLight
+                        KeyNavigation.left: tileCaffeine
+                        KeyNavigation.down: tileDisplay
                     }
 
                     QuickTile {
+                        id: tilePower
                         glyph: Battery.powerProfileGlyph
                         title: "Power Mode"
                         subtitle: Battery.powerProfileLabel
@@ -357,9 +430,40 @@ PopupBase {
                         hasDetail: true
                         onClicked: root.openView("battery")
                         onDetailClicked: root.openView("battery")
+                        KeyNavigation.up: tileCaffeine
+                        KeyNavigation.right: tileDisplay
+                        KeyNavigation.down: tileFocus
                     }
 
                     QuickTile {
+                        id: tileDisplay
+                        glyph: Display.count >= 2 ? "󰍺" : "󰍹"
+                        title: "Displays"
+                        subtitle: Display.primarySummary
+                        active: Display.count >= 2
+                        hasDetail: true
+                        onClicked: root.openView("display")
+                        onDetailClicked: root.openView("display")
+                        KeyNavigation.up: tileTheme
+                        KeyNavigation.left: tilePower
+                        KeyNavigation.down: tileGeneral
+                    }
+
+                    QuickTile {
+                        id: tileFocus
+                        readonly property bool inMode: FocusModes.activeMode.length > 0
+                        glyph: inMode ? FocusModes.getMeta(FocusModes.activeMode).icon : "󰔟"
+                        title: inMode ? (FocusModes.getMeta(FocusModes.activeMode).label + " Mode") : "Focus Mode"
+                        subtitle: inMode ? "Click to exit" : "DND · Auto-hide"
+                        active: inMode
+                        onClicked: FocusModes.toggleMode(inMode ? FocusModes.activeMode : "focus")
+                        KeyNavigation.up: tilePower
+                        KeyNavigation.right: tileGeneral
+                        KeyNavigation.down: outputSlider
+                    }
+
+                    QuickTile {
+                        id: tileGeneral
                         glyph: "󰒓"
                         title: "General"
                         subtitle: "Bar & settings"
@@ -367,12 +471,114 @@ PopupBase {
                         hasDetail: true
                         onClicked: root.openView("general")
                         onDetailClicked: root.openView("general")
+                        KeyNavigation.up: tileDisplay
+                        KeyNavigation.left: tileFocus
+                        KeyNavigation.down: outputSlider
+                    }
+                }
+
+                // Compact Now Playing card (auto-hides when no media player is active)
+                Rectangle {
+                    id: mediaCard
+                    visible: root.hasMedia
+                    Layout.fillWidth: true
+                    implicitHeight: 54
+                    radius: Config.cornerRadius
+                    color: Theme.surface_variant
+                    border.width: 1
+                    border.color: Theme.outline_variant
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.margins: 7
+                        spacing: 10
+
+                        // Album art / fallback music badge
+                        Rectangle {
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            radius: Config.cornerRadius
+                            color: Theme.surface
+                            border.width: 1
+                            border.color: Theme.outline_variant
+                            clip: true
+
+                            Image {
+                                id: artImg
+                                anchors.fill: parent
+                                source: (root.activePlayer && root.activePlayer.trackArtUrl) ? root.activePlayer.trackArtUrl : ""
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                visible: status === Image.Ready
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                visible: artImg.status !== Image.Ready
+                                text: "󰎈"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 16
+                                color: Theme.primary
+                            }
+                        }
+
+                        // Track title & artist
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.activePlayer ? String(root.activePlayer.trackTitle || "") : ""
+                                elide: Text.ElideRight
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.fontSizeSmall
+                                font.bold: true
+                                color: Theme.foreground
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: {
+                                    if (!root.activePlayer) return "";
+                                    const artist = String(root.activePlayer.trackArtist || "").trim();
+                                    const identity = String(root.activePlayer.identity || "").trim();
+                                    return artist.length > 0 ? artist : identity;
+                                }
+                                elide: Text.ElideRight
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                color: Theme.on_surface_variant
+                            }
+                        }
+
+                        // Playback controls
+                        Row {
+                            spacing: 2
+
+                            IconButton {
+                                implicitWidth: 26; implicitHeight: 26
+                                glyph: "󰒮"
+                                onClicked: if (root.activePlayer && root.activePlayer.canGoPrevious) root.activePlayer.previous()
+                            }
+                            IconButton {
+                                implicitWidth: 28; implicitHeight: 28
+                                active: !!(root.activePlayer && root.activePlayer.isPlaying)
+                                glyph: (root.activePlayer && root.activePlayer.isPlaying) ? "󰏤" : "󰐊"
+                                onClicked: if (root.activePlayer && root.activePlayer.canTogglePlaying) root.activePlayer.togglePlaying()
+                            }
+                            IconButton {
+                                implicitWidth: 26; implicitHeight: 26
+                                glyph: "󰒭"
+                                onClicked: if (root.activePlayer && root.activePlayer.canGoNext) root.activePlayer.next()
+                            }
+                        }
                     }
                 }
 
                 Divider {}
 
-                // Quick Sliders: Output Volume (+ Audio detail chevron), Microphone, Brightness
+                // Quick Sliders: Output Volume (+ Audio detail), Microphone, Brightness (+ Display detail)
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 8
@@ -382,11 +588,14 @@ PopupBase {
                         spacing: 4
 
                         QsSlider {
+                            id: outputSlider
                             glyph: Audio.volumeIcon
                             value: Audio.sinkVolume
                             muted: Audio.sinkMuted
                             onGlyphClicked: Audio.toggleNodeMute(Audio.sink)
                             onMoved: (v) => Audio.setNodeVolume(Audio.sink, v)
+                            KeyNavigation.up: tileFocus
+                            KeyNavigation.down: micSlider.visible ? micSlider : (brightnessSlider.visible ? brightnessSlider : batPill)
                         }
 
                         Rectangle {
@@ -412,20 +621,52 @@ PopupBase {
                     }
 
                     QsSlider {
+                        id: micSlider
                         visible: !!Audio.source
                         glyph: Audio.micIcon
                         value: Audio.sourceVolume
                         muted: Audio.sourceMuted
                         onGlyphClicked: Audio.toggleNodeMute(Audio.source)
                         onMoved: (v) => Audio.setNodeVolume(Audio.source, v)
+                        KeyNavigation.up: outputSlider
+                        KeyNavigation.down: brightnessSlider.visible ? brightnessSlider : batPill
                     }
 
-                    QsSlider {
+                    RowLayout {
                         visible: Brightness.available
-                        glyph: Brightness.percent <= 30 ? "󰃞" : (Brightness.percent <= 70 ? "󰃟" : "󰃠")
-                        value: Brightness.percent / 100.0
-                        onGlyphClicked: Brightness.set(Brightness.percent <= 25 ? 80 : 25)
-                        onMoved: (v) => Brightness.set(Math.max(1, Math.round(v * 100)))
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        QsSlider {
+                            id: brightnessSlider
+                            glyph: Brightness.percent <= 30 ? "󰃞" : (Brightness.percent <= 70 ? "󰃟" : "󰃠")
+                            value: Brightness.percent / 100.0
+                            onGlyphClicked: Brightness.set(Brightness.percent <= 25 ? 80 : 25)
+                            onMoved: (v) => Brightness.set(Math.max(1, Math.round(v * 100)))
+                            KeyNavigation.up: micSlider.visible ? micSlider : outputSlider
+                            KeyNavigation.down: batPill
+                        }
+
+                        Rectangle {
+                            width: 24
+                            height: 30
+                            radius: Config.cornerRadius
+                            color: dispDetailMouse.containsMouse ? Theme.surface_variant : "transparent"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰅂"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 13
+                                color: Theme.on_surface_variant
+                            }
+                            MouseArea {
+                                id: dispDetailMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.openView("display")
+                            }
+                        }
                     }
                 }
 
@@ -484,60 +725,83 @@ PopupBase {
             }
 
             // ================================================================
-            // REUSED SHARED SUBMENU PANELS (100% identical to direct bar popups)
+            // LAZY-LOADED SHARED SUBMENU PANELS (mounted only while active)
             // ================================================================
-            GeneralSettingsPanel {
-                id: generalPanel
+            Loader {
+                id: generalLoader
                 width: viewScroll.width
-                visible: root.activeView === "general"
-                opacity: visible ? 1.0 : 0.0
-                Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                showBack: true
-                onBackClicked: root.openView("main")
+                active: root.open && root.activeView === "general"
+                visible: active
+                sourceComponent: GeneralSettingsPanel {
+                    width: generalLoader.width
+                    showBack: true
+                    onBackClicked: root.openView("main")
+                }
             }
 
-            WifiPanel {
-                id: wifiPanel
+            Loader {
+                id: wifiLoader
                 width: viewScroll.width
-                visible: root.activeView === "wifi"
-                opacity: visible ? 1.0 : 0.0
-                Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                showBack: true
                 active: root.open && root.activeView === "wifi"
-                onBackClicked: root.openView("main")
+                visible: active
+                sourceComponent: WifiPanel {
+                    width: wifiLoader.width
+                    showBack: true
+                    active: root.open && root.activeView === "wifi"
+                    onBackClicked: root.openView("main")
+                }
             }
 
-            BluetoothPanel {
-                id: btPanel
+            Loader {
+                id: btLoader
                 width: viewScroll.width
-                visible: root.activeView === "bluetooth"
-                opacity: visible ? 1.0 : 0.0
-                Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                showBack: true
                 active: root.open && root.activeView === "bluetooth"
-                onBackClicked: root.openView("main")
+                visible: active
+                sourceComponent: BluetoothPanel {
+                    width: btLoader.width
+                    showBack: true
+                    active: root.open && root.activeView === "bluetooth"
+                    onBackClicked: root.openView("main")
+                }
             }
 
-            BatteryPanel {
-                id: batteryPanel
+            Loader {
+                id: batteryLoader
                 width: viewScroll.width
-                visible: root.activeView === "battery"
-                opacity: visible ? 1.0 : 0.0
-                Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                showBack: true
                 active: root.open && root.activeView === "battery"
-                onBackClicked: root.openView("main")
+                visible: active
+                sourceComponent: BatteryPanel {
+                    width: batteryLoader.width
+                    showBack: true
+                    active: root.open && root.activeView === "battery"
+                    onBackClicked: root.openView("main")
+                }
             }
 
-            AudioPanel {
-                id: audioPanel
+            Loader {
+                id: audioLoader
                 width: viewScroll.width
-                visible: root.activeView === "audio"
-                opacity: visible ? 1.0 : 0.0
-                Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                showBack: true
-                onBackClicked: root.openView("main")
-                onRequestDismiss: root.dismiss()
+                active: root.open && root.activeView === "audio"
+                visible: active
+                sourceComponent: AudioPanel {
+                    width: audioLoader.width
+                    showBack: true
+                    onBackClicked: root.openView("main")
+                    onRequestDismiss: root.dismiss()
+                }
+            }
+
+            Loader {
+                id: displayLoader
+                width: viewScroll.width
+                active: root.open && root.activeView === "display"
+                visible: active
+                sourceComponent: DisplayPanel {
+                    width: displayLoader.width
+                    showBack: true
+                    active: root.open && root.activeView === "display"
+                    onBackClicked: root.openView("main")
+                }
             }
         }
     }

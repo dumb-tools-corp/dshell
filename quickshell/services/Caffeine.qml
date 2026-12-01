@@ -9,10 +9,25 @@ Singleton {
     id: root
 
     readonly property string flagPath: "/tmp/caffeine_on"
+    readonly property string scriptPath: Quickshell.env("HOME") + "/.config/hypr/scripts/caffeine.sh"
     property bool active: false
 
     function toggle() {
-        if (!toggleProc.running) toggleProc.running = true;
+        if (!toggleProc.running) {
+            toggleProc.command = [root.scriptPath, "toggle"];
+            toggleProc.running = true;
+        }
+    }
+
+    function setEnabled(wantOn) {
+        const target = !!wantOn;
+        if (target === root.active) return;
+        fallbackTimer.wantOn = target;
+        if (!toggleProc.running) {
+            toggleProc.command = [root.scriptPath, target ? "on" : "off"];
+            toggleProc.running = true;
+        }
+        fallbackTimer.restart();
     }
 
     function refresh() {
@@ -29,9 +44,20 @@ Singleton {
         onLoadFailed: root.active = false
     }
 
+    Timer {
+        id: fallbackTimer
+        property bool wantOn: false
+        interval: 450
+        repeat: false
+        onTriggered: {
+            flag.reload();
+            if (root.active !== wantOn) root.toggle();
+        }
+    }
+
     Process {
         id: toggleProc
-        command: [Quickshell.env("HOME") + "/.config/hypr/scripts/caffeine.sh", "toggle"]
+        command: [root.scriptPath, "toggle"]
         onExited: flag.reload()
     }
 }

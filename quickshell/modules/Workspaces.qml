@@ -25,6 +25,28 @@ Row {
     property bool previewPopupHovered: false
     property var previewClients: []
     property var allClients: []
+    readonly property bool previewOpen: root.previewWsId > 0 && root.previewClients.length > 0 && root.parentBar !== null && root.parentBar.activePopup === ""
+    property bool previewWindowLoaded: false
+
+    // Keep PanelWindow alive briefly after unmounting ScreencopyView thumbnails so Qt's
+    // render loop frees WlDmaBufferQSGTexture with a current OpenGL context.
+    Timer {
+        id: previewTeardownTimer
+        interval: 80
+        repeat: false
+        onTriggered: {
+            if (!root.previewOpen) root.previewWindowLoaded = false;
+        }
+    }
+
+    onPreviewOpenChanged: {
+        if (root.previewOpen) {
+            previewTeardownTimer.stop();
+            root.previewWindowLoaded = true;
+        } else if (root.previewWindowLoaded) {
+            previewTeardownTimer.restart();
+        }
+    }
 
     function normAddr(a) {
         return String(a || "").trim().replace(/^0x/i, "").toLowerCase();
@@ -213,19 +235,19 @@ Row {
 
     // Live Workspace Hover Preview Popup (only materialized when hovering an occupied workspace)
     LazyLoader {
-        active: root.previewWsId > 0 && root.previewClients.length > 0 && root.parentBar !== null && root.parentBar.activePopup === ""
+        active: root.previewWindowLoaded
 
         PanelWindow {
             id: previewWin
             screen: root.parentBar ? root.parentBar.screen : null
             anchors { top: true; left: true }
-            margins.top: (root.parentBar ? (root.parentBar.margins.top + root.parentBar.height) : (Theme.barMargin + Theme.barHeight)) + 6
+            margins.top: (root.parentBar ? (root.parentBar.margins.top + root.parentBar.height) : (Theme.barMargin + Theme.barHeight)) + Theme.popupGapTop
             margins.left: {
-                if (!root.previewAnchor || !root.parentBar) return 8;
+                if (!root.previewAnchor || !root.parentBar) return Theme.popupGapLeft;
                 const p = root.previewAnchor.mapToItem(null, 0, 0);
                 const screenW = root.parentBar.width + root.parentBar.margins.left + root.parentBar.margins.right;
                 const desired = p.x + root.parentBar.margins.left + root.previewAnchor.width / 2 - implicitWidth / 2;
-                return Math.round(Math.max(8, Math.min(screenW - implicitWidth - 8, desired)));
+                return Math.round(Math.max(Theme.popupGapLeft, Math.min(screenW - implicitWidth - Theme.popupGapRight, desired)));
             }
             readonly property int cardW: 176
             readonly property int cardH: 112
@@ -237,8 +259,13 @@ Row {
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "quickshell-ws-preview"
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+            mask: Region {
+                item: root.previewOpen ? previewSurface : null
+            }
 
             Rectangle {
+                id: previewSurface
+                visible: root.previewOpen
                 anchors.fill: parent
                 radius: Config.cornerRadius
                 color: Theme.alpha(Theme.surface, 0.96)
@@ -280,7 +307,7 @@ Row {
                     Row {
                         spacing: 8
                         Repeater {
-                            model: root.previewClients.slice(0, 4)
+                            model: root.previewOpen ? root.previewClients.slice(0, 4) : []
                             delegate: Rectangle {
                                 id: pvCard
                                 required property var modelData

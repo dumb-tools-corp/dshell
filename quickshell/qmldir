@@ -11,5 +11,6 @@ singleton Caffeine 1.0 services/Caffeine.qml
 singleton Brightness 1.0 services/Brightness.qml
 singleton BluetoothPower 1.0 services/BluetoothPower.qml
 singleton NightLight 1.0 services/NightLight.qml
+singleton Display 1.0 services/Display.qml
 singleton ShellState 1.0 services/ShellState.qml
 singleton FocusModes 1.0 services/FocusModes.qml

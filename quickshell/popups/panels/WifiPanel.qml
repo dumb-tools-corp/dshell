@@ -5,7 +5,8 @@ import Quickshell.Networking
 import "../.."
 import ".."
 
-// Reusable Wi-Fi panel shared by WifiPopup (bar) and SettingsPopup (Control Center).
+// Reusable Network panel (Wired / Ethernet, VPN / Tailscale / Hotspot, and Wi-Fi)
+// shared by WifiPopup (bar) and SettingsPopup (Control Center).
 ColumnLayout {
     id: root
 
@@ -66,12 +67,18 @@ ColumnLayout {
             root.pendingNet = null;
             root.setStatus("", false);
             WifiState.setScanning(true);
+            WifiState.refreshDetails();
         } else {
             WifiState.setScanning(false);
         }
     }
 
-    Component.onCompleted: if (active) WifiState.setScanning(true)
+    Component.onCompleted: {
+        if (active) {
+            WifiState.setScanning(true);
+            WifiState.refreshDetails();
+        }
+    }
     Component.onDestruction: WifiState.setScanning(false)
 
     Connections {
@@ -108,16 +115,19 @@ ColumnLayout {
 
     PanelHeader {
         showBack: root.showBack
-        glyph: "󰤨"
-        title: "Wi-Fi"
+        glyph: WifiState.wiredConnected ? "󰈀" : "󰤨"
+        title: WifiState.wiredConnected ? "Network" : "Wi-Fi"
+        subtitle: WifiState.wiredConnected && WifiState.isConnected
+                  ? "Wired + Wi-Fi"
+                  : (WifiState.wiredConnected ? "Wired Ethernet" : "")
         onBackClicked: root.backClicked()
 
         IconButton {
-            visible: WifiState.wifiOn
+            visible: WifiState.wifiOn || WifiState.wiredConnected
             glyph: "󰑐"
             active: WifiState.rescanning
             onClicked: {
-                root.setStatus("Scanning for networks…", false);
+                root.setStatus("Refreshing network…", false);
                 WifiState.rescan();
             }
         }
@@ -141,11 +151,303 @@ ColumnLayout {
         color: (WifiState.hwBlocked || root.statusIsError) ? Theme.error : Theme.on_surface_variant
     }
 
+    // ---- WIRED / ETHERNET CONNECTION CARD (always shown when connected, even if Wi-Fi is off) ----
+    Rectangle {
+        Layout.fillWidth: true
+        visible: WifiState.wiredConnected
+        implicitHeight: wiredCol.implicitHeight + 20
+        radius: Config.cornerRadius
+        color: Theme.surface_variant
+        border.color: Theme.alpha(Theme.success, 0.55)
+        border.width: 1
+
+        ColumnLayout {
+            id: wiredCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 10
+            spacing: 6
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Rectangle {
+                    implicitWidth: 8
+                    implicitHeight: 8
+                    radius: Config.cornerRadius
+                    color: Theme.success
+                }
+
+                Text {
+                    text: "󰈀"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 15
+                    color: Theme.success
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 1
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: WifiState.wiredConnection || "Wired Ethernet"
+                        elide: Text.ElideRight
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSize
+                        font.bold: true
+                        color: Theme.foreground
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: {
+                            const parts = [];
+                            if (WifiState.wiredInterface) parts.push(WifiState.wiredInterface);
+                            if (WifiState.wiredIp) parts.push(WifiState.wiredIp);
+                            if (WifiState.wiredSpeed) parts.push(WifiState.wiredSpeed);
+                            return parts.length > 0 ? parts.join("  ·  ") : "Connected via Ethernet";
+                        }
+                        elide: Text.ElideRight
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                        color: Theme.on_surface_variant
+                    }
+                }
+
+                Rectangle {
+                    implicitWidth: 78
+                    implicitHeight: 24
+                    radius: Config.cornerRadius
+                    color: wiredDisMouse.containsMouse ? Theme.error : Theme.surface
+                    border.color: Theme.outline_variant
+                    border.width: 1
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Disconnect"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                        font.bold: true
+                        color: wiredDisMouse.containsMouse ? Theme.on_primary : Theme.foreground
+                    }
+
+                    MouseArea {
+                        id: wiredDisMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            WifiState.disconnectWired();
+                            root.setStatus("Disconnecting wired interface…", false);
+                        }
+                    }
+                }
+            }
+
+            Text {
+                visible: WifiState.wiredGateway.length > 0
+                Layout.fillWidth: true
+                text: "Gateway " + WifiState.wiredGateway + "  ·  Wired link active"
+                font.family: Theme.fontFamily
+                font.pixelSize: 10
+                color: Theme.outline
+            }
+        }
+    }
+
+    // ---- ACTIVE HOTSPOT BANNER ----
+    Rectangle {
+        Layout.fillWidth: true
+        visible: WifiState.hotspotActive
+        implicitHeight: 40
+        radius: Config.cornerRadius
+        color: Theme.alpha(Theme.warning, 0.14)
+        border.color: Theme.alpha(Theme.warning, 0.55)
+        border.width: 1
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 8
+            spacing: 8
+
+            Text { text: "󰀂"; font.family: Theme.fontFamily; font.pixelSize: 15; color: Theme.warning }
+            Text {
+                Layout.fillWidth: true
+                text: "Hotspot: " + WifiState.hotspotName
+                elide: Text.ElideRight
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSmall
+                font.bold: true
+                color: Theme.foreground
+            }
+            Rectangle {
+                implicitWidth: 46; implicitHeight: 24; radius: Config.cornerRadius
+                color: hsMouse.containsMouse ? Theme.error : Theme.surface
+                border.width: 1; border.color: Theme.outline_variant
+                Text {
+                    anchors.centerIn: parent
+                    text: "Stop"
+                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+                    color: hsMouse.containsMouse ? Theme.on_primary : Theme.foreground
+                }
+                MouseArea {
+                    id: hsMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: WifiState.stopHotspot()
+                }
+            }
+        }
+    }
+
+    // ---- VPN / WIREGUARD / TAILSCALE SECTION ----
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: WifiState.vpnConnections.length > 0 || WifiState.tailscaleAvailable
+        spacing: 6
+
+        SectionLabel {
+            title: "VPN & TUNNELS"
+            detail: WifiState.anyVpnActive ? "Protected" : "Off"
+        }
+
+        // Tailscale row (shown only when tailscale CLI is present)
+        Rectangle {
+            visible: WifiState.tailscaleAvailable
+            Layout.fillWidth: true
+            implicitHeight: 40
+            radius: Config.cornerRadius
+            color: WifiState.tailscaleActive ? Theme.alpha(Theme.primary, 0.12)
+                 : (tsMouse.containsMouse ? Theme.surface_variant : "transparent")
+            border.width: 1
+            border.color: WifiState.tailscaleActive ? Theme.alpha(Theme.primary, 0.5) : Theme.outline_variant
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                spacing: 8
+
+                Text {
+                    text: "󰦝"
+                    font.family: Theme.fontFamily; font.pixelSize: 15
+                    color: WifiState.tailscaleActive ? Theme.primary : Theme.on_surface_variant
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 1
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Tailscale"
+                        font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: WifiState.tailscaleActive
+                        color: WifiState.tailscaleActive ? Theme.primary : Theme.foreground
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: WifiState.vpnBusyName === "__tailscale__" ? "Updating…"
+                            : (WifiState.tailscaleActive
+                                ? ((WifiState.tailscaleIp || "Connected")
+                                   + (WifiState.tailscaleExitNode ? (" · Exit " + WifiState.tailscaleExitNode) : ""))
+                                : "Disconnected")
+                        elide: Text.ElideRight
+                        font.family: Theme.fontFamily; font.pixelSize: 10
+                        color: Theme.on_surface_variant
+                    }
+                }
+                ToggleSwitch {
+                    checked: WifiState.tailscaleActive
+                    onToggled: WifiState.toggleTailscale()
+                }
+            }
+
+            MouseArea {
+                id: tsMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.NoButton
+            }
+        }
+
+        Repeater {
+            model: WifiState.vpnConnections
+            delegate: Rectangle {
+                id: vpnRow
+                required property var modelData
+                readonly property bool isActive: !!modelData.active
+                readonly property bool isBusy: WifiState.vpnBusyName === modelData.name
+
+                Layout.fillWidth: true
+                implicitHeight: 40
+                radius: Config.cornerRadius
+                color: isActive ? Theme.alpha(Theme.primary, 0.12)
+                     : (vpnMouse.containsMouse ? Theme.surface_variant : "transparent")
+                border.width: 1
+                border.color: isActive ? Theme.alpha(Theme.primary, 0.5) : Theme.outline_variant
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    spacing: 8
+
+                    Text {
+                        text: "󰖂"
+                        font.family: Theme.fontFamily; font.pixelSize: 15
+                        color: vpnRow.isActive ? Theme.primary : Theme.on_surface_variant
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        Text {
+                            Layout.fillWidth: true
+                            text: vpnRow.modelData.name
+                            elide: Text.ElideRight
+                            font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: vpnRow.isActive
+                            color: vpnRow.isActive ? Theme.primary : Theme.foreground
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: vpnRow.isBusy ? (vpnRow.isActive ? "Disconnecting…" : "Connecting…")
+                                : (vpnRow.modelData.type === "wireguard" ? "WireGuard" : "VPN")
+                                  + (vpnRow.isActive ? " · Connected" : "")
+                            font.family: Theme.fontFamily; font.pixelSize: 10
+                            color: Theme.on_surface_variant
+                        }
+                    }
+                    ToggleSwitch {
+                        checked: vpnRow.isActive
+                        onToggled: WifiState.toggleVpn(vpnRow.modelData.name, vpnRow.isActive)
+                    }
+                }
+
+                MouseArea {
+                    id: vpnMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.NoButton
+                }
+            }
+        }
+    }
+
     EmptyState {
-        visible: !WifiState.wifiOn
+        visible: !WifiState.wifiOn && !WifiState.wiredConnected
         glyph: "󰖪"
         title: "Wi-Fi is turned off"
         subtitle: "Turn it on to see nearby networks"
+    }
+
+    // Compact notice when wired is active and Wi-Fi radio is off
+    Text {
+        visible: !WifiState.wifiOn && WifiState.wiredConnected
+        Layout.fillWidth: true
+        horizontalAlignment: Text.AlignHCenter
+        text: "Wi-Fi is turned off — using wired connection"
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.fontSizeSmall
+        color: Theme.on_surface_variant
     }
 
     ColumnLayout {
@@ -153,7 +455,7 @@ ColumnLayout {
         visible: WifiState.wifiOn
         spacing: 10
 
-        // Connected network card
+        // Connected Wi-Fi network card
         Rectangle {
             Layout.fillWidth: true
             visible: WifiState.connectedNetwork !== null
@@ -227,8 +529,13 @@ ColumnLayout {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Signal " + Math.round(WifiState.signalStrength * 100)
-                          + "%   ·   " + (WifiState.wifiDev ? WifiState.wifiDev.name : "")
+                    text: {
+                        const parts = ["Signal " + Math.round(WifiState.signalStrength * 100) + "%"];
+                        if (WifiState.wifiIp) parts.push(WifiState.wifiIp);
+                        if (WifiState.wifiDev) parts.push(WifiState.wifiDev.name);
+                        return parts.join("  ·  ");
+                    }
+                    elide: Text.ElideRight
                     font.family: Theme.fontFamily
                     font.pixelSize: 10
                     color: Theme.on_surface_variant

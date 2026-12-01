@@ -7,6 +7,11 @@ BarIconModule {
     glyph: Audio.volumeIcon
     glyphColor: Audio.sinkMuted ? mutedColor : fgColor
     acceptedButtons: Qt.LeftButton | Qt.RightButton
+    tooltipText: {
+        const dev = Audio.nodeLabel(Audio.sink, "Output");
+        const vol = Audio.sinkMuted ? "Muted" : (Math.round(Audio.sinkVolume * 100) + "%");
+        return "Volume: " + vol + "\n" + dev;
+    }
 
     onClicked: (mouse) => {
         if (mouse.button === Qt.RightButton) {

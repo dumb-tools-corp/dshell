@@ -59,6 +59,7 @@ System Services (UPower, PipeWire, NetworkManager, BlueZ, Hyprland, awww, dsearc
 │   ├── Caffeine.qml            # /tmp/caffeine_on FileView watcher + caffeine.sh toggle
 │   ├── Brightness.qml          # Backlight brightnessctl state
 │   ├── NightLight.qml          # hyprsunset colour temperature control
+│   ├── Display.qml             # Hyprland monitor topology, layout presets, scale/mode/DDC brightness
 │   ├── FocusModes.qml          # Focus mode orchestration & day/night auto-theme scheduler
 │   ├── NotificationDaemon.qml  # org.freedesktop.Notifications server + history center
 │   ├── Notify.qml              # Thin toast helper targeting NotificationDaemon
@@ -109,6 +110,7 @@ System Services (UPower, PipeWire, NetworkManager, BlueZ, Hyprland, awww, dsearc
 │       ├── WifiPanel.qml       # Connected card, inline password prompt, network list
 │       ├── BluetoothPanel.qml  # Device list, battery %, connect/disconnect, scan
 │       ├── AudioPanel.qml      # Output/input sliders, device switchers, per-app streams
+│       ├── DisplayPanel.qml    # Multi-monitor presets, scale/mode/rotation, internal/DDC brightness
 │       └── GeneralSettingsPanel.qml  # Bar behaviour, bar widget toggles, hidden tray restore
 │
 ├── overlays/                   # Fullscreen & modal overlays

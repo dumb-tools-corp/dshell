@@ -2,25 +2,33 @@ import QtQuick
 import ".."
 import "./panels"
 
-// Bar Wi-Fi popup: thin window shell composing the shared WifiPanel.
+// Bar Network popup: thin window shell composing the shared WifiPanel (Wired, VPN/Tailscale, Wi-Fi).
 PopupBase {
     id: root
 
     popupName: "wifi"
     implicitWidth: 368
-    implicitHeight: Math.min(600, panel.implicitHeight + 28)
+    implicitHeight: Math.min(620, panel.implicitHeight + 28)
     escapeCloses: !panel.hasPrompt
 
     PopupSurface {
         animProgress: root.animProgress
+        clip: true
 
-        WifiPanel {
-            id: panel
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
+        Flickable {
+            anchors.fill: parent
             anchors.margins: 14
-            active: root.open
+            contentWidth: width
+            contentHeight: panel.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+
+            WifiPanel {
+                id: panel
+                width: parent.width
+                active: root.open
+            }
         }
     }
 }

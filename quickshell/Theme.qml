@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 
 Singleton {
     id: root
@@ -18,6 +19,11 @@ Singleton {
     readonly property int moduleWidth: 31
     readonly property int moduleRadius: 0
     readonly property int popupRadius: Config.cornerRadius
+    // Synced with Hyprland general:gaps_out so popups align with tiled windows.
+    property int popupGapTop: 11
+    property int popupGapRight: 11
+    property int popupGapBottom: 11
+    property int popupGapLeft: 11
 
     // Theme mode tracked from ~/.config/theme/state/mode (symlinked at ~/.config/hypr/theme-mode).
     readonly property string dthemeBin: Quickshell.env("HOME") + "/.local/bin/dtheme"
@@ -155,6 +161,64 @@ Singleton {
         }
     }
 
+    function applyGapsOut(raw) {
+        try {
+            const obj = JSON.parse(raw);
+            const spec = typeof obj.css === "string" ? obj.css
+                       : (typeof obj.custom === "string" ? obj.custom : "");
+            let vals = [];
+            if (spec.length > 0) {
+                vals = spec.trim().split(/[\s,]+/).map(Number).filter(n => !isNaN(n) && n >= 0);
+            } else if (typeof obj.int === "number" && obj.int >= 0) {
+                vals = [obj.int];
+            }
+            if (vals.length === 1) {
+                root.popupGapTop = vals[0];
+                root.popupGapRight = vals[0];
+                root.popupGapBottom = vals[0];
+                root.popupGapLeft = vals[0];
+            } else if (vals.length === 2) {
+                root.popupGapTop = vals[0];
+                root.popupGapBottom = vals[0];
+                root.popupGapRight = vals[1];
+                root.popupGapLeft = vals[1];
+            } else if (vals.length === 3) {
+                root.popupGapTop = vals[0];
+                root.popupGapRight = vals[1];
+                root.popupGapLeft = vals[1];
+                root.popupGapBottom = vals[2];
+            } else if (vals.length >= 4) {
+                root.popupGapTop = vals[0];
+                root.popupGapRight = vals[1];
+                root.popupGapBottom = vals[2];
+                root.popupGapLeft = vals[3];
+            }
+        } catch (e) {}
+    }
+
+    function refreshWindowGaps() {
+        if (!gapsProc.running) gapsProc.running = true;
+    }
+
+    Process {
+        id: gapsProc
+        command: ["sh", "-c", "hyprctl getoption general:gaps_out -j 2>/dev/null || echo '{}'"]
+        stdout: StdioCollector {
+            onStreamFinished: root.applyGapsOut(text)
+        }
+    }
+
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            if (event && String(event.name || "") === "configreloaded") {
+                root.refreshWindowGaps();
+            }
+        }
+    }
+
+    Component.onCompleted: root.refreshWindowGaps()
+
     // dtheme requests an immediate refresh after writing palette.json.
     // Hyprland keybinds can also toggle or set theme mode/preset directly through Quickshell.
     IpcHandler {
@@ -162,6 +226,7 @@ Singleton {
         function reload(): void {
             paletteFile.reload();
             modeFile.reload();
+            root.refreshWindowGaps();
         }
         function toggle(): void { root.toggleMode(); }
         function setMode(mode: string): void { root.setMode(mode); }

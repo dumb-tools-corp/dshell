@@ -42,39 +42,6 @@ Singleton {
         return modeMeta[modeId] || { id: "", label: "Normal", icon: "󰀻", desc: "" };
     }
 
-    // Track caffeine flag for clean save/restore
-    property bool caffeineOn: false
-    FileView {
-        id: caffeineCheck
-        path: "/tmp/caffeine_on"
-        watchChanges: true
-        printErrors: false
-        onFileChanged: reload()
-        onLoaded: root.caffeineOn = true
-        onLoadFailed: root.caffeineOn = false
-    }
-
-    function setCaffeine(wantOn) {
-        if (wantOn === root.caffeineOn) return;
-        Quickshell.execDetached([Config.homeDir + "/.config/hypr/scripts/caffeine.sh", wantOn ? "on" : "off"]);
-        // Fallback: if script only supports toggle, ensure state matches
-        caffeineFallbackTimer.wantOn = wantOn;
-        caffeineFallbackTimer.restart();
-    }
-
-    Timer {
-        id: caffeineFallbackTimer
-        property bool wantOn: false
-        interval: 450
-        repeat: false
-        onTriggered: {
-            caffeineCheck.reload();
-            if (root.caffeineOn !== wantOn) {
-                Quickshell.execDetached([Config.homeDir + "/.config/hypr/scripts/caffeine.sh", "toggle"]);
-            }
-        }
-    }
-
     function captureSnapshot() {
         const nd = ShellState.notificationDaemon;
         return {
@@ -83,7 +50,7 @@ Singleton {
             desktopWidgetsEnabled: !!Config.desktopWidgetsEnabled,
             nightLightEnabled: !!NightLight.enabled,
             nightLightTemp: String(NightLight.temp || "3400K"),
-            caffeineOn: !!root.caffeineOn,
+            caffeineOn: !!Caffeine.active,
             themeMode: String(Theme.mode || "dark"),
             activeLayoutPreset: String(Config.activeLayoutPreset || "")
         };
@@ -100,7 +67,7 @@ Singleton {
         Config.set("desktopWidgetsEnabled", !!snap.desktopWidgetsEnabled);
         NightLight.setTemp(snap.nightLightTemp);
         NightLight.setEnabled(!!snap.nightLightEnabled);
-        setCaffeine(!!snap.caffeineOn);
+        Caffeine.setEnabled(!!snap.caffeineOn);
         if (snap.themeMode && snap.themeMode !== Theme.mode) {
             Theme.setMode(snap.themeMode);
         }
@@ -145,7 +112,7 @@ Singleton {
         } else if (m === "presentation") {
             if (nd) nd.dnd = true;
             Config.set("desktopWidgetsEnabled", false);
-            setCaffeine(true);
+            Caffeine.setEnabled(true);
             Notify.status("Presentation mode on (DND · Caffeine · Widgets hidden)");
         } else if (m === "night") {
             if (nd) nd.dnd = true;

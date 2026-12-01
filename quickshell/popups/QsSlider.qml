@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import ".."
 
-// Icon button + slider + value. `value` is 0..1; dragging or clicking emits moved(v).
+// Icon button + slider + value. `value` is 0..1; dragging, clicking, or Left/Right keys emit moved(v).
 Item {
     id: root
 
@@ -10,11 +10,30 @@ Item {
     property real value: 0
     property bool muted: false
     property bool showPercent: true
+    property real keyStep: 0.05
     signal moved(real v)
     signal glyphClicked()
 
+    activeFocusOnTab: true
     Layout.fillWidth: true
     implicitHeight: 30
+
+    Keys.onLeftPressed: (ev) => {
+        ev.accepted = true;
+        root.moved(Math.max(0, Math.min(1, root.value - root.keyStep)));
+    }
+    Keys.onRightPressed: (ev) => {
+        ev.accepted = true;
+        root.moved(Math.max(0, Math.min(1, root.value + root.keyStep)));
+    }
+    Keys.onSpacePressed: (ev) => {
+        ev.accepted = true;
+        root.glyphClicked();
+    }
+    Keys.onReturnPressed: (ev) => {
+        ev.accepted = true;
+        root.glyphClicked();
+    }
 
     RowLayout {
         anchors.fill: parent
@@ -25,8 +44,8 @@ Item {
             Layout.preferredHeight: 30
             radius: Config.cornerRadius
             color: glyphMouse.containsMouse ? Theme.surface_variant : "transparent"
-            border.color: Theme.outline_variant
-            border.width: 1
+            border.color: root.activeFocus ? Theme.primary : Theme.outline_variant
+            border.width: root.activeFocus ? 2 : 1
 
             Text {
                 anchors.centerIn: parent
@@ -67,8 +86,8 @@ Item {
             }
 
             Rectangle {
-                width: 14
-                height: 14
+                width: root.activeFocus ? 16 : 14
+                height: root.activeFocus ? 16 : 14
                 radius: Config.cornerRadius
                 anchors.verticalCenter: parent.verticalCenter
                 x: (track.width - width) * track.shown
@@ -94,7 +113,7 @@ Item {
             text: root.muted ? "Mute" : Math.round(root.value * 100) + "%"
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSizeSmall
-            color: Theme.on_surface_variant
+            color: root.activeFocus ? Theme.foreground : Theme.on_surface_variant
         }
     }
 }
