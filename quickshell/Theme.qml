@@ -19,6 +19,8 @@ Singleton {
     readonly property int moduleWidth: 31
     readonly property int moduleRadius: 0
     readonly property int popupRadius: Config.cornerRadius
+    readonly property color popupBorderColor: "#ffffff"
+    readonly property int popupBorderWidth: 1
     // Synced with Hyprland general:gaps_out so popups align with tiled windows.
     property int popupGapTop: 11
     property int popupGapRight: 11

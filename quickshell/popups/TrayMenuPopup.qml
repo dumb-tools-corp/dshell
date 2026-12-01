@@ -35,14 +35,14 @@ PopupBase {
     Rectangle {
         width: parent.width
         height: parent.height
-        y: Math.round((1.0 - root.animProgress) * -8)
+        y: 0
         opacity: root.animProgress
-        scale: 0.98 + 0.02 * root.animProgress
+        scale: 0.975 + 0.025 * root.animProgress
         transformOrigin: Item.Top
         color: Theme.surface
-        border.color: Theme.outline_variant
-        border.width: 1
-        radius: Config.cornerRadius
+        border.color: Theme.popupBorderColor
+        border.width: Theme.popupBorderWidth
+        radius: Theme.popupRadius
         clip: true
 
         Flickable {

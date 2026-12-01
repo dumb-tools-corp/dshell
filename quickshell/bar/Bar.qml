@@ -668,8 +668,8 @@ PanelWindow {
                 anchors.fill: parent
                 radius: Theme.popupRadius
                 color: Theme.alpha(Theme.surface, 0.96)
-                border.width: 2
-                border.color: Theme.alpha(Theme.outline, 0.72)
+                border.width: Theme.popupBorderWidth
+                border.color: Theme.popupBorderColor
 
                 Text {
                     id: tipText

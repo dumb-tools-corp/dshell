@@ -757,8 +757,8 @@ Scope {
             Behavior on opacity { NumberAnimation { duration: centerWin._animShown ? 160 : 120; easing.type: centerWin._animShown ? Easing.OutCubic : Easing.InCubic } }
             Behavior on scale { NumberAnimation { duration: centerWin._animShown ? 175 : 130; easing.type: centerWin._animShown ? Easing.OutCubic : Easing.InCubic } }
             color: Theme.surface
-            border.width: 2
-            border.color: Theme.alpha(Theme.outline, 0.78)
+            border.width: Theme.popupBorderWidth
+            border.color: Theme.popupBorderColor
             radius: Theme.popupRadius
 
                 Column {

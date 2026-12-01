@@ -195,8 +195,8 @@ PopupBase {
         scale: 0.98 + 0.02 * root.animProgress
         transformOrigin: Item.Top
         color: Theme.surface
-        border.color: Theme.outline_variant
-        border.width: 1
+        border.color: Theme.popupBorderColor
+        border.width: Theme.popupBorderWidth
         radius: Theme.popupRadius
 
         RowLayout {

@@ -33,7 +33,8 @@ Scope {
         { id: "bar",        glyph: "󱂬", label: "Bar & Desktop",   desc: "Top bar geometry, behaviour, modules & widgets" },
         { id: "displays",   glyph: "󰍹", label: "Displays",        desc: "Multi-monitor presets, scale, modes & brightness" },
         { id: "network",    glyph: "󰤨", label: "Network & BT",    desc: "Wired Ethernet, Wi-Fi, VPN / Tailscale & Bluetooth" },
-        { id: "power",      glyph: "󰕾", label: "Audio & Power",   desc: "Mixer, battery saver, power profiles & Focus modes" }
+        { id: "power",      glyph: "󰕾", label: "Audio & Power",   desc: "Mixer, battery saver, power profiles & Focus modes" },
+        { id: "launcher",   glyph: "󰍉", label: "Launcher",        desc: "Directories, file filters & dsearch search engine" }
     ]
 
     readonly property var targetScreen: {
@@ -161,8 +162,8 @@ Scope {
                 anchors.centerIn: parent
                 radius: Theme.popupRadius
                 color: Theme.surface
-                border.width: 2
-                border.color: Theme.alpha(Theme.outline, 0.78)
+                border.width: Theme.popupBorderWidth
+                border.color: Theme.popupBorderColor
                 clip: true
 
                 opacity: win._shown ? 1.0 : 0.0
@@ -599,8 +600,8 @@ Scope {
                                                                 root.closePanel();
                                                                 Quickshell.execDetached(["quickshell", "ipc", "call", "keybinds", "open"]);
                                                             } else if (qaBtn.modelData.id === "launcher") {
-                                                                root.closePanel();
-                                                                Quickshell.execDetached(["quickshell", "ipc", "call", "launcher", "open", "settings"]);
+                                                                root.activeSection = "launcher";
+                                                                detailFlick.contentY = 0;
                                                             }
                                                         }
                                                     }
@@ -1141,6 +1142,16 @@ Scope {
                                             showBack: false
                                             active: root.open && (root.activeSection === "power" || win.searching)
                                         }
+                                    }
+
+                                    // ========================================
+                                    // 9. LAUNCHER & DSEARCH (All Launcher settings integrated)
+                                    // ========================================
+                                    LauncherSearchPanel {
+                                        visible: win.showCard("launcher", "launcher dsearch search engine terminal wallpaper screenshot recording directory path file filters extensions exclude hide ocr vision captions pdf embeddings battery limit depth bangs reindex")
+                                        Layout.fillWidth: true
+                                        active: root.open && (root.activeSection === "launcher" || win.searching)
+                                        searchQuery: win.searching ? root.searchQuery : ""
                                     }
                                 }
                             }

@@ -29,7 +29,7 @@ Rectangle {
     scale: minScale + (1.0 - minScale) * animProgress
     transformOrigin: origin
     color: Theme.surface
-    border.color: Theme.alpha(Theme.outline, 0.78)
-    border.width: 2
+    border.color: Theme.popupBorderColor
+    border.width: Theme.popupBorderWidth
     radius: Theme.popupRadius
 }
