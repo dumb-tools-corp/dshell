@@ -122,7 +122,7 @@ ColumnLayout {
     }
 
     SettingCard {
-        visible: root.matchCard("bar modules workspaces media activity clock telemetry tray caffeine wifi bluetooth notifications battery")
+        visible: root.matchCard("bar modules workspaces layout mode media activity clock telemetry tray caffeine wifi bluetooth notifications battery")
         heading: "BAR MODULES"
 
         GridLayout {
@@ -134,6 +134,7 @@ ColumnLayout {
             Repeater {
                 model: [
                     { label: "Workspaces",       key: "showWorkspaces" },
+                    { label: "Layout Mode",      key: "showLayout" },
                     { label: "Media (MPRIS)",    key: "showMpris" },
                     { label: "Activity Pill",    key: "showActivityPill" },
                     { label: "Clock",            key: "showClock" },

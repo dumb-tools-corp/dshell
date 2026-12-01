@@ -27,6 +27,7 @@ Singleton {
     property bool barSmartContrast: true
     property bool folderSmartContrast: true
     property bool showWorkspaces: true
+    property bool showLayout: true
     property bool showMpris: true
     property bool showDictation: true
     property bool showCaffeine: true
@@ -94,7 +95,7 @@ Singleton {
     readonly property var persistedKeys: [
         "fontFamily", "fontScale", "cornerRadius",
         "barHeight", "barMargin", "autoHideBar", "barTransparent", "barOpacity", "barSmartContrast", "folderSmartContrast",
-        "showWorkspaces", "showMpris", "showDictation", "showCaffeine", "showDsearch", "showTray",
+        "showWorkspaces", "showLayout", "showMpris", "showDictation", "showCaffeine", "showDsearch", "showTray",
         "trayCollapsible", "trayHiddenApps",
         "showNetwork", "showBluetooth", "showBattery", "showClock", "showNotificationsBell", "mutedNotificationApps", "showActivityPill", "showSystemTelemetry", "clockFormat",
         "autoPowerProfile", "acPowerProfile", "batteryPowerProfile", "lowBatteryPowerSaverThreshold",

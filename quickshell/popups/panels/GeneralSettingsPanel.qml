@@ -13,6 +13,7 @@ ColumnLayout {
 
     readonly property var barWidgets: [
         { label: "Workspaces",    key: "showWorkspaces" },
+        { label: "Layout Mode",   key: "showLayout" },
         { label: "Media",         key: "showMpris" },
         { label: "Activity Pill",    key: "showActivityPill" },
         { label: "System Telemetry", key: "showSystemTelemetry" },

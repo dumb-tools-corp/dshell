@@ -180,6 +180,7 @@ PanelWindow {
     function collectBarRegions() {
         const items = [
             { id: "ws",        item: wsMod },
+            { id: "layout",    item: layoutMod },
             { id: "mpris",     item: mprisMod },
             { id: "activity",  item: activityMod },
             { id: "clock",     item: clockMod },
@@ -515,6 +516,17 @@ PanelWindow {
                 useScrim: barWindow.modIsSplit("ws")
                 scrimColor: barWindow.modScrimBg("ws")
                 scrimBorder: barWindow.modScrimBorder("ws")
+            }
+
+            LayoutModule {
+                id: layoutMod
+                parentBar: barWindow
+                fgColor: barWindow.modFg("layout")
+                mutedColor: barWindow.modWsMuted("layout")
+                hoverColor: barWindow.modHover("layout")
+                useScrim: barWindow.modIsSplit("layout")
+                scrimColor: barWindow.modScrimBg("layout")
+                scrimBorder: barWindow.modScrimBorder("layout")
             }
 
             MprisModule {
