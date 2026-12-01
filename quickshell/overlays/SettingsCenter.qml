@@ -89,6 +89,7 @@ Scope {
     readonly property var sections: [
         { id: "overview",   glyph: "󰒓", label: "General",         desc: "Apps, directories, quick actions, snapshot & session undo" },
         { id: "hyprland",   glyph: "󰖲", label: "Hyprland",        desc: "Window gaps, borders, rounding, blur & animations" },
+        { id: "rules",      glyph: "󰖯", label: "Window Rules",    desc: "Per-app float, workspace, pin, size & opacity rules" },
         { id: "input",      glyph: "󰍽", label: "Input & Devices", desc: "Keyboard layout, repeat rate, pointer & touchpad" },
         { id: "keybinds",   glyph: "󰌌", label: "Keybinds",        desc: "Categorized shortcuts, conflicts & custom bindings" },
         { id: "appearance", glyph: "󰏘", label: "Appearance",      desc: "dtheme presets, strengths, wallpapers & Night Light" },
@@ -931,6 +932,22 @@ Scope {
                                         Layout.preferredHeight: item ? item.implicitHeight : 0
                                         sourceComponent: HyprlandSettingsPanel {
                                             width: hyprTabLoader.width
+                                            searchQuery: win.searching ? root.searchQuery : ""
+                                        }
+                                    }
+
+                                    // ========================================
+                                    // 2B. WINDOW RULES (Lazy-loaded WindowRulesPanel)
+                                    // ========================================
+                                    Loader {
+                                        id: rulesTabLoader
+                                        readonly property bool shouldShow: win.showCard("rules", "window rules per app float center pin workspace opacity size blur class title hyprland")
+                                        visible: shouldShow
+                                        active: root.open && shouldShow
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: item ? item.implicitHeight : 0
+                                        sourceComponent: WindowRulesPanel {
+                                            width: rulesTabLoader.width
                                             searchQuery: win.searching ? root.searchQuery : ""
                                         }
                                     }

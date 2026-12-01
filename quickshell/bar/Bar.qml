@@ -14,15 +14,19 @@ PanelWindow {
     required property var modelData
     screen: modelData
 
+    readonly property bool isBottom: Config.barPosition === "bottom"
+
     anchors {
-        top: true
+        top: !barWindow.isBottom
+        bottom: barWindow.isBottom
         left: true
         right: true
     }
     margins {
         left: Theme.barMargin
         right: Theme.barMargin
-        top: Theme.barMargin
+        top: barWindow.isBottom ? 0 : Theme.barMargin
+        bottom: barWindow.isBottom ? Theme.barMargin : 0
     }
 
     implicitHeight: Theme.barHeight
@@ -195,15 +199,19 @@ PanelWindow {
             { id: "div2",      item: div2 },
             { id: "bat",       item: batMod }
         ];
+        const sh = Math.max(120, Math.round(barWindow.screen ? barWindow.screen.height : 900));
         const regs = [];
         for (let i = 0; i < items.length; i++) {
             const it = items[i].item;
             if (!it || !it.visible || it.width <= 0 || it.height <= 0) continue;
             const p = it.mapToItem(barContent, 0, 0);
+            const ry = barWindow.isBottom
+                ? Math.max(0, Math.round(sh - Theme.barMargin - barWindow.height + p.y))
+                : Math.max(0, Math.round(Theme.barMargin + p.y));
             regs.push({
                 id: items[i].id,
                 x: Math.max(0, Math.round(Theme.barMargin + p.x)),
-                y: Math.max(0, Math.round(Theme.barMargin + p.y)),
+                y: ry,
                 w: Math.max(4, Math.round(it.width)),
                 h: Math.max(8, Math.round(it.height))
             });
@@ -219,7 +227,7 @@ PanelWindow {
             const r = regs[i];
             parts.push(r.id + ":" + Math.round(r.x / 16) + ":" + Math.round(r.w / 16));
         }
-        return (barWindow.screen ? barWindow.screen.name : "") + "|" + Theme.wallpaperRevision + "|" + barWindow.screenWallpaperRevision + "|" + parts.join(",");
+        return (barWindow.screen ? barWindow.screen.name : "") + "|" + Config.barPosition + "|" + Theme.wallpaperRevision + "|" + barWindow.screenWallpaperRevision + "|" + parts.join(",");
     }
 
     function scheduleContrastSample(force) {
@@ -360,10 +368,18 @@ PanelWindow {
     onSmartContrastActiveChanged: scheduleContrastSample(true)
     onEffectiveBgAlphaChanged: if (smartContrastActive) scheduleContrastSample(true)
     onWidthChanged: if (smartContrastActive) scheduleContrastSample(true)
+    onIsBottomChanged: if (smartContrastActive) scheduleContrastSample(true)
+
+    Connections {
+        target: Config
+        function onBarLeftOrderChanged() { if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(true); }
+        function onBarRightOrderChanged() { if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(true); }
+    }
 
     Item {
         id: inputMaskItem
-        anchors.top: parent.top
+        anchors.top: barWindow.isBottom ? undefined : parent.top
+        anchors.bottom: barWindow.isBottom ? parent.bottom : undefined
         anchors.left: parent.left
         anchors.right: parent.right
         height: (Config.autoHideBar && !barWindow.barShown) ? barWindow.revealHeight : barWindow.height
@@ -446,7 +462,8 @@ PanelWindow {
     // HoverHandler observes pointer movement without sitting above the
     // modules or intercepting their hover and click interactions.
     Item {
-        anchors.top: parent.top
+        anchors.top: barWindow.isBottom ? undefined : parent.top
+        anchors.bottom: barWindow.isBottom ? parent.bottom : undefined
         anchors.left: parent.left
         anchors.right: parent.right
         height: (Config.autoHideBar && !barWindow.barShown) ? barWindow.revealHeight : parent.height
@@ -470,7 +487,7 @@ PanelWindow {
         id: barContent
         width: parent.width
         height: parent.height
-        y: (Config.autoHideBar && !barWindow.barShown) ? -Theme.barHeight : 0
+        y: (Config.autoHideBar && !barWindow.barShown) ? (barWindow.isBottom ? Theme.barHeight : -Theme.barHeight) : 0
         opacity: (Config.autoHideBar && !barWindow.barShown) ? 0.0 : 1.0
 
         Behavior on y {
@@ -496,16 +513,42 @@ PanelWindow {
             Behavior on color { ColorAnimation { duration: 180 } }
         }
 
-        Row {
+        Item {
             id: leftModules
             anchors.left: parent.left
             anchors.leftMargin: 0
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 0
+            height: Theme.barHeight
+            readonly property var orderList: (Array.isArray(Config.barLeftOrder) && Config.barLeftOrder.length > 0)
+                ? Config.barLeftOrder : ["ws", "layout", "mpris", "activity"]
+
+            function itemWidth(k) {
+                if (k === "ws") return wsMod.visible ? wsMod.width : 0;
+                if (k === "layout") return layoutMod.visible ? layoutMod.width : 0;
+                if (k === "mpris") return mprisMod.visible ? mprisMod.width : 0;
+                if (k === "activity") return activityMod.visible ? (activityMod.width + 6) : 0;
+                return 0;
+            }
+            function xFor(id) {
+                let x = 0;
+                for (let i = 0; i < orderList.length; i++) {
+                    const k = String(orderList[i]);
+                    if (k === id) return x + (id === "activity" && x > 0 ? 6 : 0);
+                    x += itemWidth(k);
+                }
+                return x;
+            }
+            width: {
+                let w = 0;
+                for (let i = 0; i < orderList.length; i++) w += itemWidth(String(orderList[i]));
+                return w;
+            }
             onWidthChanged: if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false)
 
             Workspaces {
                 id: wsMod
+                x: leftModules.xFor("ws")
+                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 visible: Config.showWorkspaces
                 fgColor: barWindow.modFg("ws")
@@ -520,6 +563,8 @@ PanelWindow {
 
             LayoutModule {
                 id: layoutMod
+                x: leftModules.xFor("layout")
+                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 fgColor: barWindow.modFg("layout")
                 mutedColor: barWindow.modWsMuted("layout")
@@ -531,6 +576,8 @@ PanelWindow {
 
             MprisModule {
                 id: mprisMod
+                x: leftModules.xFor("mpris")
+                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 visible: Config.showMpris
                 fgColor: barWindow.modFg("mpris")
@@ -543,13 +590,10 @@ PanelWindow {
                 scrimBorder: barWindow.modScrimBorder("mpris")
             }
 
-            Item {
-                width: activityMod.visible ? 6 : 0
-                height: Theme.barHeight
-            }
-
             ActivityPillModule {
                 id: activityMod
+                x: leftModules.xFor("activity")
+                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 fgColor: barWindow.modFg("activity")
                 hoverColor: barWindow.modHover("activity")
@@ -573,16 +617,66 @@ PanelWindow {
             onWidthChanged: if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false)
         }
 
-        Row {
+        Item {
             id: rightModules
             anchors.right: parent.right
             anchors.rightMargin: 2
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 0
+            height: Theme.barHeight
+            readonly property var orderList: (Array.isArray(Config.barRightOrder) && Config.barRightOrder.length > 0)
+                ? Config.barRightOrder : ["telemetry", "tray", "bt", "caffeine", "net", "vol", "bell", "bat"]
+
+            function itemWidth(k) {
+                if (k === "telemetry") return telemetryMod.visible ? telemetryMod.width : 0;
+                if (k === "tray") return trayMod.visible ? trayMod.width : 0;
+                if (k === "bt") return btMod.visible ? btMod.width : 0;
+                if (k === "caffeine") return cafMod.visible ? cafMod.width : 0;
+                if (k === "net") return netMod.visible ? netMod.width : 0;
+                if (k === "vol") return volMod.visible ? volMod.width : 0;
+                if (k === "bell") return bellMod.visible ? bellMod.width : 0;
+                if (k === "bat") return batMod.visible ? batMod.width : 0;
+                return 0;
+            }
+            function hasDividerBefore(k, idx) {
+                if (idx <= 0) return false;
+                if (k === "vol" && volMod.visible) return true;
+                if (k === "bat" && batMod.visible) return true;
+                return false;
+            }
+            function xFor(id) {
+                let x = 0;
+                for (let i = 0; i < orderList.length; i++) {
+                    const k = String(orderList[i]);
+                    const d = hasDividerBefore(k, i) ? 10 : 0;
+                    if (k === id) return x + d;
+                    x += d + itemWidth(k);
+                }
+                return x;
+            }
+            function divXBefore(id) {
+                let x = 0;
+                for (let i = 0; i < orderList.length; i++) {
+                    const k = String(orderList[i]);
+                    const d = hasDividerBefore(k, i) ? 10 : 0;
+                    if (k === id) return x;
+                    x += d + itemWidth(k);
+                }
+                return -100;
+            }
+            width: {
+                let w = 0;
+                for (let i = 0; i < orderList.length; i++) {
+                    const k = String(orderList[i]);
+                    w += (hasDividerBefore(k, i) ? 10 : 0) + itemWidth(k);
+                }
+                return w;
+            }
             onWidthChanged: if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false)
 
             SystemTelemetryModule {
                 id: telemetryMod
+                x: rightModules.xFor("telemetry")
+                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 visible: Config.showSystemTelemetry
                 fgColor: barWindow.modFg("telemetry")
@@ -594,6 +688,8 @@ PanelWindow {
 
             SystemTrayModule {
                 id: trayMod
+                x: rightModules.xFor("tray")
+                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 visible: Config.showTray
                 fgColor: barWindow.modFg("tray")
@@ -602,6 +698,8 @@ PanelWindow {
 
             BluetoothModule {
                 id: btMod
+                x: rightModules.xFor("bt")
+                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 visible: Config.showBluetooth
                 fgColor: barWindow.modFg("bt")
@@ -616,6 +714,8 @@ PanelWindow {
 
             CaffeineModule {
                 id: cafMod
+                x: rightModules.xFor("caffeine")
+                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 visible: Config.showCaffeine
                 fgColor: barWindow.modFg("caffeine")
@@ -630,6 +730,8 @@ PanelWindow {
 
             NetworkModule {
                 id: netMod
+                x: rightModules.xFor("net")
+                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 visible: Config.showNetwork
                 fgColor: barWindow.modFg("net")
@@ -642,10 +744,13 @@ PanelWindow {
                 scrimBorder: barWindow.modScrimBorder("net")
             }
 
-            // Keep the subtle separators between the right-side status groups.
+            // Subtle separators placed dynamically before Volume and Battery when not first in cluster.
             Item {
                 id: div1
-                width: 10
+                visible: rightModules.orderList.indexOf("vol") > 0 && volMod.visible
+                x: rightModules.divXBefore("vol")
+                anchors.verticalCenter: parent.verticalCenter
+                width: visible ? 10 : 0
                 height: Theme.barHeight
                 Rectangle {
                     anchors.centerIn: parent
@@ -659,6 +764,8 @@ PanelWindow {
 
             VolumeModule {
                 id: volMod
+                x: rightModules.xFor("vol")
+                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 fgColor: barWindow.modFg("vol")
                 mutedColor: barWindow.modMuted("vol")
@@ -672,6 +779,8 @@ PanelWindow {
 
             NotificationBellModule {
                 id: bellMod
+                x: rightModules.xFor("bell")
+                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 notifications: barWindow.notifications
                 visible: Config.showNotificationsBell
@@ -687,9 +796,11 @@ PanelWindow {
 
             Item {
                 id: div2
-                width: Config.showBattery ? 10 : 0
+                visible: rightModules.orderList.indexOf("bat") > 0 && Config.showBattery
+                x: rightModules.divXBefore("bat")
+                anchors.verticalCenter: parent.verticalCenter
+                width: visible ? 10 : 0
                 height: Theme.barHeight
-                visible: Config.showBattery
                 Rectangle {
                     anchors.centerIn: parent
                     width: 1
@@ -702,6 +813,8 @@ PanelWindow {
 
             BatteryModule {
                 id: batMod
+                x: rightModules.xFor("bat")
+                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 visible: Config.showBattery
                 fgColor: barWindow.modFg("bat")
@@ -819,8 +932,13 @@ PanelWindow {
         PanelWindow {
             id: tooltipWin
             screen: barWindow.screen
-            anchors { top: true; left: true }
-            margins.top: barWindow.margins.top + barWindow.height + Theme.popupGapTop
+            anchors {
+                top: !barWindow.isBottom
+                bottom: barWindow.isBottom
+                left: true
+            }
+            margins.top: barWindow.isBottom ? 0 : (barWindow.margins.top + barWindow.height + Theme.popupGapTop)
+            margins.bottom: barWindow.isBottom ? (barWindow.margins.bottom + barWindow.height + Theme.popupGapTop) : 0
             margins.left: {
                 if (!barWindow.tooltipAnchor) return Theme.popupGapLeft;
                 const p = barWindow.tooltipAnchor.mapToItem(null, 0, 0);

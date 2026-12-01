@@ -35,15 +35,23 @@ PanelWindow {
         }
     }
 
+    readonly property bool isBottomBar: Config.barPosition === "bottom"
+
     visible: root.open || root._closing
     screen: parentBar ? parentBar.screen : null
 
     anchors {
-        top: true
+        top: !root.isBottomBar
+        bottom: root.isBottomBar
         left: true
     }
-    margins.top: parentBar ? parentBar.margins.top + parentBar.height + Theme.popupGapTop
-                              : Theme.barMargin + Theme.barHeight + Theme.popupGapTop
+    margins.top: root.isBottomBar ? 0
+                                  : (parentBar ? parentBar.margins.top + parentBar.height + Theme.popupGapTop
+                                               : Theme.barMargin + Theme.barHeight + Theme.popupGapTop)
+    margins.bottom: root.isBottomBar
+                    ? (parentBar ? parentBar.margins.bottom + parentBar.height + Theme.popupGapTop
+                                 : Theme.barMargin + Theme.barHeight + Theme.popupGapTop)
+                    : 0
     margins.left: 0
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore

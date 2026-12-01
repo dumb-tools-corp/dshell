@@ -121,16 +121,24 @@ Singleton {
         Quickshell.execDetached([root.dthemeBin, "apply"]);
     }
 
-    function applyWallpaper(path) {
+    function applyWallpaper(path, outputName) {
         const p = String(path || "").trim();
         if (p.length === 0) return;
+        const out = String(outputName || "").trim();
+        const isSingle = out.length > 0 && out.toLowerCase() !== "all";
+        const primaryName = Quickshell.screens.length > 0 ? String(Quickshell.screens[0].name || "") : "";
+        const updatePalette = !isSingle || out === primaryName;
         const script =
-            "wp=\"$1\"; dt=\"$2\"; " +
+            "wp=\"$1\"; dt=\"$2\"; out=\"$3\"; run_dt=\"$4\"; " +
             "if ! pgrep -x awww-daemon >/dev/null 2>&1; then (awww-daemon >/dev/null 2>&1 &); sleep 0.25; fi; " +
-            "awww img \"$wp\" --transition-type grow --transition-pos 0.5,0.5 --transition-fps 60 --transition-duration 1.2 >/dev/null 2>&1; " +
-            "if [ -x \"$dt\" ]; then \"$dt\" apply \"$wp\" >/dev/null 2>&1; fi";
-        Quickshell.execDetached(["sh", "-c", script, "_", p, root.dthemeBin]);
-        root.activeWallpaperPath = p;
+            "if [ -n \"$out\" ]; then " +
+            "  awww img -o \"$out\" \"$wp\" --transition-type grow --transition-pos 0.5,0.5 --transition-fps 60 --transition-duration 1.2 >/dev/null 2>&1; " +
+            "else " +
+            "  awww img \"$wp\" --transition-type grow --transition-pos 0.5,0.5 --transition-fps 60 --transition-duration 1.2 >/dev/null 2>&1; " +
+            "fi; " +
+            "if [ \"$run_dt\" = \"1\" ] && [ -x \"$dt\" ]; then \"$dt\" apply \"$wp\" >/dev/null 2>&1; fi";
+        Quickshell.execDetached(["sh", "-c", script, "_", p, root.dthemeBin, isSingle ? out : "", updatePalette ? "1" : "0"]);
+        if (updatePalette) root.activeWallpaperPath = p;
         root.notifyWallpaperChanged();
         wpPostApplyTimer.restart();
     }
@@ -320,7 +328,8 @@ Singleton {
         function setMode(mode: string): void { root.setMode(mode); }
         function setPreset(name: string): void { root.setPreset(name); }
         function setStrength(key: string, value: string): void { root.setStrength(key, value); }
-        function apply(path: string): void { root.applyWallpaper(path); }
+        function apply(path: string): void { root.applyWallpaper(path, ""); }
+        function applyOn(path: string, output: string): void { root.applyWallpaper(path, output); }
         function reapply(): void { root.reapply(); }
     }
 }

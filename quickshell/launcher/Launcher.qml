@@ -108,6 +108,7 @@ PanelWindow {
     property int wallGridCols: 3
     property var wallpaperData: []
     property string activeWallpaperPath: ""
+    property string wallpaperTargetMonitor: ""
     property bool wallpaperLoading: false
     property bool wallpaperSearchActive: false
 
@@ -1657,7 +1658,7 @@ PanelWindow {
             const path = target.wallPath || target.path;
             if (mode === "wallpapers") root.selected = idx;
             root.activeWallpaperPath = path;
-            Theme.applyWallpaper(path);
+            Theme.applyWallpaper(path, root.wallpaperTargetMonitor);
             if (closeAfter) dismiss();
             return;
         }
@@ -1667,7 +1668,7 @@ PanelWindow {
             const p = String(raw || "").trim();
             if (p.length > 0) {
                 root.activeWallpaperPath = p;
-                Theme.applyWallpaper(p);
+                Theme.applyWallpaper(p, root.wallpaperTargetMonitor);
             }
         });
     }
@@ -1697,8 +1698,8 @@ PanelWindow {
                 isActive: root.activeWallpaperPath.length > 0 && wpPath === root.activeWallpaperPath,
                 copyPath: wpPath,
                 actions: [
-                    { label: "Apply", keepOpen: true, run: () => { root.activeWallpaperPath = wpPath; Theme.applyWallpaper(wpPath); } },
-                    { label: "Apply & Close", run: () => { root.activeWallpaperPath = wpPath; Theme.applyWallpaper(wpPath); } },
+                    { label: "Apply", keepOpen: true, run: () => { if (!root.wallpaperTargetMonitor) root.activeWallpaperPath = wpPath; Theme.applyWallpaper(wpPath, root.wallpaperTargetMonitor); } },
+                    { label: "Apply & Close", run: () => { if (!root.wallpaperTargetMonitor) root.activeWallpaperPath = wpPath; Theme.applyWallpaper(wpPath, root.wallpaperTargetMonitor); } },
                     { label: "Copy Path", keepOpen: true, run: () => { Quickshell.execDetached(["wl-copy", wpPath]); Notify.status("Copied wallpaper path"); } }
                 ]
             });
@@ -2494,7 +2495,9 @@ PanelWindow {
                         visible: root.wallpaperGrid && root.results.length > 0
                         items: root.wallpaperGrid ? root.results : []
                         selectedIndex: root.selected
+                        targetMonitor: root.wallpaperTargetMonitor
                         onWidthChanged: root.wallGridCols = cols
+                        onTargetMonitorSelected: (mon) => { root.wallpaperTargetMonitor = mon; }
                         onItemHovered: (idx) => { root.selected = idx; }
                         onItemActivated: (item, actIdx) => {
                             if (item && item.actions && item.actions[actIdx]) {

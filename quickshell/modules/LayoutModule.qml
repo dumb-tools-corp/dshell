@@ -202,7 +202,15 @@ Rectangle {
                         const maxX = Math.max(Theme.popupGapLeft, layoutMenuWin.width - width - Theme.popupGapRight);
                         return Math.round(Math.max(Theme.popupGapLeft, Math.min(maxX, base + p.x)));
                     }
-                    y: (root.parentBar ? (root.parentBar.margins.top + root.parentBar.height) : (Theme.barMargin + Theme.barHeight)) + Theme.popupGapTop
+                    y: {
+                        const isBot = Config.barPosition === "bottom";
+                        const barH = root.parentBar ? root.parentBar.height : Theme.barHeight;
+                        const barM = root.parentBar ? (isBot ? root.parentBar.margins.bottom : root.parentBar.margins.top) : Theme.barMargin;
+                        if (isBot) {
+                            return Math.max(Theme.popupGapTop, layoutMenuWin.height - barM - barH - Theme.popupGapTop - height);
+                        }
+                        return barM + barH + Theme.popupGapTop;
+                    }
                     radius: Theme.popupRadius
                     color: Theme.alpha(Theme.surface, 0.97)
                     border.width: Theme.popupBorderWidth

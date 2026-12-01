@@ -112,17 +112,18 @@ System Services (UPower, PipeWire, NetworkManager, BlueZ, Hyprland, awww, dsearc
 │   ├── NotificationCard.qml    # Shared notification toast/history card
 │   └── panels/                 # Single-source reusable domain panels (also lazy-loaded by SettingsCenter)
 │       ├── BatteryPanel.qml    # 24h chart, hardware stats, 80% saver, top-up once, power profiles
-│       ├── WifiPanel.qml       # Connected card, inline password prompt, network list
-│       ├── BluetoothPanel.qml  # Device list, battery %, connect/disconnect, scan
-│       ├── AudioPanel.qml      # Output/input sliders, device switchers, per-app streams
-│       ├── DisplayPanel.qml    # Multi-monitor presets, scale/mode/rotation, internal/DDC brightness
-│       ├── GeneralSettingsPanel.qml     # Apps/directories, launcher actions, smart contrast & OSD toggles
-│       ├── AppearanceSettingsPanel.qml  # Theme mode, wallpaper presets, corners & bar style
-│       ├── BarDesktopSettingsPanel.qml  # Bar visibility/modules, desktop widgets, stacks & folder contrast
-│       ├── HyprlandSettingsPanel.qml    # Live Hyprland gaps, borders, blur, layout & animation tuning
-│       ├── InputSettingsPanel.qml       # Keyboard repeat, touchpad gestures & pointer sensitivity
-│       ├── LauncherSearchPanel.qml      # dsearch semantic/index settings with native folder pickers
-│       └── KeybindsPanel.qml            # Interactive Hyprland keybind editor & conflict inspector
+│   │   ├── WifiPanel.qml       # Connected card, inline QR share, password prompt, forget & network list
+│   │   ├── BluetoothPanel.qml  # Device list, battery %, connect/disconnect, scan
+│   │   ├── AudioPanel.qml      # Output/input sliders, device switchers, per-app streams
+│   │   ├── DisplayPanel.qml    # Multi-monitor presets, scale/mode/rotation, internal/DDC brightness
+│   │   ├── GeneralSettingsPanel.qml     # Bar behaviour, position, module toggles & hidden tray restore
+│   │   ├── AppearanceSettingsPanel.qml  # Theme mode, wallpaper presets, slideshow, corners & Night Light
+│   │   ├── BarDesktopSettingsPanel.qml  # Bar top/bottom position, module reordering, desktop widgets & OSD
+│   │   ├── HyprlandSettingsPanel.qml    # Live Hyprland gaps, borders, blur, layout & animation tuning
+│   │   ├── WindowRulesPanel.qml         # Visual per-app Hyprland window rules editor (dshell-windowrules.lua)
+│   │   ├── InputSettingsPanel.qml       # Keyboard repeat, touchpad gestures & pointer sensitivity
+│   │   ├── LauncherSearchPanel.qml      # dsearch semantic/index settings with native folder pickers
+│   │   └── KeybindsPanel.qml            # Interactive Hyprland keybind editor & conflict inspector
 │
 ├── overlays/                   # Fullscreen & modal overlays
 │   ├── LockScreen.qml          # Two-stage ext-session-lock-v1 + PAM lockscreen with media controls & live Caps Lock

@@ -57,6 +57,8 @@ Scope {
     property bool recordActive: false
     property string recordPath: ""
     property int recordSeconds: 0
+    property int recordFps: 60             // 60 | 30 | 0 (Auto)
+    property string recordFormat: "mp4"    // "mp4" | "gif"
     property bool recordCountdownEnabled: true
     property bool countdownActive: false
     property int countdownRemaining: 0
@@ -610,13 +612,19 @@ Scope {
         Quickshell.execDetached(["rm", "-f", root.recordStatePath]);
         if (!wasActive || !savedPath) return;
 
+        if (root.recordFormat === "gif") {
+            root.convertVideoToGif(savedPath);
+            return;
+        }
+
         Quickshell.execDetached([
             "sh", "-c",
             "printf 'file://%s\n' \"$1\" | wl-copy -t text/uri-list",
             "sh", savedPath
         ]);
+        const fpsTxt = root.recordFps > 0 ? (" · " + root.recordFps + "fps") : "";
         root.showToast(savedPath, "video",
-            "MP4 · " + ShellState.formatMMSS(elapsed) + " · Saved");
+            "MP4" + fpsTxt + " · " + ShellState.formatMMSS(elapsed) + " · Saved");
     }
 
     Timer {
@@ -633,11 +641,12 @@ Scope {
 
             // Launch wf-recorder in its own detached session (setsid) so closing or reloading
             // Quickshell never interrupts an active recording; persist PID + metadata to disk.
-            let recCmd = "setsid wf-recorder -g \"$2\" -f \"$3\" </dev/null >/dev/null 2>&1 &";
-            if (root.audioMode === "system") {
-                recCmd = "MON=$(pactl get-default-sink 2>/dev/null).monitor; setsid wf-recorder -g \"$2\" --audio=\"$MON\" -f \"$3\" </dev/null >/dev/null 2>&1 &";
-            } else if (root.audioMode === "mic") {
-                recCmd = "setsid wf-recorder -g \"$2\" --audio -f \"$3\" </dev/null >/dev/null 2>&1 &";
+            const fpsFlag = root.recordFps > 0 ? (" -r " + String(root.recordFps)) : "";
+            let recCmd = "setsid wf-recorder" + fpsFlag + " -g \"$2\" -f \"$3\" </dev/null >/dev/null 2>&1 &";
+            if (root.recordFormat !== "gif" && root.audioMode === "system") {
+                recCmd = "MON=$(pactl get-default-sink 2>/dev/null).monitor; setsid wf-recorder" + fpsFlag + " -g \"$2\" --audio=\"$MON\" -f \"$3\" </dev/null >/dev/null 2>&1 &";
+            } else if (root.recordFormat !== "gif" && root.audioMode === "mic") {
+                recCmd = "setsid wf-recorder" + fpsFlag + " -g \"$2\" --audio -f \"$3\" </dev/null >/dev/null 2>&1 &";
             }
             const script =
                 "mkdir -p \"$1\"; " + recCmd + " " +
@@ -1253,32 +1262,84 @@ Scope {
                             }
                         }
 
-                        // Audio mode toggle (shown in Record mode)
+                        // Audio mode toggle (shown in Record mode when MP4 is selected)
                         Rectangle {
                             visible: root.captureMode === "record"
+                            opacity: root.recordFormat === "gif" ? 0.45 : 1.0
                             implicitWidth: audRow.implicitWidth + 12
                             height: 26
                             radius: Config.cornerRadius
-                            color: root.audioMode !== "none" ? Theme.alpha(Theme.primary, 0.22) : Theme.surface_variant
-                            border.width: 1; border.color: Theme.outline_variant
+                            color: (root.recordFormat !== "gif" && root.audioMode !== "none") ? Theme.alpha(Theme.primary, 0.22) : Theme.surface_variant
+                            border.width: 1
+                            border.color: (root.recordFormat !== "gif" && root.audioMode !== "none") ? Theme.primary : Theme.outline_variant
                             Row {
                                 id: audRow; anchors.centerIn: parent; spacing: 4
                                 Text {
-                                    text: root.audioMode === "none" ? "󰖁" : (root.audioMode === "system" ? "󰕾" : "󰍬")
+                                    text: root.recordFormat === "gif" || root.audioMode === "none" ? "󰖁" : (root.audioMode === "system" ? "󰕾" : "󰍬")
                                     font.family: Theme.fontFamily; font.pixelSize: 11; color: Theme.foreground
                                 }
                                 Text {
-                                    text: root.audioMode === "none" ? "Muted" : (root.audioMode === "system" ? "System" : "Mic")
-                                    font.family: Theme.fontFamily; font.pixelSize: 10; color: Theme.foreground
+                                    text: root.recordFormat === "gif" ? "No Audio" : (root.audioMode === "none" ? "Muted" : (root.audioMode === "system" ? "System" : "Mic"))
+                                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: root.recordFormat !== "gif" && root.audioMode !== "none"; color: Theme.foreground
                                 }
                             }
                             MouseArea {
-                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                anchors.fill: parent; enabled: root.recordFormat !== "gif"; cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     if (root.audioMode === "none") root.audioMode = "system";
                                     else if (root.audioMode === "system") root.audioMode = "mic";
                                     else root.audioMode = "none";
                                 }
+                            }
+                        }
+
+                        // Framerate toggle (60fps -> 30fps -> Auto)
+                        Rectangle {
+                            visible: root.captureMode === "record"
+                            implicitWidth: fpsRow.implicitWidth + 12
+                            height: 26
+                            radius: Config.cornerRadius
+                            color: root.recordFps === 60 ? Theme.alpha(Theme.primary, 0.22) : Theme.surface_variant
+                            border.width: 1
+                            border.color: root.recordFps === 60 ? Theme.primary : Theme.outline_variant
+                            Row {
+                                id: fpsRow; anchors.centerIn: parent; spacing: 4
+                                Text { text: "󰓅"; font.family: Theme.fontFamily; font.pixelSize: 11; color: Theme.foreground }
+                                Text {
+                                    text: root.recordFps > 0 ? (root.recordFps + "fps") : "Auto"
+                                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: root.recordFps === 60; color: Theme.foreground
+                                }
+                            }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (root.recordFps === 60) root.recordFps = 30;
+                                    else if (root.recordFps === 30) root.recordFps = 0;
+                                    else root.recordFps = 60;
+                                }
+                            }
+                        }
+
+                        // Format toggle (MP4 vs auto-exported GIF)
+                        Rectangle {
+                            visible: root.captureMode === "record"
+                            implicitWidth: fmtRow.implicitWidth + 12
+                            height: 26
+                            radius: Config.cornerRadius
+                            color: root.recordFormat === "gif" ? Theme.alpha(Theme.primary, 0.22) : Theme.surface_variant
+                            border.width: 1
+                            border.color: root.recordFormat === "gif" ? Theme.primary : Theme.outline_variant
+                            Row {
+                                id: fmtRow; anchors.centerIn: parent; spacing: 4
+                                Text { text: root.recordFormat === "gif" ? "󰵸" : "󰕧"; font.family: Theme.fontFamily; font.pixelSize: 11; color: Theme.foreground }
+                                Text {
+                                    text: root.recordFormat.toUpperCase()
+                                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: root.recordFormat === "gif"; color: Theme.foreground
+                                }
+                            }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.recordFormat = (root.recordFormat === "mp4" ? "gif" : "mp4")
                             }
                         }
 

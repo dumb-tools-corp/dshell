@@ -77,10 +77,19 @@ ColumnLayout {
 
         RowLayout {
             Layout.fillWidth: true
-            Text { Layout.fillWidth: true; text: "Auto-hide top bar"; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; color: Theme.foreground }
+            Text { Layout.fillWidth: true; text: "Auto-hide bar"; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; color: Theme.foreground }
             ToggleSwitch {
                 checked: Config.autoHideBar
                 onToggled: Config.set("autoHideBar", !Config.autoHideBar)
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Text { Layout.fillWidth: true; text: "Bottom bar position"; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; color: Theme.foreground }
+            ToggleSwitch {
+                checked: Config.barPosition === "bottom"
+                onToggled: Config.set("barPosition", Config.barPosition === "bottom" ? "top" : "bottom")
             }
         }
 

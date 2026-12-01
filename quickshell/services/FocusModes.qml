@@ -216,6 +216,37 @@ Singleton {
         onTriggered: root.evaluateSchedule(false)
     }
 
+    // ---- Timed Wallpaper Slideshow (auto-pauses on battery & when screen locked) ----
+    function advanceSlideshow() {
+        if (!Config.isLoaded || (Number(Config.wallpaperSlideshowMinutes) || 0) <= 0) return;
+        if (ShellState.screenLocked) return;
+        if (Config.wallpaperSlideshowPauseBattery && Battery.hasBattery && !Battery.plugged) return;
+        if (slideshowProc.running) return;
+        const dir = Config.expandHome(Config.wallpaperDir || "~/Pictures/Wallpapers");
+        slideshowProc.command = ["python3", Quickshell.shellPath("scripts/list_wallpapers.py"), dir, "random"];
+        slideshowProc.running = true;
+    }
+
+    Process {
+        id: slideshowProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const p = String(text || "").trim();
+                if (p.length > 0 && p !== Theme.activeWallpaperPath) {
+                    Theme.applyWallpaper(p, "");
+                }
+            }
+        }
+    }
+
+    Timer {
+        id: wallpaperSlideshowTimer
+        interval: Math.max(1, Number(Config.wallpaperSlideshowMinutes) || 30) * 60000
+        repeat: true
+        running: Config.isLoaded && (Number(Config.wallpaperSlideshowMinutes) || 0) > 0
+        onTriggered: root.advanceSlideshow()
+    }
+
     Connections {
         target: Config
         function onIsLoadedChanged() {

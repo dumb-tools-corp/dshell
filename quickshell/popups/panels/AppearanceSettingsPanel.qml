@@ -144,8 +144,8 @@ ColumnLayout {
     }
 
     SettingCard {
-        visible: root.matchCard("wallpaper background image picture theme awww")
-        heading: "QUICK WALLPAPER STRIP"
+        visible: root.matchCard("wallpaper background image picture theme awww slideshow rotate random battery")
+        heading: "QUICK WALLPAPER STRIP & SLIDESHOW"
         detail: root.wallpapers.length + " recent"
 
         GridLayout {
@@ -195,6 +195,32 @@ ColumnLayout {
                     }
                 }
             }
+        }
+
+        Divider {}
+
+        SettingChoiceRow {
+            title: "Wallpaper slideshow"
+            subtitle: "Automatically rotate to a random wallpaper on a schedule"
+            currentValue: Config.wallpaperSlideshowMinutes
+            choices: [
+                { label: "Off", value: 0 },
+                { label: "15m", value: 15 },
+                { label: "30m", value: 30 },
+                { label: "1h",  value: 60 },
+                { label: "3h",  value: 180 }
+            ]
+            onPicked: (v) => HyprSettings.setConfig("wallpaperSlideshowMinutes", v, "Wallpaper slideshow")
+        }
+
+        Divider { visible: Config.wallpaperSlideshowMinutes > 0 }
+
+        SettingToggleRow {
+            visible: Config.wallpaperSlideshowMinutes > 0
+            title: "Pause slideshow on battery"
+            subtitle: "Skip timed wallpaper transitions while unplugged"
+            checked: Config.wallpaperSlideshowPauseBattery
+            onToggled: HyprSettings.setConfig("wallpaperSlideshowPauseBattery", !Config.wallpaperSlideshowPauseBattery, "Slideshow battery pause")
         }
 
         FooterButton {

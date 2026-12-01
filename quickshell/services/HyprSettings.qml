@@ -14,6 +14,7 @@ Singleton {
     id: root
 
     readonly property string overridesPath: Quickshell.env("HOME") + "/.config/hypr/conf/dshell-overrides.lua"
+    readonly property string windowRulesPath: Quickshell.env("HOME") + "/.config/hypr/conf/dshell-windowrules.lua"
 
     property bool loaded: false
     property var overrides: ({})       // "section.key" -> value (written to dshell-overrides.lua)
@@ -290,9 +291,109 @@ Singleton {
         }
     }
 
+    function escapeLuaRegex(s) {
+        return String(s || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+
+    function writeWindowRulesFile() {
+        const rules = Array.isArray(Config.customWindowRules) ? Config.customWindowRules : [];
+        const lines = [
+            "-- Auto-managed by Quickshell System Settings (dshell).",
+            "-- Custom per-app Hyprland window rules (hand-edited conf/windowrules.lua is untouched)."
+        ];
+        for (let i = 0; i < rules.length; i++) {
+            const r = rules[i];
+            if (!r || r.enabled === false) continue;
+            const cls = String(r.matchClass || "").trim();
+            const tit = String(r.matchTitle || "").trim();
+            if (!cls && !tit) continue;
+            const safeName = String(r.id || ("dshell-rule-" + (i + 1))).replace(/[^a-zA-Z0-9_-]/g, "-");
+            lines.push("");
+            lines.push("hl.window_rule({");
+            lines.push("\tname = " + luaLiteral(safeName) + ",");
+            lines.push("\tmatch = {");
+            if (cls.length > 0) {
+                const expr = (cls.charAt(0) === "^" || cls.indexOf(".*") !== -1) ? cls : ("^(" + escapeLuaRegex(cls) + ")$");
+                lines.push("\t\tclass = " + luaLiteral(expr) + ",");
+            }
+            if (tit.length > 0) {
+                const tExpr = (tit.charAt(0) === "^" || tit.indexOf(".*") !== -1) ? tit : (".*" + escapeLuaRegex(tit) + ".*");
+                lines.push("\t\ttitle = " + luaLiteral(tExpr) + ",");
+            }
+            lines.push("\t},");
+            if (r.floating) lines.push("\tfloat = true,");
+            if (r.center) lines.push("\tcenter = true,");
+            if (r.pin) lines.push("\tpin = true,");
+            if (r.noBlur) lines.push("\tno_blur = true,");
+            const ws = Number(r.workspace) || 0;
+            if (ws >= 1 && ws <= 10) lines.push("\tworkspace = " + luaLiteral(String(ws)) + ",");
+            const op = Number(r.opacity);
+            if (!isNaN(op) && op >= 0.4 && op < 0.995) {
+                const opStr = op.toFixed(2) + " " + Math.max(0.35, op - 0.05).toFixed(2);
+                lines.push("\topacity = " + luaLiteral(opStr) + ",");
+            }
+            const rw = Math.round(Number(r.width) || 0);
+            const rh = Math.round(Number(r.height) || 0);
+            if (rw >= 120 && rh >= 120) {
+                lines.push("\tsize = { " + rw + ", " + rh + " },");
+            }
+            lines.push("})");
+        }
+        windowRulesFile.setText(lines.join("\n") + "\n");
+        Quickshell.execDetached(["hyprctl", "reload", "config-only"]);
+    }
+
+    function addWindowRule(rule) {
+        const list = (Array.isArray(Config.customWindowRules) ? Config.customWindowRules : []).slice();
+        const entry = Object.assign({
+            id: "dshell-rule-" + Date.now(),
+            enabled: true,
+            matchClass: "",
+            matchTitle: "",
+            floating: false,
+            center: false,
+            pin: false,
+            noBlur: false,
+            workspace: 0,
+            opacity: 1.0,
+            width: 0,
+            height: 0
+        }, rule || ({}));
+        list.unshift(entry);
+        Config.set("customWindowRules", list);
+        writeWindowRulesFile();
+        Notify.status("Window rule added: " + (entry.matchClass || entry.matchTitle));
+    }
+
+    function toggleWindowRule(ruleId) {
+        const list = (Array.isArray(Config.customWindowRules) ? Config.customWindowRules : []).slice();
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].id === ruleId) {
+                list[i] = Object.assign({}, list[i], { enabled: list[i].enabled === false });
+                break;
+            }
+        }
+        Config.set("customWindowRules", list);
+        writeWindowRulesFile();
+    }
+
+    function removeWindowRule(ruleId) {
+        const list = (Array.isArray(Config.customWindowRules) ? Config.customWindowRules : []).filter(r => r && r.id !== ruleId);
+        Config.set("customWindowRules", list);
+        writeWindowRulesFile();
+        Notify.status("Window rule removed");
+    }
+
     FileView {
         id: overridesFile
         path: root.overridesPath
+        watchChanges: false
+        printErrors: false
+    }
+
+    FileView {
+        id: windowRulesFile
+        path: root.windowRulesPath
         watchChanges: false
         printErrors: false
     }

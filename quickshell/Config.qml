@@ -21,6 +21,9 @@ Singleton {
     // Bar
     property int barHeight: 22
     property int barMargin: 0
+    property string barPosition: "top" // "top" | "bottom"
+    property var barLeftOrder: ["ws", "layout", "mpris", "activity"]
+    property var barRightOrder: ["telemetry", "tray", "bt", "caffeine", "net", "vol", "bell", "bat"]
     property bool autoHideBar: false
     property bool barTransparent: false
     property real barOpacity: 1.0
@@ -54,6 +57,7 @@ Singleton {
     // Launcher file search filters (synced alongside dsearch config)
     property var launcherExcludedExtensions: ["bak", "backup", "fos", "tmp", "part", "swp", "lock"]
     property var launcherAllowedExtensions: []
+    property var customWindowRules: []
 
     // Desktop widgets (legacy coordinates kept for backwards compatibility)
     property bool desktopWidgetsEnabled: true
@@ -91,21 +95,24 @@ Singleton {
     property int nightThemeHour: 19
     property string dayWallpaper: ""
     property string nightWallpaper: ""
+    property int wallpaperSlideshowMinutes: 0
+    property bool wallpaperSlideshowPauseBattery: true
 
     readonly property var persistedKeys: [
         "fontFamily", "fontScale", "cornerRadius",
-        "barHeight", "barMargin", "autoHideBar", "barTransparent", "barOpacity", "barSmartContrast", "folderSmartContrast",
+        "barHeight", "barMargin", "barPosition", "barLeftOrder", "barRightOrder", "autoHideBar", "barTransparent", "barOpacity", "barSmartContrast", "folderSmartContrast",
         "showWorkspaces", "showLayout", "showMpris", "showDictation", "showCaffeine", "showDsearch", "showTray",
         "trayCollapsible", "trayHiddenApps",
         "showNetwork", "showBluetooth", "showBattery", "showClock", "showNotificationsBell", "mutedNotificationApps", "showActivityPill", "showSystemTelemetry", "clockFormat",
         "autoPowerProfile", "acPowerProfile", "batteryPowerProfile", "lowBatteryPowerSaverThreshold",
-        "launcherExcludedExtensions", "launcherAllowedExtensions",
+        "launcherExcludedExtensions", "launcherAllowedExtensions", "customWindowRules",
         "desktopWidgetsEnabled", "showDesktopWidgetsButton", "desktopGridSnap", "nativeOsdEnabled", "autoPresetOnFocusMode", "stackAutoRotateSeconds", "desktopClockX", "desktopClockY", "desktopSystemX", "desktopSystemY",
         "desktopWidgets", "desktopWidgetsByMonitor", "desktopLayoutPresets", "activeLayoutPreset",
         "desktopWidgetData", "desktopFolders", "desktopWidgetStacks", "desktopWeatherCity", "desktopWeatherUnits",
         "terminalCmd", "wallpaperDir", "captureSaveDir", "recordingSaveDir",
         "nightLightEnabled", "nightLightTemp",
-        "autoThemeSchedule", "dayThemeHour", "nightThemeHour", "dayWallpaper", "nightWallpaper"
+        "autoThemeSchedule", "dayThemeHour", "nightThemeHour", "dayWallpaper", "nightWallpaper",
+        "wallpaperSlideshowMinutes", "wallpaperSlideshowPauseBattery"
     ]
 
     function expandHome(p) {

@@ -354,8 +354,14 @@ Row {
         PanelWindow {
             id: previewWin
             screen: root.parentBar ? root.parentBar.screen : null
-            anchors { top: true; left: true }
-            margins.top: (root.parentBar ? (root.parentBar.margins.top + root.parentBar.height) : (Theme.barMargin + Theme.barHeight)) + Theme.popupGapTop
+            readonly property bool isBottomBar: Config.barPosition === "bottom"
+            anchors {
+                top: !isBottomBar
+                bottom: isBottomBar
+                left: true
+            }
+            margins.top: isBottomBar ? 0 : ((root.parentBar ? (root.parentBar.margins.top + root.parentBar.height) : (Theme.barMargin + Theme.barHeight)) + Theme.popupGapTop)
+            margins.bottom: isBottomBar ? ((root.parentBar ? (root.parentBar.margins.bottom + root.parentBar.height) : (Theme.barMargin + Theme.barHeight)) + Theme.popupGapTop) : 0
             margins.left: {
                 if (!root.previewAnchor || !root.parentBar) return Theme.popupGapLeft;
                 const p = root.previewAnchor.mapToItem(null, 0, 0);

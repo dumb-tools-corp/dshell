@@ -182,6 +182,14 @@ Singleton {
         actionProc.running = true;
     }
 
+    function forgetNetwork(ssid) {
+        const name = String(ssid || "").trim();
+        if (!name || actionProc.running) return;
+        actionProc.command = ["nmcli", "connection", "delete", "id", name];
+        actionProc.running = true;
+        Notify.status("Forgot Wi-Fi: " + name);
+    }
+
     function parseDetails(raw) {
         const sections = String(raw || "").split("===SECTION===");
         const devText = sections[0] || "";
