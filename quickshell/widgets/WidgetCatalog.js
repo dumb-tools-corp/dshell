@@ -23,20 +23,36 @@ var FOLDER_ICONS = [
     { glyph: "󰒓", name: "Config" },
     { glyph: "󰣆", name: "Apps" },
     { glyph: "󰃭", name: "Calendar" },
-    { glyph: "󰌾", name: "Private" }
+    { glyph: "󰌾", name: "Private" },
+    { glyph: "󰅩", name: "Code" },
+    { glyph: "󰊢", name: "Git" },
+    { glyph: "󰆍", name: "Terminal" },
+    { glyph: "󰅟", name: "Cloud" },
+    { glyph: "󰓎", name: "Starred" },
+    { glyph: "󰣐", name: "Favorites" },
+    { glyph: "󰠮", name: "Notes" },
+    { glyph: "󰏘", name: "Design" }
 ];
 
 // Fixed, wallpaper-independent folder colors so user-chosen folder colors never
-// shift when changing wallpapers.
+// shift when changing wallpapers (users can also enter any custom #RRGGBB hex).
 var FOLDER_COLORS = [
     "#4A90E2", // Blue
-    "#8E6CEF", // Purple
+    "#3B82F6", // Royal
+    "#06B6D4", // Cyan
     "#26B99A", // Teal
     "#4CAF50", // Green
+    "#84CC16", // Lime
     "#F5A623", // Amber
-    "#F06292", // Pink
+    "#F97316", // Orange
     "#E55353", // Red
-    "#90A4AE"  // Slate
+    "#F06292", // Pink
+    "#EC4899", // Magenta
+    "#8E6CEF", // Purple
+    "#6366F1", // Indigo
+    "#A1887F", // Warm Taupe
+    "#90A4AE", // Slate
+    "#E5E7EB"  // Light Silver
 ];
 
 var LEGACY_FOLDER_COLOR_MAP = {

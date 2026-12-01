@@ -4,11 +4,12 @@ import Quickshell
 import "WidgetCatalog.js" as Catalog
 import ".."
 
-// OS-style Desktop Folder icon:
-// - Clean folder icon + label floating directly on the desktop
+// OS-style Desktop Folder reference icon:
+// - Points to any directory on disk without moving or modifying it
+// - Supports custom colors (16 presets + any #RRGGBB hex), custom icons (24 presets + any glyph/emoji), and custom labels
 // - Drag anywhere on the desktop to reposition
 // - Left-click opens the folder in the native file manager (nautilus / xdg-open)
-// - Right-click opens an inline icon & color customizer popover
+// - Right-click opens an inline customizer popover (label, icon, color, open, hide, remove reference)
 Item {
     id: root
 
@@ -20,7 +21,7 @@ Item {
 
     property real boundsWidth: parent ? parent.width : 1920
     property real boundsHeight: parent ? parent.height : 1080
-    property int edgeMargin: 12
+    property int edgeMargin: Math.max(8, Theme.popupGapLeft)
     property int topSafeMargin: Config.barHeight + Config.barMargin + Theme.popupGapTop
 
     property int minWidth: 96
@@ -33,19 +34,52 @@ Item {
     property bool customizerOpen: false
     property var snapCallback: null
 
+    readonly property bool wantsKeyboardFocus: root.customizerOpen
+
     signal activated()
     signal closeRequested()
+    signal removeRequested()
     signal geometryCommitted(real gx, real gy, real gw, real gh, bool gExpanded)
     signal dragEnded()
 
     width: 96
     height: 102
 
-    // Wallpaper-independent fixed folder color (legacy theme keys auto-map to stable hex).
+    // Wallpaper-independent fixed folder color (supports any #RGB / #RRGGBB hex).
     readonly property color accentColor: Catalog.resolveFolderColor(folderColorKey)
     readonly property color glyphOnFolder: (accentColor.r * 0.299 + accentColor.g * 0.587 + accentColor.b * 0.114) > 0.65
         ? "#111318"
         : "#FFFFFF"
+
+    function releaseFocus() {
+        root.customizerOpen = false;
+    }
+
+    function applyHexColor(raw) {
+        let s = String(raw || "").trim();
+        if (s.length > 0 && s.charAt(0) !== "#") s = "#" + s;
+        if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(s)) {
+            Config.updateDesktopFolder(root.folderId, { colorKey: s.toUpperCase() });
+            return true;
+        }
+        return false;
+    }
+
+    function applyCustomGlyph(raw) {
+        const g = String(raw || "").trim();
+        if (g.length > 0) {
+            Config.updateDesktopFolder(root.folderId, { icon: g });
+            return true;
+        }
+        return false;
+    }
+
+    function applyCustomLabel(raw) {
+        const lbl = String(raw || "").trim();
+        if (lbl.length > 0 && lbl !== root.folderLabel) {
+            Config.updateDesktopFolder(root.folderId, { label: lbl });
+        }
+    }
 
     function clampPosition(nx, ny, nw, nh) {
         if (!root.boundsWidth || root.boundsWidth < 200 || !root.boundsHeight || root.boundsHeight < 200) {
@@ -83,7 +117,7 @@ Item {
             spacing: 5
             width: parent.width - 10
 
-            // OS-style layered folder silhouette with customizable emblem glyph
+            // OS-style layered folder silhouette with customizable emblem glyph & color
             Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: 60
@@ -149,10 +183,30 @@ Item {
                         font.family: Theme.fontFamily
                         font.pixelSize: 20
                     }
+
+                    // Subtle shortcut-link indicator in bottom-right corner (non-destructive reference)
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.margins: 2
+                        width: 12
+                        height: 12
+                        radius: Config.cornerRadius
+                        color: Qt.rgba(0, 0, 0, 0.35)
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "↗"
+                            color: "#FFFFFF"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 8
+                            font.bold: true
+                        }
+                    }
                 }
             }
 
-            // Clean desktop label directly on the wallpaper (no background box)
+            // Clean desktop label directly on the wallpaper
             Text {
                 id: labelText
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -175,7 +229,7 @@ Item {
         cursorShape: root.dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
     }
 
-    // Left-click = open in file manager; drag = reposition; right-click = customize icon & color
+    // Left-click = open in file manager; drag = reposition; right-click = customize icon, color & label
     MouseArea {
         id: folderMouse
         anchors.fill: parent
@@ -238,48 +292,88 @@ Item {
         }
     }
 
-    // Inline right-click Icon & Color customizer popover
+    // Inline right-click Folder Customizer popover (Label, 24 Icons + Custom Glyph, 16 Colors + Custom Hex)
     Rectangle {
         id: customizer
         visible: root.customizerOpen
         z: 50
-        width: 212
-        height: popCol.implicitHeight + 16
+        width: 248
+        height: popCol.implicitHeight + 20
         x: (root.x + root.width + width + 16 > root.boundsWidth) ? (-width - 8) : (root.width + 8)
         y: Math.max(-root.y + root.topSafeMargin, Math.min(0, root.boundsHeight - root.y - height - 12))
-        radius: Config.cornerRadius
+        radius: Theme.popupRadius
         color: Theme.surface
-        border.width: 1
-        border.color: Theme.outline_variant
+        border.width: Theme.popupBorderWidth
+        border.color: Theme.popupBorderColor
 
         MouseArea { anchors.fill: parent }
 
         ColumnLayout {
             id: popCol
             anchors.fill: parent
-            anchors.margins: 8
+            anchors.margins: 10
             spacing: 8
 
+            // Header with folder path
             RowLayout {
                 Layout.fillWidth: true
-                Text {
+                spacing: 6
+                ColumnLayout {
                     Layout.fillWidth: true
-                    text: root.folderLabel.toUpperCase()
-                    elide: Text.ElideRight
-                    color: Theme.on_surface_variant
-                    font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true
+                    spacing: 1
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.folderLabel
+                        elide: Text.ElideRight
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: Config.tildePath(root.rootPath)
+                        elide: Text.ElideMiddle
+                        color: Theme.outline
+                        font.family: Theme.fontFamily; font.pixelSize: 9
+                    }
                 }
                 Text {
                     text: "󰅖"
-                    color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 11
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.customizerOpen = false }
+                    color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 12
+                    MouseArea { anchors.fill: parent; anchors.margins: -4; cursorShape: Qt.PointingHandCursor; onClicked: root.customizerOpen = false }
                 }
             }
 
-            // 4x4 icon selector grid
+            // Custom display label input (renames desktop shortcut only, never disk folder)
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 26
+                radius: Config.cornerRadius
+                color: Theme.background
+                border.width: 1
+                border.color: labelIn.activeFocus ? Theme.primary : Theme.outline_variant
+
+                TextInput {
+                    id: labelIn
+                    anchors.fill: parent
+                    anchors.leftMargin: 8; anchors.rightMargin: 8
+                    verticalAlignment: TextInput.AlignVCenter
+                    clip: true
+                    selectByMouse: true
+                    text: root.folderLabel
+                    color: Theme.foreground
+                    selectionColor: Theme.primary
+                    selectedTextColor: Theme.on_primary
+                    font.family: Theme.fontFamily; font.pixelSize: 11
+                    onAccepted: root.applyCustomLabel(text)
+                    onEditingFinished: root.applyCustomLabel(text)
+                    Keys.onEscapePressed: root.customizerOpen = false
+                }
+            }
+
+            // 6x4 icon selector grid (24 curated icons)
             GridLayout {
                 Layout.fillWidth: true
-                columns: 4
+                columns: 6
                 columnSpacing: 4
                 rowSpacing: 4
 
@@ -289,7 +383,7 @@ Item {
                         required property var modelData
                         readonly property bool sel: root.folderIcon === modelData.glyph
                         Layout.fillWidth: true
-                        height: 30
+                        Layout.preferredHeight: 28
                         radius: Config.cornerRadius
                         color: sel ? Theme.alpha(root.accentColor, 0.25) : Theme.alpha(Theme.surface_variant, 0.7)
                         border.width: 1
@@ -299,49 +393,166 @@ Item {
                             anchors.centerIn: parent
                             text: parent.modelData.glyph
                             color: parent.sel ? root.accentColor : Theme.foreground
-                            font.family: Theme.fontFamily; font.pixelSize: 15
+                            font.family: Theme.fontFamily; font.pixelSize: 14
                         }
 
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                Config.updateDesktopFolder(root.folderId, { icon: parent.modelData.glyph });
-                            }
+                            onClicked: Config.updateDesktopFolder(root.folderId, { icon: parent.modelData.glyph })
                         }
                     }
                 }
             }
 
-            // Color accent row (fixed wallpaper-independent colors)
+            // Custom icon glyph / emoji input
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 5
+                spacing: 6
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 24
+                    radius: Config.cornerRadius
+                    color: Theme.background
+                    border.width: 1
+                    border.color: glyphIn.activeFocus ? Theme.primary : Theme.outline_variant
+
+                    TextInput {
+                        id: glyphIn
+                        anchors.fill: parent
+                        anchors.leftMargin: 7; anchors.rightMargin: 7
+                        verticalAlignment: TextInput.AlignVCenter
+                        clip: true
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily; font.pixelSize: 10
+                        onAccepted: {
+                            if (root.applyCustomGlyph(text)) text = "";
+                        }
+                        Text {
+                            visible: !glyphIn.text
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Custom icon / emoji…"
+                            color: Theme.outline; font.family: Theme.fontFamily; font.pixelSize: 10
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 42
+                    Layout.preferredHeight: 24
+                    radius: Config.cornerRadius
+                    color: setGMouse.containsMouse ? Theme.primary : Theme.surface_variant
+                    border.width: 1; border.color: Theme.outline_variant
+                    Text {
+                        anchors.centerIn: parent; text: "Set"
+                        color: setGMouse.containsMouse ? Theme.on_primary : Theme.foreground
+                        font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+                    }
+                    MouseArea {
+                        id: setGMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: { if (root.applyCustomGlyph(glyphIn.text)) glyphIn.text = ""; }
+                    }
+                }
+            }
+
+            // 8x2 Color swatch grid (16 wallpaper-independent colors)
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 8
+                columnSpacing: 5
+                rowSpacing: 5
+
                 Repeater {
                     model: Catalog.FOLDER_COLORS
                     delegate: Rectangle {
                         required property string modelData
                         readonly property color cVal: Catalog.resolveFolderColor(modelData)
                         readonly property bool sel: Catalog.resolveFolderColor(root.folderColorKey).toLowerCase() === modelData.toLowerCase()
-                        width: 19; height: 19; radius: Config.cornerRadius
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 20
+                        radius: Config.cornerRadius
                         color: cVal
                         border.width: sel ? 2 : 1
                         border.color: sel ? Theme.foreground : Theme.outline_variant
                         MouseArea {
                             anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: Config.updateDesktopFolder(root.folderId, { colorKey: parent.modelData })
+                            onClicked: {
+                                Config.updateDesktopFolder(root.folderId, { colorKey: parent.modelData });
+                                hexIn.text = parent.modelData;
+                            }
                         }
+                    }
+                }
+            }
+
+            // Custom #RRGGBB hex color input with live swatch preview
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Rectangle {
+                    Layout.preferredWidth: 24
+                    Layout.preferredHeight: 24
+                    radius: Config.cornerRadius
+                    color: root.accentColor
+                    border.width: 1
+                    border.color: Theme.outline_variant
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 24
+                    radius: Config.cornerRadius
+                    color: Theme.background
+                    border.width: 1
+                    border.color: hexIn.activeFocus ? Theme.primary : Theme.outline_variant
+
+                    TextInput {
+                        id: hexIn
+                        anchors.fill: parent
+                        anchors.leftMargin: 7; anchors.rightMargin: 7
+                        verticalAlignment: TextInput.AlignVCenter
+                        clip: true
+                        text: root.folderColorKey
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily; font.pixelSize: 10
+                        onAccepted: root.applyHexColor(text)
+                        Text {
+                            visible: !hexIn.text
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "#4A90E2"
+                            color: Theme.outline; font.family: Theme.fontFamily; font.pixelSize: 10
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 42
+                    Layout.preferredHeight: 24
+                    radius: Config.cornerRadius
+                    color: setCMouse.containsMouse ? Theme.primary : Theme.surface_variant
+                    border.width: 1; border.color: Theme.outline_variant
+                    Text {
+                        anchors.centerIn: parent; text: "Apply"
+                        color: setCMouse.containsMouse ? Theme.on_primary : Theme.foreground
+                        font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true
+                    }
+                    MouseArea {
+                        id: setCMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: root.applyHexColor(hexIn.text)
                     }
                 }
             }
 
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.outline_variant }
 
+            // Footer actions: Open | Hide | Remove Reference (never deletes disk folder)
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: 5
                 Rectangle {
-                    Layout.fillWidth: true; height: 24; radius: Config.cornerRadius
+                    Layout.fillWidth: true; Layout.preferredHeight: 24; radius: Config.cornerRadius
                     color: opM.containsMouse ? Theme.alpha(Theme.primary, 0.2) : Theme.surface_variant
                     Text { anchors.centerIn: parent; text: "󰏌 Open"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10 }
                     MouseArea {
@@ -350,12 +561,22 @@ Item {
                     }
                 }
                 Rectangle {
-                    Layout.fillWidth: true; height: 24; radius: Config.cornerRadius
+                    Layout.fillWidth: true; Layout.preferredHeight: 24; radius: Config.cornerRadius
+                    color: hdM.containsMouse ? Theme.surface_variant : "transparent"
+                    border.width: 1; border.color: Theme.outline_variant
+                    Text { anchors.centerIn: parent; text: "󰈉 Hide"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                    MouseArea {
+                        id: hdM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: { root.customizerOpen = false; root.closeRequested(); }
+                    }
+                }
+                Rectangle {
+                    Layout.fillWidth: true; Layout.preferredHeight: 24; radius: Config.cornerRadius
                     color: rmM.containsMouse ? Theme.alpha(Theme.error, 0.25) : Theme.surface_variant
-                    Text { anchors.centerIn: parent; text: "󰆴 Hide"; color: rmM.containsMouse ? Theme.error : Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                    Text { anchors.centerIn: parent; text: "󰆴 Unpin"; color: rmM.containsMouse ? Theme.error : Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10 }
                     MouseArea {
                         id: rmM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                        onClicked: { root.customizerOpen = false; root.closeRequested(); }
+                        onClicked: { root.customizerOpen = false; root.removeRequested(); }
                     }
                 }
             }

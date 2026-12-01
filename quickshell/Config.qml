@@ -401,12 +401,21 @@ Singleton {
         return -1;
     }
 
-    function addDesktopFolder(rawPath, customLabel, customIcon, customColorKey) {
+    function addDesktopFolder(rawPath, customLabel, customIcon, customColorKey, targetX, targetY) {
         const normalized = expandHome(rawPath).replace(/\/+$/, "") || "/";
         const list = Array.isArray(desktopFolders) ? desktopFolders.slice() : [];
+        const hasPos = (typeof targetX === "number" && !isNaN(targetX) && typeof targetY === "number" && !isNaN(targetY));
         const existingIdx = findFolderIndexByPath(normalized);
         if (existingIdx >= 0) {
-            list[existingIdx] = Object.assign({}, list[existingIdx], { enabled: true });
+            const patch = { enabled: true };
+            if (hasPos) {
+                patch.x = Math.round(targetX);
+                patch.y = Math.round(targetY);
+            }
+            if (customLabel && String(customLabel).trim().length > 0) patch.label = String(customLabel).trim();
+            if (customIcon && String(customIcon).length > 0) patch.icon = String(customIcon);
+            if (customColorKey && String(customColorKey).length > 0) patch.colorKey = String(customColorKey);
+            list[existingIdx] = Object.assign({}, list[existingIdx], patch);
             root.desktopFolders = list;
             root.desktopLayoutRevision++;
             save();
@@ -417,15 +426,29 @@ Singleton {
         const id = "folder-" + Date.now() + "-" + Math.floor(Math.random() * 1000);
         const col = list.length % 4;
         const row = Math.floor(list.length / 4);
+        // Pick a smart default icon for common directory names if none supplied
+        let autoIcon = "󰉋";
+        const low = fallbackLabel.toLowerCase();
+        if (low === "desktop") autoIcon = "󰟀";
+        else if (low === "documents" || low === "docs") autoIcon = "󰈙";
+        else if (low === "downloads") autoIcon = "󰉍";
+        else if (low === "pictures" || low === "photos" || low === "wallpapers") autoIcon = "󰉏";
+        else if (low === "projects" || low === "code" || low === "dev" || low === "src") autoIcon = "󰅩";
+        else if (low === "music" || low === "audio") autoIcon = "󰌳";
+        else if (low === "videos" || low === "recordings") autoIcon = "󰕧";
+        else if (low === "books") autoIcon = "󰂺";
+        else if (low === "games") autoIcon = "󰊗";
+        else if (low === ".config" || low === "config") autoIcon = "󰒓";
+
         list.push({
             id: id,
             label: (customLabel && String(customLabel).trim().length > 0) ? String(customLabel).trim() : fallbackLabel,
             path: normalized,
-            icon: (customIcon && String(customIcon).length > 0) ? String(customIcon) : "󰉋",
+            icon: (customIcon && String(customIcon).length > 0) ? String(customIcon) : autoIcon,
             colorKey: (customColorKey && String(customColorKey).length > 0) ? String(customColorKey) : "#4A90E2",
             enabled: true,
-            x: 360 + col * 108,
-            y: 236 + row * 112,
+            x: hasPos ? Math.round(targetX) : (360 + col * 108),
+            y: hasPos ? Math.round(targetY) : (236 + row * 112),
             width: 96,
             height: 102,
             expanded: false

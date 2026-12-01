@@ -34,10 +34,115 @@ PanelWindow {
     }
 
     property bool menuOpen: false
+    property real lastContextX: 200
+    property real lastContextY: 160
     property bool anyWidgetWantsKeyboard: false
     property bool suppressKeyboardFocus: false
     property int topZ: 10
     readonly property string screenName: root.screen ? String(root.screen.name || "") : ""
+
+    // Pending folder placement coordinates (used by portal picker, drag-and-drop & clipboard paste)
+    property real pendingDropX: 200
+    property real pendingDropY: 160
+
+    function pinFoldersAt(paths, baseX, baseY) {
+        if (!Array.isArray(paths) || paths.length === 0) return;
+        if (!Config.desktopWidgetsEnabled) Config.set("desktopWidgetsEnabled", true);
+        let added = 0;
+        for (let i = 0; i < paths.length; i++) {
+            const p = String(paths[i] || "").trim();
+            if (!p) continue;
+            const tx = Math.max(Theme.popupGapLeft, Math.min(root.width - 108, baseX + i * 108));
+            const ty = Math.max(Config.barHeight + Config.barMargin + Theme.popupGapTop, Math.min(root.height - 114, baseY));
+            Config.addDesktopFolder(p, "", "", "", tx, ty);
+            added++;
+        }
+        if (added === 1) {
+            const parts = String(paths[0]).split("/").filter(s => s.length > 0);
+            Notify.status("Pinned folder: " + (parts.length > 0 ? parts[parts.length - 1] : paths[0]));
+        } else if (added > 1) {
+            Notify.status("Pinned " + added + " folders to desktop");
+        }
+    }
+
+    function openFolderPortal(xPos, yPos) {
+        if (folderPortalProc.running) return;
+        root.pendingDropX = xPos;
+        root.pendingDropY = yPos;
+        folderPortalProc.command = ["python3", Quickshell.shellPath("scripts/pick_folder.py")];
+        folderPortalProc.running = true;
+    }
+
+    function pasteFolderFromClipboard(xPos, yPos) {
+        if (clipFolderProc.running) return;
+        root.pendingDropX = xPos;
+        root.pendingDropY = yPos;
+        clipFolderProc.command = ["python3", Quickshell.shellPath("scripts/clipboard_folders.py")];
+        clipFolderProc.running = true;
+    }
+
+    function parseDroppedFolders(urls, rawText, xPos, yPos) {
+        const args = ["python3", Quickshell.shellPath("scripts/clipboard_folders.py"), "--parse"];
+        if (urls && urls.length > 0) {
+            for (let i = 0; i < urls.length; i++) args.push(String(urls[i]));
+        }
+        if (rawText && String(rawText).trim().length > 0) {
+            args.push(String(rawText));
+        }
+        if (args.length <= 3) return;
+        root.pendingDropX = xPos;
+        root.pendingDropY = yPos;
+        dropParseProc.command = args;
+        dropParseProc.running = true;
+    }
+
+    Process {
+        id: folderPortalProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const obj = JSON.parse(String(text || "{}"));
+                    if (Array.isArray(obj.paths) && obj.paths.length > 0) {
+                        root.pinFoldersAt(obj.paths, root.pendingDropX, root.pendingDropY);
+                    }
+                } catch (e) {}
+            }
+        }
+    }
+
+    Process {
+        id: clipFolderProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const obj = JSON.parse(String(text || "{}"));
+                    if (Array.isArray(obj.paths) && obj.paths.length > 0) {
+                        root.pinFoldersAt(obj.paths, root.pendingDropX, root.pendingDropY);
+                    } else {
+                        Notify.status("No folder in clipboard to paste");
+                    }
+                } catch (e) {
+                    Notify.status("No folder in clipboard to paste");
+                }
+            }
+        }
+    }
+
+    Process {
+        id: dropParseProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const obj = JSON.parse(String(text || "{}"));
+                    if (Array.isArray(obj.paths) && obj.paths.length > 0) {
+                        root.pinFoldersAt(obj.paths, root.pendingDropX, root.pendingDropY);
+                    } else {
+                        Notify.status("Drop a folder to pin it as a desktop reference");
+                    }
+                } catch (e) {}
+            }
+        }
+    }
 
     // Magnetic snap guide overlay state (visible only while actively dragging a widget or folder)
     property real snapGuideX: -1
@@ -140,6 +245,15 @@ PanelWindow {
                 break;
             }
         }
+        if (!wants) {
+            for (let j = 0; j < folderRepeater.count; j++) {
+                const fc = folderRepeater.itemAt(j);
+                if (fc && fc.wantsKeyboardFocus) {
+                    wants = true;
+                    break;
+                }
+            }
+        }
         root.anyWidgetWantsKeyboard = wants;
     }
 
@@ -150,6 +264,10 @@ PanelWindow {
             if (loader && loader.item && loader.item.releaseFocus) {
                 loader.item.releaseFocus();
             }
+        }
+        for (let j = 0; j < folderRepeater.count; j++) {
+            const fc = folderRepeater.itemAt(j);
+            if (fc && fc.releaseFocus) fc.releaseFocus();
         }
         root.anyWidgetWantsKeyboard = false;
         root.suppressKeyboardFocus = true;
@@ -207,12 +325,72 @@ PanelWindow {
         }
     }
 
+    // Drag-and-drop folders from Nautilus / file managers onto the desktop as references (never moves files).
+    DropArea {
+        id: desktopDropArea
+        anchors.fill: parent
+        z: 9980
+        property bool activeDrag: false
+        property real dragX: 0
+        property real dragY: 0
+
+        onEntered: (drag) => {
+            if (drag.hasUrls || drag.hasText) {
+                drag.accepted = true;
+                drag.action = Qt.CopyAction;
+                activeDrag = true;
+                dragX = drag.x;
+                dragY = drag.y;
+            } else {
+                drag.accepted = false;
+            }
+        }
+
+        onPositionChanged: (drag) => {
+            dragX = drag.x;
+            dragY = drag.y;
+        }
+
+        onExited: activeDrag = false
+
+        onDropped: (drop) => {
+            activeDrag = false;
+            drop.action = Qt.CopyAction;
+            drop.accepted = true;
+            root.parseDroppedFolders(drop.urls, drop.text, Math.round(drop.x - 48), Math.round(drop.y - 51));
+        }
+    }
+
+    // Subtle visual drop indicator while dragging a folder over the desktop
+    Rectangle {
+        visible: desktopDropArea.activeDrag
+        z: 9985
+        x: Math.max(16, Math.min(root.width - width - 16, desktopDropArea.dragX - width / 2))
+        y: Math.max(Config.barHeight + Config.barMargin + 16, Math.min(root.height - height - 16, desktopDropArea.dragY - 46))
+        width: dropHintRow.implicitWidth + 24
+        height: 34
+        radius: Theme.popupRadius
+        color: Theme.alpha(Theme.surface, 0.94)
+        border.width: 1
+        border.color: Theme.primary
+
+        Row {
+            id: dropHintRow
+            anchors.centerIn: parent
+            spacing: 8
+            Text { text: "󰉋"; color: Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 14 }
+            Text { text: "Drop to pin folder reference"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true }
+        }
+    }
+
     // Right-click on the desktop opens the context menu.
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.RightButton
         z: 0
         onClicked: (mouse) => {
+            root.lastContextX = mouse.x;
+            root.lastContextY = mouse.y;
             const menu = contextMenu;
             menu.x = Math.max(12, Math.min(mouse.x, root.width - menu.width - 12));
             menu.y = Math.max(12, Math.min(mouse.y, root.height - menu.height - 12));
@@ -343,7 +521,9 @@ PanelWindow {
                 }
                 onDragEnded: root.clearSnapGuides()
                 onActivated: root.bringToFront(folderCard)
+                onWantsKeyboardFocusChanged: root.refreshWidgetKeyboardFocus()
                 onCloseRequested: Config.updateDesktopFolder(folderCard.folderId, { enabled: false })
+                onRemoveRequested: Config.removeDesktopFolder(folderCard.folderId)
                 onGeometryCommitted: (gx, gy, gw, gh, gExp) => {
                     Config.updateDesktopFolder(folderCard.folderId, {
                         x: gx, y: gy, width: gw, height: gh, expanded: gExp
@@ -447,12 +627,12 @@ PanelWindow {
         id: contextMenu
         visible: root.menuOpen
         z: 9999
-        width: 248
+        width: 256
         height: menuColumn.implicitHeight + 18
         radius: Theme.popupRadius
         color: Theme.surface
-        border.width: 1
-        border.color: Theme.outline_variant
+        border.width: Theme.popupBorderWidth
+        border.color: Theme.popupBorderColor
 
         Column {
             id: menuColumn
@@ -475,16 +655,78 @@ PanelWindow {
                 width: parent.width
                 height: 36
                 radius: Config.cornerRadius
-                color: pickerAction.containsMouse ? Theme.alpha(Theme.primary, 0.18) : "transparent"
+                color: addFolderAction.containsMouse ? Theme.alpha(Theme.primary, 0.18) : "transparent"
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: "󰉋  Add folder to Desktop…"
+                    color: Theme.primary
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                    font.bold: true
+                }
+                MouseArea {
+                    id: addFolderAction
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        const px = Math.round(root.lastContextX - 48);
+                        const py = Math.round(root.lastContextY - 51);
+                        root.releaseDesktopFocus();
+                        root.openFolderPortal(px, py);
+                    }
+                }
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 36
+                radius: Config.cornerRadius
+                color: pasteFolderAction.containsMouse ? Theme.surface_variant : "transparent"
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: "󰅌  Paste folder to Desktop"
+                    color: Theme.foreground
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                }
+                MouseArea {
+                    id: pasteFolderAction
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        const px = Math.round(root.lastContextX - 48);
+                        const py = Math.round(root.lastContextY - 51);
+                        root.releaseDesktopFocus();
+                        root.pasteFolderFromClipboard(px, py);
+                    }
+                }
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Theme.outline_variant
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 36
+                radius: Config.cornerRadius
+                color: pickerAction.containsMouse ? Theme.surface_variant : "transparent"
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 10
                     text: "󰕮  Customize widgets…"
-                    color: Theme.primary
+                    color: Theme.foreground
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSize
-                    font.bold: true
                 }
                 MouseArea {
                     id: pickerAction
@@ -588,5 +830,16 @@ PanelWindow {
         sequence: "Escape"
         enabled: root.menuOpen
         onActivated: root.menuOpen = false
+    }
+
+    Shortcut {
+        sequence: "Ctrl+V"
+        enabled: root.menuOpen
+        onActivated: {
+            const px = Math.round(root.lastContextX - 48);
+            const py = Math.round(root.lastContextY - 51);
+            root.releaseDesktopFocus();
+            root.pasteFolderFromClipboard(px, py);
+        }
     }
 }
