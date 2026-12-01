@@ -12,5 +12,7 @@ singleton Brightness 1.0 services/Brightness.qml
 singleton BluetoothPower 1.0 services/BluetoothPower.qml
 singleton NightLight 1.0 services/NightLight.qml
 singleton Display 1.0 services/Display.qml
+singleton HyprSettings 1.0 services/HyprSettings.qml
+singleton RuntimeState 1.0 services/RuntimeState.qml
 singleton ShellState 1.0 services/ShellState.qml
 singleton FocusModes 1.0 services/FocusModes.qml

@@ -13,6 +13,8 @@ Rectangle {
     property string subtitle: ""
     property bool active: false
     property bool hasDetail: false
+    property bool showFocusRing: false
+    readonly property bool focusHighlighted: activeFocus && showFocusRing
     signal clicked()
     signal detailClicked()
 
@@ -22,10 +24,10 @@ Rectangle {
     implicitHeight: 52
     radius: Config.cornerRadius
     color: active ? (bodyMouse.containsMouse ? Qt.lighter(Theme.primary, 1.1) : Theme.primary)
-                  : ((bodyMouse.containsMouse || activeFocus) ? Theme.alpha(Theme.foreground, 0.10) : Theme.surface_variant)
-    border.color: activeFocus ? (active ? Theme.foreground : Theme.primary)
+                  : ((bodyMouse.containsMouse || focusHighlighted) ? Theme.alpha(Theme.foreground, 0.10) : Theme.surface_variant)
+    border.color: focusHighlighted ? (active ? Theme.foreground : Theme.primary)
                 : (active ? "transparent" : Theme.outline_variant)
-    border.width: activeFocus ? 2 : 1
+    border.width: focusHighlighted ? 2 : 1
 
     Behavior on color { ColorAnimation { duration: 100 } }
 

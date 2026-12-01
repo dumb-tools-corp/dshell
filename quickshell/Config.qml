@@ -523,6 +523,22 @@ Singleton {
         if (isLoaded) saveTimer.restart();
     }
 
+    function flushNow() {
+        if (!isLoaded) return;
+        saveTimer.stop();
+        Quickshell.execDetached(["mkdir", "-p", root.configDir]);
+        const out = {};
+        for (let i = 0; i < root.persistedKeys.length; i++) {
+            const k = root.persistedKeys[i];
+            out[k] = root[k];
+        }
+        configFile.setText(JSON.stringify(out, null, 2));
+    }
+
+    Component.onDestruction: {
+        if (saveTimer.running) root.flushNow();
+    }
+
     function set(key, value) {
         if (root[key] === value) return;
         root[key] = value;
@@ -578,15 +594,7 @@ Singleton {
         id: saveTimer
         interval: 300
         repeat: false
-        onTriggered: {
-            Quickshell.execDetached(["mkdir", "-p", root.configDir]);
-            const out = {};
-            for (let i = 0; i < root.persistedKeys.length; i++) {
-                const k = root.persistedKeys[i];
-                out[k] = root[k];
-            }
-            configFile.setText(JSON.stringify(out, null, 2));
-        }
+        onTriggered: root.flushNow()
     }
 
     FileView {

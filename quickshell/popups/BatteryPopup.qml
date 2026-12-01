@@ -1,25 +1,41 @@
 import QtQuick
+import Quickshell
 import ".."
 import "./panels"
 
-// Bar Battery popup: thin window shell composing the shared BatteryPanel.
+// Bar Battery popup: fixed-height Wayland layer shell with GPU-animated PopupSurface.
 PopupBase {
     id: root
 
     popupName: "battery"
     implicitWidth: 382
-    implicitHeight: Math.min(640, panel.implicitHeight + 32)
+    implicitHeight: 640
+
+    mask: Region {
+        item: surfaceCard
+    }
 
     PopupSurface {
+        id: surfaceCard
         animProgress: root.animProgress
+        surfaceHeight: Math.min(640, Math.max(160, panel.implicitHeight + 32))
+        animateHeight: root.open && root._animShown
+        clip: true
 
-        BatteryPanel {
-            id: panel
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
+        Flickable {
+            anchors.fill: parent
             anchors.margins: 16
-            active: root.open
+            contentWidth: width
+            contentHeight: panel.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+
+            BatteryPanel {
+                id: panel
+                width: parent.width
+                active: root.open
+            }
         }
     }
 }

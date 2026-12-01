@@ -269,8 +269,8 @@ Row {
                 anchors.fill: parent
                 radius: Config.cornerRadius
                 color: Theme.alpha(Theme.surface, 0.96)
-                border.width: 1
-                border.color: Theme.outline_variant
+                border.width: 2
+                border.color: Theme.alpha(Theme.outline, 0.78)
 
                 HoverHandler {
                     onHoveredChanged: {

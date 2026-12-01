@@ -20,12 +20,63 @@ WidgetFrame {
 
     property int totalSecs: 300
     property int leftSecs: 0
+    property double endTimeMs: 0
     property bool active: false
+    property bool _restored: false
+
+    function persistState(immediate) {
+        if (!root._restored) return;
+        RuntimeState.set("quicktimer", {
+            active: root.active,
+            totalSecs: root.totalSecs,
+            leftSecs: root.leftSecs,
+            endTimeMs: root.active ? root.endTimeMs : 0
+        }, !!immediate);
+    }
+
+    function restoreState() {
+        if (!RuntimeState.isLoaded || root._restored) return;
+        const saved = RuntimeState.get("quicktimer", null);
+        if (saved && typeof saved === "object") {
+            root.totalSecs = Math.max(1, Number(saved.totalSecs) || 300);
+            if (saved.active && Number(saved.endTimeMs) > 0) {
+                const left = Math.ceil((Number(saved.endTimeMs) - Date.now()) / 1000);
+                if (left > 0) {
+                    root.leftSecs = left;
+                    root.endTimeMs = Number(saved.endTimeMs);
+                    root.active = true;
+                } else {
+                    root.leftSecs = 0;
+                    root.endTimeMs = 0;
+                    root.active = false;
+                }
+            } else {
+                root.leftSecs = Math.max(0, Number(saved.leftSecs) || 0);
+                root.endTimeMs = 0;
+                root.active = false;
+            }
+        }
+        root._restored = true;
+        root.syncShellTimer();
+    }
 
     function startPreset(mins) {
         totalSecs = mins * 60;
         leftSecs = totalSecs;
+        endTimeMs = Date.now() + totalSecs * 1000;
         active = true;
+        persistState(true);
+    }
+
+    function toggleActive() {
+        if (root.active) {
+            root.active = false;
+            root.endTimeMs = 0;
+        } else if (root.leftSecs > 0) {
+            root.endTimeMs = Date.now() + root.leftSecs * 1000;
+            root.active = true;
+        }
+        persistState(true);
     }
 
     function syncShellTimer() {
@@ -41,12 +92,21 @@ WidgetFrame {
     }
 
     onActiveChanged: syncShellTimer()
-    Component.onDestruction: ShellState.clearTimerIfSource("quicktimer")
+    Component.onCompleted: restoreState()
+    Component.onDestruction: {
+        persistState(true);
+        ShellState.clearTimerIfSource("quicktimer");
+    }
+
+    Connections {
+        target: RuntimeState
+        function onIsLoadedChanged() { if (RuntimeState.isLoaded) root.restoreState(); }
+    }
 
     Connections {
         target: ShellState
         function onToggleTimerRequested() {
-            if (ShellState.timerSource === "quicktimer") root.active = !root.active;
+            if (ShellState.timerSource === "quicktimer") root.toggleActive();
         }
     }
 
@@ -55,12 +115,17 @@ WidgetFrame {
         running: root.visible && root.active
         repeat: true
         onTriggered: {
-            if (root.leftSecs > 1) {
-                root.leftSecs--;
-                ShellState.timerRemainingSecs = root.leftSecs;
+            const left = root.endTimeMs > 0
+                ? Math.max(0, Math.ceil((root.endTimeMs - Date.now()) / 1000))
+                : Math.max(0, root.leftSecs - 1);
+            if (left > 0) {
+                root.leftSecs = left;
+                ShellState.timerRemainingSecs = left;
             } else {
                 root.leftSecs = 0;
+                root.endTimeMs = 0;
                 root.active = false;
+                root.persistState(true);
                 Notify.status("Quick timer finished!");
             }
         }
@@ -87,7 +152,7 @@ WidgetFrame {
                 color: root.active ? Theme.alpha(Theme.warning, 0.22) : Theme.alpha(Theme.primary, 0.22)
                 border.width: 1; border.color: root.active ? Theme.warning : Theme.primary
                 Text { anchors.centerIn: parent; text: root.active ? "Pause" : "Resume"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
-                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.active = !root.active }
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.toggleActive() }
             }
         }
 

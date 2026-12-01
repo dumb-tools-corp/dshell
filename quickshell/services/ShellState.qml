@@ -61,18 +61,65 @@ Singleton {
     readonly property bool micInUse: micStreams.length > 0
 
     // Built-in fallback timer used when Focus Mode starts a Pomodoro without the widget open
+    property double focusEndTimeMs: 0
+    property bool _focusTimerRestored: false
+
+    function persistFocusTimer(immediate) {
+        if (!root._focusTimerRestored) return;
+        if (root.timerRunning && root.timerSource === "focus" && root.focusEndTimeMs > 0) {
+            RuntimeState.set("focusTimer", {
+                running: true,
+                label: root.timerLabel,
+                totalSecs: root.timerTotalSecs,
+                endTimeMs: root.focusEndTimeMs
+            }, !!immediate);
+        } else {
+            RuntimeState.set("focusTimer", null, !!immediate);
+        }
+    }
+
+    function restoreFocusTimer() {
+        if (!RuntimeState.isLoaded || root._focusTimerRestored) return;
+        const saved = RuntimeState.get("focusTimer", null);
+        if (saved && saved.running && Number(saved.endTimeMs) > 0) {
+            const left = Math.ceil((Number(saved.endTimeMs) - Date.now()) / 1000);
+            if (left > 0) {
+                root.timerSource = "focus";
+                root.timerLabel = String(saved.label || "Focus");
+                root.timerTotalSecs = Math.max(left, Number(saved.totalSecs) || left);
+                root.timerRemainingSecs = left;
+                root.focusEndTimeMs = Number(saved.endTimeMs);
+                root.timerRunning = true;
+            } else {
+                RuntimeState.set("focusTimer", null, false);
+            }
+        }
+        root._focusTimerRestored = true;
+    }
+
+    Connections {
+        target: RuntimeState
+        function onIsLoadedChanged() { if (RuntimeState.isLoaded) root.restoreFocusTimer(); }
+    }
+    Component.onCompleted: root.restoreFocusTimer()
+
     Timer {
         id: internalFocusTimer
         interval: 1000
         repeat: true
         running: root.timerRunning && root.timerSource === "focus"
         onTriggered: {
-            if (root.timerRemainingSecs > 1) {
-                root.timerRemainingSecs--;
+            const left = root.focusEndTimeMs > 0
+                ? Math.max(0, Math.ceil((root.focusEndTimeMs - Date.now()) / 1000))
+                : Math.max(0, root.timerRemainingSecs - 1);
+            if (left > 0) {
+                root.timerRemainingSecs = left;
             } else {
                 root.timerRemainingSecs = 0;
+                root.focusEndTimeMs = 0;
                 root.timerRunning = false;
                 root.timerSource = "";
+                root.persistFocusTimer(true);
                 Notify.status("Focus session complete!");
             }
         }
@@ -84,7 +131,9 @@ Singleton {
         root.timerLabel = "Focus";
         root.timerTotalSecs = secs;
         root.timerRemainingSecs = secs;
+        root.focusEndTimeMs = Date.now() + secs * 1000;
         root.timerRunning = true;
+        root.persistFocusTimer(true);
     }
 
     function clearTimerIfSource(src) {
@@ -94,6 +143,10 @@ Singleton {
             root.timerTotalSecs = 0;
             root.timerLabel = "";
             root.timerSource = "";
+            if (src === "focus") {
+                root.focusEndTimeMs = 0;
+                root.persistFocusTimer(true);
+            }
         }
     }
 

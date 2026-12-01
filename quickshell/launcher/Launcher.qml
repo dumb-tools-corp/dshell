@@ -41,7 +41,7 @@ PanelWindow {
         homeDir + "/Projects"
     ]
 
-    readonly property var modeOrder: ["all", "files", "clipboard", "emoji", "wallpapers", "widgets"]
+    readonly property var modeOrder: ["all", "files", "clipboard", "emoji", "wallpapers", "widgets", "settings"]
     readonly property var modeMeta: ({
         all:        { label: "All",        glyph: "󰍉", hint: "Search apps, files, or !ask / !ocr / !web / !cal / !sh…" },
         files:      { label: "Files",      glyph: "󰈔", hint: "Search filenames & indexed contents (type: source: after:)…" },
@@ -49,6 +49,7 @@ PanelWindow {
         emoji:      { label: "Emoji",      glyph: "󰞅", hint: "Search emoji…" },
         wallpapers: { label: "Wallpapers", glyph: "󰸉", hint: "hjkl/arrows navigate · / search · R random · ^T theme" },
         widgets:    { label: "Widgets",    glyph: "󰕮", hint: "Search widgets & folders…" },
+        settings:   { label: "Settings",   glyph: "󰒓", hint: "Filter launcher, search engine, bar & theme settings…" },
         hidden:     { label: "Hidden",     glyph: "󰈉", hint: "Hidden applications (Ctrl+B to unhide)…" },
         dmenu:      { label: "Select",     glyph: "󰘳", hint: "Filter options…" }
     })
@@ -73,7 +74,8 @@ PanelWindow {
         { id: "mode-foc",  title: "Toggle Focus Mode",                    kw: "focus mode dnd pomodoro work",             glyph: "󰔟", cmd: ["quickshell", "ipc", "call", "mode", "toggle", "focus"] },
         { id: "mode-pre",  title: "Toggle Presentation Mode",             kw: "presentation screen share dnd caffeine",   glyph: "󰐨", cmd: ["quickshell", "ipc", "call", "mode", "toggle", "presentation"] },
         { id: "mode-ngt",  title: "Toggle Night Mode",                    kw: "night mode dark warm light dnd",           glyph: "󰖔", cmd: ["quickshell", "ipc", "call", "mode", "toggle", "night"] },
-        { id: "search-cfg", title: "Search & Filetype Settings",          kw: "dsearch settings filetypes extensions exclude filter", glyph: "󰒓", keepOpen: true, fn: () => { root.searchSettingsOpen = true; } },
+        { id: "sys-settings", title: "All Settings (Hyprland & Shell)",    kw: "settings system hyprland gaps blur input appearance bar omasettings preferences", glyph: "󰒓", cmd: ["quickshell", "ipc", "call", "settings", "toggle"] },
+        { id: "search-cfg", title: "Launcher & Search Settings",           kw: "dsearch settings filetypes extensions exclude filter bar theme", glyph: "󰒓", mode: "settings" },
         { id: "wifi",      title: "Wi-Fi Panel",                          kw: "wifi wi-fi network internet",              glyph: "󰖩", cmd: ["quickshell", "ipc", "call", "popup", "toggle", "wifi"] },
         { id: "bluetooth", title: "Bluetooth Panel",                      kw: "bluetooth devices pair",                   glyph: "󰂯", cmd: ["quickshell", "ipc", "call", "popup", "toggle", "bluetooth"] },
         { id: "reidx",     title: "Refresh File & Vector Index",       kw: "reindex refresh files vector fts5 cache",       glyph: "󰑓", keepOpen: true, fn: () => root.rebuildFileCache(true) },
@@ -105,7 +107,7 @@ PanelWindow {
     property string pendingPasteText: ""
     property int presentGeneration: 0
     property bool actionsOpen: false
-    property bool searchSettingsOpen: false
+    property string lastNonSettingsMode: "all"
     property int filterRev: 0
     property int actionIndex: 0
     property string confirmKey: ""
@@ -496,6 +498,9 @@ PanelWindow {
         const nextMode = normalizeMode(m);
         if (mode === "dmenu" && nextMode !== "dmenu" && dmenuOutPath) finishDmenu("");
         const changed = nextMode !== mode;
+        if (nextMode === "settings" && mode !== "settings" && mode !== "dmenu") {
+            lastNonSettingsMode = mode;
+        }
         mode = nextMode;
         if (changed) {
             query = "";
@@ -609,7 +614,6 @@ PanelWindow {
         }
         open = false;
         actionsOpen = false;
-        searchSettingsOpen = false;
         confirmKey = "";
     }
 
@@ -1918,7 +1922,7 @@ PanelWindow {
         if (mode === "files") return fileItemsFromCache(terms, 80);
         if (mode === "emoji") return emojiItems(terms);
         if (mode === "wallpapers") return wallpaperItems(terms);
-        if (mode === "widgets") return [];
+        if (mode === "widgets" || mode === "settings") return [];
         return rootItems(q, terms);
     }
 
@@ -1927,7 +1931,8 @@ PanelWindow {
     readonly property bool grid: mode === "emoji"
     readonly property bool wallpaperGrid: mode === "wallpapers"
     readonly property bool widgetsMode: mode === "widgets"
-    readonly property bool showPreview: !searchSettingsOpen && !wallpaperGrid && !widgetsMode && (root.isRagBangActive() || ((mode === "clipboard" || mode === "files") || (mode === "all" && current !== null && current.preview !== undefined))) && results.length > 0
+    readonly property bool settingsMode: mode === "settings"
+    readonly property bool showPreview: !settingsMode && !wallpaperGrid && !widgetsMode && (root.isRagBangActive() || ((mode === "clipboard" || mode === "files") || (mode === "all" && current !== null && current.preview !== undefined))) && results.length > 0
 
     onResultsChanged: {
         if (selected >= results.length) selected = Math.max(0, results.length - 1);
@@ -2094,13 +2099,13 @@ PanelWindow {
             break;
         case Qt.Key_Comma:
             if (ctrl && mode !== "dmenu") {
-                searchSettingsOpen = !searchSettingsOpen;
-                actionsOpen = false;
+                if (settingsMode) setMode(lastNonSettingsMode);
+                else setMode("settings");
                 return;
             }
             break;
         case Qt.Key_Escape:
-            if (searchSettingsOpen) { searchSettingsOpen = false; searchInput.forceActiveFocus(); return; }
+            if (settingsMode && searchInput.text.length > 0) { searchInput.text = ""; return; }
             if (widgetsMode && widgetsView.isEditing) { widgetsView.closeEditor(); return; }
             if (actionsOpen) actionsOpen = false; else dismiss();
             return;
@@ -2117,8 +2122,14 @@ PanelWindow {
                 }
             }
             return;
-        case Qt.Key_Down: move(grid ? gridCols : 1); return;
-        case Qt.Key_Up: move(grid ? -gridCols : -1); return;
+        case Qt.Key_Down:
+            if (settingsMode && searchInput.text.length === 0) { searchSettingsView.stepCategory(1); return; }
+            move(grid ? gridCols : 1);
+            return;
+        case Qt.Key_Up:
+            if (settingsMode && searchInput.text.length === 0) { searchSettingsView.stepCategory(-1); return; }
+            move(grid ? -gridCols : -1);
+            return;
         case Qt.Key_PageDown: move(8); return;
         case Qt.Key_PageUp: move(-8); return;
         case Qt.Key_Left: if (grid && !actionsOpen) { move(-1); return; } break;
@@ -2173,7 +2184,7 @@ PanelWindow {
             break;
         case Qt.Key_N: if (ctrl) { move(1); return; } break;
         case Qt.Key_P: if (ctrl) { move(-1); return; } break;
-        case Qt.Key_1: case Qt.Key_2: case Qt.Key_3: case Qt.Key_4: case Qt.Key_5: case Qt.Key_6:
+        case Qt.Key_1: case Qt.Key_2: case Qt.Key_3: case Qt.Key_4: case Qt.Key_5: case Qt.Key_6: case Qt.Key_7:
             if (alt && mode !== "dmenu" && (ev.key - Qt.Key_1) < modeOrder.length) {
                 setMode(modeOrder[ev.key - Qt.Key_1]);
                 return;
@@ -2464,11 +2475,12 @@ PanelWindow {
                         text: root.mode === "dmenu" ? "󰘳"
                             : (root.mode === "wallpapers" ? "󰸉"
                             : (root.mode === "widgets" ? "󰕮"
+                            : (root.mode === "settings" ? "󰒓"
                             : (root.query.charAt(0) === "!"
                                 ? (root.currentBangType() === "dsearch-rag" ? "󰚩"
                                 : (root.currentBangType() === "dsearch-filter" ? "󰍉"
                                 : ((["cmd", "command", "sh", "shell"].indexOf(root.currentBangType()) >= 0) ? "󰆍" : "󰖟")))
-                                : "󰍉")))
+                                : "󰍉"))))
                         font.family: Theme.fontFamily
                         font.pixelSize: 19
                         color: Theme.primary
@@ -2555,7 +2567,7 @@ PanelWindow {
                         id: listView
                         anchors.fill: parent
                         anchors.margins: 6
-                        visible: !root.searchSettingsOpen && !root.grid && !root.wallpaperGrid && !root.widgetsMode && root.results.length > 0
+                        visible: !root.settingsMode && !root.grid && !root.wallpaperGrid && !root.widgetsMode && root.results.length > 0
                         clip: true
                         model: root.results
                         boundsBehavior: Flickable.StopAtBounds
@@ -2581,7 +2593,7 @@ PanelWindow {
                         id: gridView
                         anchors.fill: parent
                         anchors.margins: 8
-                        visible: !root.searchSettingsOpen && root.grid && !root.wallpaperGrid && root.results.length > 0
+                        visible: !root.settingsMode && root.grid && !root.wallpaperGrid && root.results.length > 0
                         clip: true
                         model: root.results
                         boundsBehavior: Flickable.StopAtBounds
@@ -2623,7 +2635,7 @@ PanelWindow {
                         id: wallGridView
                         anchors.fill: parent
                         anchors.margins: 8
-                        visible: !root.searchSettingsOpen && root.wallpaperGrid && root.results.length > 0
+                        visible: !root.settingsMode && root.wallpaperGrid && root.results.length > 0
                         clip: true
                         model: root.wallpaperGrid ? root.results : []
                         boundsBehavior: Flickable.StopAtBounds
@@ -2727,27 +2739,28 @@ PanelWindow {
                     WidgetsView {
                         id: widgetsView
                         anchors.fill: parent
-                        visible: !root.searchSettingsOpen && root.widgetsMode
+                        visible: !root.settingsMode && root.widgetsMode
                         searchQuery: root.query
                     }
 
-                    // ---- Integrated Search & dsearch Settings View (same 760x520 sharp frame)
+                    // ---- Dedicated Launcher & Shell Settings View (first-class mode: "settings")
                     SearchSettingsView {
                         id: searchSettingsView
                         anchors.fill: parent
-                        visible: root.searchSettingsOpen
-                        onCloseRequested: {
-                            root.searchSettingsOpen = false;
-                            searchInput.forceActiveFocus();
-                        }
+                        visible: root.settingsMode
+                        searchQuery: root.query
                         onFiltersChanged: root.filterRev++
                         onSyncFilesRequested: root.rebuildFileCache(true)
                         onSyncImagesRequested: root.rebuildImageIndex()
+                        onReloadBangsRequested: {
+                            root.loadBangConfig();
+                            Notify.status("Launcher bangs reloaded");
+                        }
                     }
 
                     Text {
                         anchors.centerIn: parent
-                        visible: !root.searchSettingsOpen && !root.widgetsMode && root.results.length === 0
+                        visible: !root.settingsMode && !root.widgetsMode && root.results.length === 0
                         horizontalAlignment: Text.AlignHCenter
                         text: root.emptyText()
                         color: Theme.on_surface_variant
@@ -2779,13 +2792,15 @@ PanelWindow {
                 Text {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
-                    text: root.widgetsMode
+                    text: root.settingsMode
+                          ? "↑↓ Sections · Type to filter settings · ⇥ Mode · Esc Close"
+                          : (root.widgetsMode
                           ? "84 widgets + desktop folders · click 󰏫 to edit settings · Esc Close"
                           : (root.wallpaperGrid
                           ? (root.results.length + " wallpapers · hjkl/↑↓←→ · R Random · ^T " + (Theme.isDark ? "Light" : "Dark") + " · / Search")
                           : (root.grid && root.current ? (root.current.glyph + "  " + root.current.title)
                           : (root.results.length + (root.results.length === 1 ? " result" : " results")
-                             + (root.fileIndexing ? " · indexing…" : (root.imageIndexing ? " · indexing images…" : "")))))
+                             + (root.fileIndexing ? " · indexing…" : (root.imageIndexing ? " · indexing images…" : ""))))))
                     color: Theme.on_surface_variant
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeSmall
@@ -2814,19 +2829,18 @@ PanelWindow {
                 Text {
                     visible: root.mode !== "dmenu"
                     text: "⌃,  Settings"
-                    color: (root.searchSettingsOpen || footerSettingsM.containsMouse) ? Theme.primary : Theme.on_surface_variant
+                    color: (root.settingsMode || footerSettingsM.containsMouse) ? Theme.primary : Theme.on_surface_variant
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeSmall
-                    font.bold: root.searchSettingsOpen
+                    font.bold: root.settingsMode
                     MouseArea {
                         id: footerSettingsM
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            root.searchSettingsOpen = !root.searchSettingsOpen;
-                            root.actionsOpen = false;
-                            if (!root.searchSettingsOpen) searchInput.forceActiveFocus();
+                            if (root.settingsMode) root.setMode(root.lastNonSettingsMode);
+                            else root.setMode("settings");
                         }
                     }
                 }

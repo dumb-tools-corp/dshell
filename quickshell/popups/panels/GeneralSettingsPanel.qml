@@ -173,4 +173,15 @@ ColumnLayout {
             }
         }
     }
+
+    Divider {}
+
+    FooterButton {
+        glyph: "󰒓"
+        label: "Open All Settings…"
+        onClicked: {
+            Quickshell.execDetached(["quickshell", "ipc", "call", "popup", "close"]);
+            Quickshell.execDetached(["quickshell", "ipc", "call", "settings", "open"]);
+        }
+    }
 }

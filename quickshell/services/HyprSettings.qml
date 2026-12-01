@@ -1,0 +1,365 @@
+pragma Singleton
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import Quickshell.Hyprland
+
+// omaSettings-inspired live Hyprland & shell configuration engine:
+// - Reads live Hyprland options via `hyprctl getoption`
+// - Applies edits instantly via `hyprctl eval "hl.config(...)"`
+// - Persists ONLY modified overrides safely to ~/.config/hypr/conf/dshell-overrides.lua
+//   (never overwrites hand-edited decorations.lua / devices.lua / keymaps.lua)
+// - Tracks session changes with per-change Undo and Undo All.
+Singleton {
+    id: root
+
+    readonly property string overridesPath: Quickshell.env("HOME") + "/.config/hypr/conf/dshell-overrides.lua"
+
+    property bool loaded: false
+    property var overrides: ({})       // "section.key" -> value (written to dshell-overrides.lua)
+    property var history: []           // [{ id, label, domain, path, oldVal, newVal }]
+    property int _nextHistoryId: 1
+
+    // ---- Live Hyprland state ----
+    property int gapsIn: 5
+    property int gapsOut: 11
+    property int borderSize: 2
+    property string layout: "dwindle"
+    property int rounding: 0
+    property real activeOpacity: 0.92
+    property real inactiveOpacity: 0.95
+    property bool dimInactive: true
+    property real dimStrength: 0.05
+    property bool blurEnabled: true
+    property int blurSize: 8
+    property int blurPasses: 1
+    property bool animationsEnabled: true
+
+    // ---- Input & Devices ----
+    property string kbLayout: "us"
+    property int followMouse: 1
+    property real sensitivity: 0.0
+    property int repeatRate: 25
+    property int repeatDelay: 600
+    property bool naturalScroll: true
+    property bool tapToClick: true
+
+    function refresh() {
+        if (!readProc.running) readProc.running = true;
+    }
+
+    function recordChange(label, domain, path, oldVal, newVal) {
+        if (String(oldVal) === String(newVal)) return;
+        const list = root.history.slice();
+        // Coalesce rapid repeated edits to the same setting while preserving the original baseline oldVal
+        for (let i = 0; i < list.length; i++) {
+            if (list[i].domain === domain && list[i].path === path) {
+                const origOld = list[i].oldVal;
+                list.splice(i, 1);
+                if (String(origOld) === String(newVal)) {
+                    root.history = list;
+                    return;
+                }
+                list.unshift({
+                    id: root._nextHistoryId++,
+                    label: label,
+                    domain: domain,
+                    path: path,
+                    oldVal: origOld,
+                    newVal: newVal
+                });
+                root.history = list.slice(0, 40);
+                return;
+            }
+        }
+        list.unshift({
+            id: root._nextHistoryId++,
+            label: label,
+            domain: domain,
+            path: path,
+            oldVal: oldVal,
+            newVal: newVal
+        });
+        root.history = list.slice(0, 40);
+    }
+
+    function luaLiteral(v) {
+        if (typeof v === "boolean") return v ? "true" : "false";
+        if (typeof v === "number") return String(Math.round(v * 1000) / 1000);
+        return "'" + String(v || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+    }
+
+    function buildLuaConfigExpr(path, val) {
+        // Supports 2-level ("general.gaps_out") and 3-level ("decoration.blur.size", "input.touchpad.natural_scroll")
+        const parts = String(path).split(".");
+        if (parts.length === 2) {
+            return "hl.config({ " + parts[0] + " = { " + parts[1] + " = " + luaLiteral(val) + " } })";
+        }
+        if (parts.length === 3) {
+            return "hl.config({ " + parts[0] + " = { " + parts[1] + " = { " + parts[2] + " = " + luaLiteral(val) + " } } })";
+        }
+        return "";
+    }
+
+    function buildKeywordFallback(path, val) {
+        const kwPath = String(path).replace(/\./g, ":").replace("tap_to_click", "tap-to-click");
+        const vStr = typeof val === "boolean" ? (val ? "true" : "false") : String(val);
+        return kwPath + " " + vStr;
+    }
+
+    function writeOverridesFile() {
+        const tree = ({});
+        const keys = Object.keys(root.overrides || ({}));
+        for (let i = 0; i < keys.length; i++) {
+            const p = keys[i];
+            const val = root.overrides[p];
+            const parts = p.split(".");
+            if (parts.length === 2) {
+                if (!tree[parts[0]]) tree[parts[0]] = ({});
+                tree[parts[0]][parts[1]] = val;
+            } else if (parts.length === 3) {
+                if (!tree[parts[0]]) tree[parts[0]] = ({});
+                if (!tree[parts[0]][parts[1]] || typeof tree[parts[0]][parts[1]] !== "object") {
+                    tree[parts[0]][parts[1]] = ({});
+                }
+                tree[parts[0]][parts[1]][parts[2]] = val;
+            }
+        }
+
+        const lines = [
+            "-- Auto-managed by Quickshell System Settings (dshell).",
+            "-- Safe overrides layer: your hand-edited conf/*.lua files are untouched.",
+            "hl.config({"
+        ];
+        const secs = Object.keys(tree).sort();
+        for (let i = 0; i < secs.length; i++) {
+            const s = secs[i];
+            lines.push("\t" + s + " = {");
+            const sub = tree[s];
+            const skeys = Object.keys(sub).sort();
+            for (let j = 0; j < skeys.length; j++) {
+                const k = skeys[j];
+                const v = sub[k];
+                if (v !== null && typeof v === "object") {
+                    lines.push("\t\t" + k + " = {");
+                    const nkeys = Object.keys(v).sort();
+                    for (let m = 0; m < nkeys.length; m++) {
+                        lines.push("\t\t\t" + nkeys[m] + " = " + luaLiteral(v[nkeys[m]]) + ",");
+                    }
+                    lines.push("\t\t},");
+                } else {
+                    lines.push("\t\t" + k + " = " + luaLiteral(v) + ",");
+                }
+            }
+            lines.push("\t},");
+        }
+        lines.push("})");
+        overridesFile.setText(lines.join("\n") + "\n");
+    }
+
+    function applyLocalProp(path, val) {
+        if (path === "general.gaps_in") root.gapsIn = Number(val);
+        else if (path === "general.gaps_out") root.gapsOut = Number(val);
+        else if (path === "general.border_size") root.borderSize = Number(val);
+        else if (path === "general.layout") root.layout = String(val);
+        else if (path === "decoration.rounding") root.rounding = Number(val);
+        else if (path === "decoration.active_opacity") root.activeOpacity = Number(val);
+        else if (path === "decoration.inactive_opacity") root.inactiveOpacity = Number(val);
+        else if (path === "decoration.dim_inactive") root.dimInactive = !!val;
+        else if (path === "decoration.dim_strength") root.dimStrength = Number(val);
+        else if (path === "decoration.blur.enabled") root.blurEnabled = !!val;
+        else if (path === "decoration.blur.size") root.blurSize = Number(val);
+        else if (path === "decoration.blur.passes") root.blurPasses = Number(val);
+        else if (path === "animations.enabled") root.animationsEnabled = !!val;
+        else if (path === "input.kb_layout") root.kbLayout = String(val);
+        else if (path === "input.follow_mouse") root.followMouse = Number(val);
+        else if (path === "input.sensitivity") root.sensitivity = Number(val);
+        else if (path === "input.repeat_rate") root.repeatRate = Number(val);
+        else if (path === "input.repeat_delay") root.repeatDelay = Number(val);
+        else if (path === "input.touchpad.natural_scroll") root.naturalScroll = !!val;
+        else if (path === "input.touchpad.tap_to_click") root.tapToClick = !!val;
+    }
+
+    function currentHyprValue(path) {
+        if (path === "general.gaps_in") return root.gapsIn;
+        if (path === "general.gaps_out") return root.gapsOut;
+        if (path === "general.border_size") return root.borderSize;
+        if (path === "general.layout") return root.layout;
+        if (path === "decoration.rounding") return root.rounding;
+        if (path === "decoration.active_opacity") return root.activeOpacity;
+        if (path === "decoration.inactive_opacity") return root.inactiveOpacity;
+        if (path === "decoration.dim_inactive") return root.dimInactive;
+        if (path === "decoration.dim_strength") return root.dimStrength;
+        if (path === "decoration.blur.enabled") return root.blurEnabled;
+        if (path === "decoration.blur.size") return root.blurSize;
+        if (path === "decoration.blur.passes") return root.blurPasses;
+        if (path === "animations.enabled") return root.animationsEnabled;
+        if (path === "input.kb_layout") return root.kbLayout;
+        if (path === "input.follow_mouse") return root.followMouse;
+        if (path === "input.sensitivity") return root.sensitivity;
+        if (path === "input.repeat_rate") return root.repeatRate;
+        if (path === "input.repeat_delay") return root.repeatDelay;
+        if (path === "input.touchpad.natural_scroll") return root.naturalScroll;
+        if (path === "input.touchpad.tap_to_click") return root.tapToClick;
+        return null;
+    }
+
+    function setHypr(path, val, label, skipHistory) {
+        const oldVal = currentHyprValue(path);
+        applyLocalProp(path, val);
+        const next = Object.assign({}, root.overrides || ({}));
+        next[path] = val;
+        root.overrides = next;
+        writeOverridesFile();
+
+        const luaExpr = buildLuaConfigExpr(path, val);
+        const kw = buildKeywordFallback(path, val);
+        const cmd = "hyprctl eval \"" + luaExpr + "\" >/dev/null 2>&1 || hyprctl keyword " + kw + " >/dev/null 2>&1 || true";
+        Quickshell.execDetached(["sh", "-c", cmd]);
+
+        if (path === "general.gaps_out") {
+            gapSyncTimer.restart();
+        }
+        if (!skipHistory) {
+            recordChange(label || path, "hypr", path, oldVal, val);
+        }
+    }
+
+    function setConfig(key, val, label, skipHistory) {
+        const oldVal = Config[key];
+        Config.set(key, val);
+        if (!skipHistory) {
+            recordChange(label || key, "config", key, oldVal, val);
+        }
+    }
+
+    function undoOne(id) {
+        const list = root.history.slice();
+        for (let i = 0; i < list.length; i++) {
+            const item = list[i];
+            if (item.id === id) {
+                list.splice(i, 1);
+                root.history = list;
+                if (item.domain === "hypr") {
+                    setHypr(item.path, item.oldVal, item.label, true);
+                } else if (item.domain === "config") {
+                    setConfig(item.path, item.oldVal, item.label, true);
+                }
+                return;
+            }
+        }
+    }
+
+    function undoAll() {
+        const list = root.history.slice();
+        root.history = [];
+        for (let i = 0; i < list.length; i++) {
+            const item = list[i];
+            if (item.domain === "hypr") {
+                setHypr(item.path, item.oldVal, item.label, true);
+            } else if (item.domain === "config") {
+                setConfig(item.path, item.oldVal, item.label, true);
+            }
+        }
+        Notify.status("Reverted all session changes");
+    }
+
+    function resetHyprOverrides() {
+        root.overrides = ({});
+        root.history = root.history.filter(x => x.domain !== "hypr");
+        overridesFile.setText("-- Auto-managed by Quickshell System Settings (dshell).\n-- No active overrides.\n");
+        Quickshell.execDetached(["hyprctl", "reload"]);
+        reloadRefreshTimer.restart();
+        Notify.status("Hyprland overrides cleared & reloaded");
+    }
+
+    Timer {
+        id: gapSyncTimer
+        interval: 120
+        repeat: false
+        onTriggered: Theme.refreshWindowGaps()
+    }
+
+    Timer {
+        id: reloadRefreshTimer
+        interval: 350
+        repeat: false
+        onTriggered: {
+            root.refresh();
+            Theme.refreshWindowGaps();
+        }
+    }
+
+    FileView {
+        id: overridesFile
+        path: root.overridesPath
+        watchChanges: false
+        printErrors: false
+    }
+
+    Process {
+        id: readProc
+        command: [
+            "python3", "-c",
+            "import json, subprocess\n" +
+            "opts = [\n" +
+            "  'general:gaps_in','general:gaps_out','general:border_size','general:layout',\n" +
+            "  'decoration:rounding','decoration:active_opacity','decoration:inactive_opacity',\n" +
+            "  'decoration:dim_inactive','decoration:dim_strength',\n" +
+            "  'decoration:blur:enabled','decoration:blur:size','decoration:blur:passes',\n" +
+            "  'animations:enabled',\n" +
+            "  'input:kb_layout','input:follow_mouse','input:sensitivity','input:repeat_rate','input:repeat_delay',\n" +
+            "  'input:touchpad:natural_scroll','input:touchpad:tap-to-click'\n" +
+            "]\n" +
+            "out = {}\n" +
+            "for o in opts:\n" +
+            "  try:\n" +
+            "    raw = subprocess.check_output(['hyprctl','getoption',o,'-j'], stderr=subprocess.DEVNULL, text=True)\n" +
+            "    d = json.loads(raw)\n" +
+            "    if 'css' in d: out[o] = int(str(d['css']).split()[0])\n" +
+            "    elif 'custom' in d: out[o] = int(str(d['custom']).split()[0])\n" +
+            "    elif 'float' in d: out[o] = float(d['float'])\n" +
+            "    elif 'int' in d: out[o] = int(d['int'])\n" +
+            "    elif 'str' in d: out[o] = str(d['str'])\n" +
+            "  except Exception: pass\n" +
+            "print(json.dumps(out))\n"
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const d = JSON.parse(String(text || "{}"));
+                    if (d["general:gaps_in"] !== undefined) root.gapsIn = Number(d["general:gaps_in"]);
+                    if (d["general:gaps_out"] !== undefined) root.gapsOut = Number(d["general:gaps_out"]);
+                    if (d["general:border_size"] !== undefined) root.borderSize = Number(d["general:border_size"]);
+                    if (d["general:layout"] !== undefined) root.layout = String(d["general:layout"]);
+                    if (d["decoration:rounding"] !== undefined) root.rounding = Number(d["decoration:rounding"]);
+                    if (d["decoration:active_opacity"] !== undefined) root.activeOpacity = Number(d["decoration:active_opacity"]);
+                    if (d["decoration:inactive_opacity"] !== undefined) root.inactiveOpacity = Number(d["decoration:inactive_opacity"]);
+                    if (d["decoration:dim_inactive"] !== undefined) root.dimInactive = !!d["decoration:dim_inactive"];
+                    if (d["decoration:dim_strength"] !== undefined) root.dimStrength = Number(d["decoration:dim_strength"]);
+                    if (d["decoration:blur:enabled"] !== undefined) root.blurEnabled = !!d["decoration:blur:enabled"];
+                    if (d["decoration:blur:size"] !== undefined) root.blurSize = Number(d["decoration:blur:size"]);
+                    if (d["decoration:blur:passes"] !== undefined) root.blurPasses = Number(d["decoration:blur:passes"]);
+                    if (d["animations:enabled"] !== undefined) root.animationsEnabled = !!d["animations:enabled"];
+                    if (d["input:kb_layout"] !== undefined) root.kbLayout = String(d["input:kb_layout"]);
+                    if (d["input:follow_mouse"] !== undefined) root.followMouse = Number(d["input:follow_mouse"]);
+                    if (d["input:sensitivity"] !== undefined) root.sensitivity = Number(d["input:sensitivity"]);
+                    if (d["input:repeat_rate"] !== undefined) root.repeatRate = Number(d["input:repeat_rate"]);
+                    if (d["input:repeat_delay"] !== undefined) root.repeatDelay = Number(d["input:repeat_delay"]);
+                    if (d["input:touchpad:natural_scroll"] !== undefined) root.naturalScroll = !!d["input:touchpad:natural_scroll"];
+                    if (d["input:touchpad:tap-to-click"] !== undefined) root.tapToClick = !!d["input:touchpad:tap-to-click"];
+                    root.loaded = true;
+                } catch (e) {}
+            }
+        }
+    }
+
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            if (event && String(event.name || "") === "configreloaded") {
+                root.refresh();
+            }
+        }
+    }
+}

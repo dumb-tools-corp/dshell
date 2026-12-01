@@ -399,8 +399,13 @@ Scope {
     }
 
     // =========================================================================
-    // SCREEN RECORDING ENGINE (wf-recorder MP4)
+    // SCREEN RECORDING ENGINE (detached wf-recorder MP4 — survives shell reloads)
     // =========================================================================
+    readonly property string recordStatePath: "/tmp/quickshell-recording.json"
+    property int recordPid: 0
+    property double recordStartMs: 0
+    property bool _recordStopping: false
+
     function startRecording(geometry) {
         root.recordSeconds = 0;
 
@@ -414,6 +419,27 @@ Scope {
         recordStartTimer.restart();
     }
 
+    function finalizeRecording() {
+        const wasActive = root.recordActive;
+        const savedPath = root.recordPath;
+        const elapsed = root.recordSeconds;
+        root.recordActive = false;
+        root._recordStopping = false;
+        root.recordPid = 0;
+        root.recordStartMs = 0;
+        ShellState.recording = false;
+        Quickshell.execDetached(["rm", "-f", root.recordStatePath]);
+        if (!wasActive || !savedPath) return;
+
+        Quickshell.execDetached([
+            "sh", "-c",
+            "printf 'file://%s\n' \"$1\" | wl-copy -t text/uri-list",
+            "sh", savedPath
+        ]);
+        root.showToast(savedPath, "video",
+            "MP4 · " + ShellState.formatMMSS(elapsed) + " · Saved");
+    }
+
     Timer {
         id: recordStartTimer
         property string geometry: ""
@@ -422,25 +448,112 @@ Scope {
         interval: 150
         repeat: false
         onTriggered: {
-            let cmdStr = "mkdir -p \"$1\" && exec wf-recorder -g \"$2\" -f \"$3\"";
+            const startMs = Date.now();
+            root.recordStartMs = startMs;
+            root._recordStopping = false;
+
+            // Launch wf-recorder in its own detached session (setsid) so closing or reloading
+            // Quickshell never interrupts an active recording; persist PID + metadata to disk.
+            let recCmd = "setsid wf-recorder -g \"$2\" -f \"$3\" </dev/null >/dev/null 2>&1 &";
             if (root.audioMode === "system") {
-                cmdStr = "mkdir -p \"$1\" && MON=$(pactl get-default-sink 2>/dev/null).monitor; exec wf-recorder -g \"$2\" --audio=\"$MON\" -f \"$3\"";
+                recCmd = "MON=$(pactl get-default-sink 2>/dev/null).monitor; setsid wf-recorder -g \"$2\" --audio=\"$MON\" -f \"$3\" </dev/null >/dev/null 2>&1 &";
             } else if (root.audioMode === "mic") {
-                cmdStr = "mkdir -p \"$1\" && exec wf-recorder -g \"$2\" --audio -f \"$3\"";
+                recCmd = "setsid wf-recorder -g \"$2\" --audio -f \"$3\" </dev/null >/dev/null 2>&1 &";
             }
-            recordProc.command = ["sh", "-c", cmdStr, "sh", saveDir, geometry, outPath];
+            const script =
+                "mkdir -p \"$1\"; " + recCmd + " " +
+                "PID=$!; " +
+                "printf '{\"pid\":%s,\"path\":\"%s\",\"startMs\":%s}\\n' \"$PID\" \"$3\" \"$4\" > \"$5\"; " +
+                "echo \"$PID\"";
+
+            recordLaunchProc.command = [
+                "sh", "-c", script, "sh",
+                saveDir, geometry, outPath, String(startMs), root.recordStatePath
+            ];
             root.recordActive = true;
             ShellState.recording = true;
             ShellState.recordingSeconds = 0;
             ShellState.recordingPath = root.recordPath;
-            recordProc.running = true;
+            recordLaunchProc.running = true;
         }
     }
 
     function stopRecording() {
-        if (!root.recordActive) return;
-        if (recordProc.running) {
-            recordProc.signal(2); // SIGINT so wf-recorder finalizes MP4 cleanly
+        if (!root.recordActive || root._recordStopping) return;
+        root._recordStopping = true;
+        if (root.recordPid > 0) {
+            recordStopProc.command = [
+                "sh", "-c",
+                "PID=\"$1\"; kill -INT \"$PID\" 2>/dev/null || true; " +
+                "for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 \"$PID\" 2>/dev/null || break; sleep 0.15; done",
+                "sh", String(root.recordPid)
+            ];
+            recordStopProc.running = true;
+        } else {
+            root.finalizeRecording();
+        }
+    }
+
+    Process {
+        id: recordLaunchProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const pid = parseInt(String(text || "").trim());
+                if (!isNaN(pid) && pid > 0) {
+                    root.recordPid = pid;
+                }
+            }
+        }
+    }
+
+    Process {
+        id: recordStopProc
+        onExited: root.finalizeRecording()
+    }
+
+    // Re-attach to any running detached wf-recorder session after a Quickshell reload/restart.
+    Process {
+        id: recordRecoverProc
+        command: [
+            "sh", "-c",
+            "if [ -f \"$1\" ]; then " +
+            "  python3 -c 'import json,os,sys; d=json.load(open(sys.argv[1])); pid=int(d.get(\"pid\",0)); " +
+            "os.kill(pid,0); print(json.dumps(d))' \"$1\" 2>/dev/null || { rm -f \"$1\"; echo '{}'; }; " +
+            "else echo '{}'; fi",
+            "sh", root.recordStatePath
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const d = JSON.parse(String(text || "{}"));
+                    const pid = Number(d.pid) || 0;
+                    const path = String(d.path || "");
+                    const startMs = Number(d.startMs) || 0;
+                    if (pid > 0 && path.length > 0 && startMs > 0) {
+                        root.recordPid = pid;
+                        root.recordPath = path;
+                        root.recordStartMs = startMs;
+                        const secs = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+                        root.recordSeconds = secs;
+                        root.recordActive = true;
+                        ShellState.recording = true;
+                        ShellState.recordingPath = path;
+                        ShellState.recordingSeconds = secs;
+                    }
+                } catch (e) {}
+            }
+        }
+    }
+
+    // Detect if the detached wf-recorder process exits externally.
+    Process {
+        id: recordAliveProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (root.recordActive && !root._recordStopping && String(text || "").trim() === "dead") {
+                    root.finalizeRecording();
+                }
+            }
         }
     }
 
@@ -450,28 +563,24 @@ Scope {
         repeat: true
         running: root.recordActive
         onTriggered: {
-            root.recordSeconds++;
+            if (root.recordStartMs > 0) {
+                root.recordSeconds = Math.max(0, Math.floor((Date.now() - root.recordStartMs) / 1000));
+            } else {
+                root.recordSeconds++;
+            }
             ShellState.recordingSeconds = root.recordSeconds;
+            if (root.recordPid > 0 && !root._recordStopping && !recordAliveProc.running && (root.recordSeconds % 2 === 0)) {
+                recordAliveProc.command = [
+                    "sh", "-c",
+                    "kill -0 \"$1\" 2>/dev/null && echo alive || echo dead",
+                    "sh", String(root.recordPid)
+                ];
+                recordAliveProc.running = true;
+            }
         }
     }
 
-    Process {
-        id: recordProc
-        onExited: (code) => {
-            const wasActive = root.recordActive;
-            root.recordActive = false;
-            ShellState.recording = false;
-            if (!wasActive) return;
-
-            Quickshell.execDetached([
-                "sh", "-c",
-                "printf 'file://%s\n' \"$1\" | wl-copy -t text/uri-list",
-                "sh", root.recordPath
-            ]);
-            root.showToast(root.recordPath, "video",
-                "MP4 · " + ShellState.formatMMSS(root.recordSeconds) + " · Saved");
-        }
-    }
+    Component.onCompleted: recordRecoverProc.running = true
 
     // ---- Wire ShellState bar-pill signals ----
     Connections {

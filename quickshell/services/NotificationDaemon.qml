@@ -36,7 +36,68 @@ Scope {
     property bool centerOpen: false
     property int unreadCount: 0
     property int nextHid: 1
+    property bool _restored: false
     readonly property int maxHistory: 50
+
+    function persistNotifState(immediate) {
+        if (!root._restored) return;
+        const items = [];
+        const lim = Math.min(historyModel.count, root.maxHistory);
+        for (let i = 0; i < lim; i++) {
+            const it = historyModel.get(i);
+            items.push({
+                key: String(it.key || ""),
+                appName: String(it.appName || "System"),
+                summary: String(it.summary || ""),
+                body: String(it.body || ""),
+                icon: String(it.icon || ""),
+                glyph: String(it.glyph || ""),
+                urgency: Number(it.urgency) || 1,
+                ts: Number(it.ts) || Date.now()
+            });
+        }
+        RuntimeState.set("notifications", {
+            dnd: root.dnd,
+            unreadCount: root.unreadCount,
+            history: items
+        }, !!immediate);
+    }
+
+    function restoreNotifState() {
+        if (!RuntimeState.isLoaded || root._restored) return;
+        const saved = RuntimeState.get("notifications", null);
+        if (saved && typeof saved === "object") {
+            root.dnd = !!saved.dnd;
+            const arr = Array.isArray(saved.history) ? saved.history : [];
+            historyModel.clear();
+            for (let i = 0; i < Math.min(arr.length, root.maxHistory); i++) {
+                const it = arr[i];
+                if (!it || typeof it !== "object") continue;
+                historyModel.append({
+                    hid: root.nextHid++,
+                    key: String(it.key || ""),
+                    appName: String(it.appName || "System"),
+                    summary: String(it.summary || ""),
+                    body: String(it.body || ""),
+                    icon: String(it.icon || ""),
+                    glyph: String(it.glyph || ""),
+                    urgency: Number(it.urgency) || 1,
+                    ts: Number(it.ts) || Date.now()
+                });
+            }
+            root.unreadCount = Math.min(historyModel.count, Math.max(0, Number(saved.unreadCount) || 0));
+        }
+        root._restored = true;
+    }
+
+    onDndChanged: persistNotifState(true)
+    Component.onCompleted: restoreNotifState()
+    Component.onDestruction: persistNotifState(true)
+
+    Connections {
+        target: RuntimeState
+        function onIsLoadedChanged() { if (RuntimeState.isLoaded) root.restoreNotifState(); }
+    }
 
     // Live Notification objects by entry id. Kept out of the ListModel on purpose: the model
     // holds plain copies for rendering, this map is only used to act on the real objects.
@@ -52,6 +113,7 @@ Scope {
     function openCenter() {
         root.centerOpen = true;
         root.unreadCount = 0;
+        root.persistNotifState(false);
     }
     function closeCenter() { root.centerOpen = false; }
     function toggleCenter() {
@@ -87,12 +149,14 @@ Scope {
             historyModel.remove(historyModel.count - 1);
         }
         if (!root.centerOpen) root.unreadCount++;
+        root.persistNotifState(false);
     }
 
     function removeHistory(hid) {
         for (let i = 0; i < historyModel.count; i++) {
             if (historyModel.get(i).hid === hid) {
                 historyModel.remove(i);
+                root.persistNotifState(false);
                 return;
             }
         }
@@ -101,6 +165,7 @@ Scope {
     function clearHistory() {
         historyModel.clear();
         root.unreadCount = 0;
+        root.persistNotifState(true);
     }
 
     function formatAge(ts) {
@@ -684,7 +749,7 @@ Scope {
             id: centerFrame
             width: parent.width
             height: parent.height
-            y: centerWin._animShown ? 0 : -10
+            y: 0
             opacity: centerWin._animShown ? 1.0 : 0.0
             scale: centerWin._animShown ? 1.0 : 0.975
             transformOrigin: Item.TopRight
@@ -692,8 +757,8 @@ Scope {
             Behavior on opacity { NumberAnimation { duration: centerWin._animShown ? 160 : 120; easing.type: centerWin._animShown ? Easing.OutCubic : Easing.InCubic } }
             Behavior on scale { NumberAnimation { duration: centerWin._animShown ? 175 : 130; easing.type: centerWin._animShown ? Easing.OutCubic : Easing.InCubic } }
             color: Theme.surface
-            border.width: 1
-            border.color: Theme.outline_variant
+            border.width: 2
+            border.color: Theme.alpha(Theme.outline, 0.78)
             radius: Theme.popupRadius
 
                 Column {

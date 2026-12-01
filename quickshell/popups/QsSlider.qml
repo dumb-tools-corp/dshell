@@ -11,6 +11,8 @@ Item {
     property bool muted: false
     property bool showPercent: true
     property real keyStep: 0.05
+    property bool showFocusRing: false
+    readonly property bool focusHighlighted: activeFocus && showFocusRing
     signal moved(real v)
     signal glyphClicked()
 
@@ -44,8 +46,8 @@ Item {
             Layout.preferredHeight: 30
             radius: Config.cornerRadius
             color: glyphMouse.containsMouse ? Theme.surface_variant : "transparent"
-            border.color: root.activeFocus ? Theme.primary : Theme.outline_variant
-            border.width: root.activeFocus ? 2 : 1
+            border.color: root.focusHighlighted ? Theme.primary : Theme.outline_variant
+            border.width: root.focusHighlighted ? 2 : 1
 
             Text {
                 anchors.centerIn: parent
@@ -86,8 +88,8 @@ Item {
             }
 
             Rectangle {
-                width: root.activeFocus ? 16 : 14
-                height: root.activeFocus ? 16 : 14
+                width: root.focusHighlighted ? 16 : 14
+                height: root.focusHighlighted ? 16 : 14
                 radius: Config.cornerRadius
                 anchors.verticalCenter: parent.verticalCenter
                 x: (track.width - width) * track.shown
@@ -113,7 +115,7 @@ Item {
             text: root.muted ? "Mute" : Math.round(root.value * 100) + "%"
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSizeSmall
-            color: root.activeFocus ? Theme.foreground : Theme.on_surface_variant
+            color: root.focusHighlighted ? Theme.foreground : Theme.on_surface_variant
         }
     }
 }

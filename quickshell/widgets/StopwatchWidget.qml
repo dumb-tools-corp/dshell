@@ -22,6 +22,35 @@ WidgetFrame {
     property real elapsedMs: 0
     property double lastTick: 0
     property var laps: []
+    property bool _restored: false
+
+    function persistState(immediate) {
+        if (!root._restored) return;
+        RuntimeState.set("stopwatch", {
+            running: root.running,
+            elapsedMs: root.elapsedMs,
+            savedAtMs: Date.now(),
+            laps: root.laps
+        }, !!immediate);
+    }
+
+    function restoreState() {
+        if (!RuntimeState.isLoaded || root._restored) return;
+        const saved = RuntimeState.get("stopwatch", null);
+        if (saved && typeof saved === "object") {
+            let ms = Math.max(0, Number(saved.elapsedMs) || 0);
+            const wasRunning = !!saved.running;
+            const savedAt = Number(saved.savedAtMs) || 0;
+            if (wasRunning && savedAt > 0) {
+                ms += Math.max(0, Date.now() - savedAt);
+            }
+            root.elapsedMs = ms;
+            root.laps = Array.isArray(saved.laps) ? saved.laps : [];
+            root.lastTick = Date.now();
+            root.running = wasRunning;
+        }
+        root._restored = true;
+    }
 
     function fmt(ms) {
         const total = Math.max(0, Math.floor(ms));
@@ -33,11 +62,14 @@ WidgetFrame {
 
     function toggle() {
         if (running) {
+            const now = Date.now();
+            elapsedMs += Math.max(0, now - lastTick);
             running = false;
         } else {
             lastTick = Date.now();
             running = true;
         }
+        persistState(true);
     }
 
     function lap() {
@@ -45,12 +77,22 @@ WidgetFrame {
         const next = laps.slice();
         next.unshift("#" + (laps.length + 1) + "   " + fmt(elapsedMs));
         laps = next.slice(0, 12);
+        persistState(true);
     }
 
     function reset() {
         running = false;
         elapsedMs = 0;
         laps = [];
+        persistState(true);
+    }
+
+    Component.onCompleted: restoreState()
+    Component.onDestruction: persistState(true)
+
+    Connections {
+        target: RuntimeState
+        function onIsLoadedChanged() { if (RuntimeState.isLoaded) root.restoreState(); }
     }
 
     Timer {

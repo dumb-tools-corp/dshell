@@ -16,6 +16,32 @@ Singleton {
     property string activeMode: ""
     property var savedSnapshot: null
     property string lastAutoPhase: "" // "day" | "night" | ""
+    property bool _restored: false
+
+    function persistMode(immediate) {
+        if (!root._restored) return;
+        RuntimeState.set("focusMode", root.activeMode.length > 0 ? {
+            activeMode: root.activeMode,
+            savedSnapshot: root.savedSnapshot
+        } : null, !!immediate);
+    }
+
+    function restoreMode() {
+        if (!RuntimeState.isLoaded || root._restored) return;
+        const saved = RuntimeState.get("focusMode", null);
+        if (saved && typeof saved === "object" && saved.activeMode && modeMeta[saved.activeMode]) {
+            root.activeMode = String(saved.activeMode);
+            root.savedSnapshot = saved.savedSnapshot || null;
+            ShellState.activeMode = root.activeMode;
+        }
+        root._restored = true;
+    }
+
+    Connections {
+        target: RuntimeState
+        function onIsLoadedChanged() { if (RuntimeState.isLoaded) root.restoreMode(); }
+    }
+    Component.onCompleted: root.restoreMode()
 
     readonly property var modeMeta: ({
         focus: {
@@ -82,6 +108,7 @@ Singleton {
                 root.activeMode = "";
                 ShellState.activeMode = "";
                 restoreSnapshot();
+                root.persistMode(true);
                 Notify.status(prevLabel + " mode off");
             }
             return;
@@ -99,6 +126,7 @@ Singleton {
 
         root.activeMode = m;
         ShellState.activeMode = m;
+        root.persistMode(true);
         const nd = ShellState.notificationDaemon;
 
         if (m === "focus") {

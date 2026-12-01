@@ -1,25 +1,41 @@
 import QtQuick
+import Quickshell
 import ".."
 import "./panels"
 
-// Bar Bluetooth popup: thin window shell composing the shared BluetoothPanel.
+// Bar Bluetooth popup: fixed-height Wayland layer shell with GPU-animated PopupSurface.
 PopupBase {
     id: root
 
     popupName: "bluetooth"
     implicitWidth: 356
-    implicitHeight: Math.min(540, panel.implicitHeight + 28)
+    implicitHeight: 540
+
+    mask: Region {
+        item: surfaceCard
+    }
 
     PopupSurface {
+        id: surfaceCard
         animProgress: root.animProgress
+        surfaceHeight: Math.min(540, Math.max(120, panel.implicitHeight + 28))
+        animateHeight: root.open && root._animShown
+        clip: true
 
-        BluetoothPanel {
-            id: panel
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
+        Flickable {
+            anchors.fill: parent
             anchors.margins: 14
-            active: root.open
+            contentWidth: width
+            contentHeight: panel.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+
+            BluetoothPanel {
+                id: panel
+                width: parent.width
+                active: root.open
+            }
         }
     }
 }

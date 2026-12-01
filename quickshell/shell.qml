@@ -172,6 +172,7 @@ ShellRoot {
     WindowSwitcher {}
     CaptureStudio {}
     KeybindsOverlay {}
+    SettingsCenter {}
 
     // Desktop layer: widgets sit above the wallpaper and below normal windows.
     Variants {

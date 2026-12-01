@@ -30,8 +30,8 @@ PanelWindow {
     property real animProgress: _animShown ? 1.0 : 0.0
     Behavior on animProgress {
         NumberAnimation {
-            duration: root._animShown ? 175 : 130
-            easing.type: root._animShown ? Easing.OutCubic : Easing.InCubic
+            duration: root._animShown ? 195 : 130
+            easing.type: root._animShown ? Easing.OutQuint : Easing.InCubic
         }
     }
 

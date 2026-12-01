@@ -60,6 +60,8 @@ System Services (UPower, PipeWire, NetworkManager, BlueZ, Hyprland, awww, dsearc
 │   ├── Brightness.qml          # Backlight brightnessctl state
 │   ├── NightLight.qml          # hyprsunset colour temperature control
 │   ├── Display.qml             # Hyprland monitor topology, layout presets, scale/mode/DDC brightness
+│   ├── HyprSettings.qml        # Live Hyprland config engine, safe overrides & session undo stack
+│   ├── RuntimeState.qml        # Persisted runtime state (timers, FocusModes, notifications)
 │   ├── FocusModes.qml          # Focus mode orchestration & day/night auto-theme scheduler
 │   ├── NotificationDaemon.qml  # org.freedesktop.Notifications server + history center
 │   ├── Notify.qml              # Thin toast helper targeting NotificationDaemon
@@ -118,6 +120,7 @@ System Services (UPower, PipeWire, NetworkManager, BlueZ, Hyprland, awww, dsearc
 │   ├── CaptureStudio.qml       # Screenshot (region/window/fullscreen/scroll) & MP4 screen recording
 │   ├── WindowSwitcher.qml      # Alt+Tab Hyprland window switcher
 │   ├── KeybindsOverlay.qml     # Searchable Hyprland keybind cheatsheet
+│   ├── SettingsCenter.qml      # omaSettings-inspired All Settings modal (Hyprland + Shell)
 │   └── PolkitDialog.qml        # Native Polkit authentication prompt
 │
 ├── launcher/                   # Launcher.qml + search/preview/widget subviews
@@ -156,6 +159,7 @@ Invoke any handler via `quickshell ipc call <target> <method> [args...]`:
 | `capture` | `toggle(mode)`, `open(mode)`, `region`, `window`, `fullscreen`, `scroll`, `record`, `stop` | `CaptureStudio.qml` |
 | `mode` | `set(name)`, `toggle(name)`, `off`, `status` | `FocusModes.qml` |
 | `keybinds` | `toggle`, `open`, `close` | `KeybindsOverlay.qml` |
+| `settings` | `toggle`, `open`, `openSection(name)`, `close` | `SettingsCenter.qml` |
 
 ---
 
