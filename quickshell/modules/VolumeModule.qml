@@ -29,8 +29,7 @@ BarIconModule {
 
     onClicked: (mouse) => {
         if (mouse.button === Qt.RightButton) {
-            // Keep OSD and icon in sync with the hardware mute keybind.
-            Quickshell.execDetached(["prgnotifier", "volume", "toggle"]);
+            Audio.toggleNodeMute(Audio.sink);
         } else if (mouse.button === Qt.MiddleButton) {
             Audio.cycleOutputDevice();
         } else {

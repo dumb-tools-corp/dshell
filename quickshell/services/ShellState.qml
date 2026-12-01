@@ -41,6 +41,7 @@ Singleton {
     signal cancelScrollRequested()
     signal toggleTimerRequested()
     signal exitModeRequested()
+    signal osdRequested(string icon, string label, int percent, string tone)
 
     // ---- Live Privacy: active microphone recording streams via PipeWire ----
     readonly property var allPwNodes: (Pipewire.nodes && Pipewire.nodes.values) ? Pipewire.nodes.values : []

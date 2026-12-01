@@ -3,12 +3,22 @@
 # File to track caffeine state
 STATE_FILE="/tmp/caffeine_on"
 
+show_osd() {
+  local icon="$1"
+  local label="$2"
+  local body="$3"
+  if command -v quickshell >/dev/null 2>&1; then
+    quickshell ipc call osd display "$icon" "$label" -1 >/dev/null 2>&1 && return 0
+  fi
+  notify-send -h string:x-canonical-private-synchronous:caffeine "$label" "$body" -i coffee >/dev/null 2>&1 || true
+}
+
 enable_caffeine() {
   if [[ ! -f "$STATE_FILE" ]]; then
     touch "$STATE_FILE"
     # Kill hypridle if it is running
-    pkill hypridle
-    notify-send "Caffeine Enabled" "Idle management suspended" -i coffee
+    pkill hypridle >/dev/null 2>&1 || true
+    show_osd "󰅶" "Caffeine Enabled" "Idle management suspended"
   fi
 }
 
@@ -17,7 +27,7 @@ disable_caffeine() {
     rm -f "$STATE_FILE"
     # Restart hypridle if it isn't already running
     pgrep hypridle >/dev/null || hypridle &
-    notify-send "Caffeine Disabled" "Idle management resumed" -i coffee
+    show_osd "󰛊" "Caffeine Disabled" "Idle management resumed"
   fi
 }
 

@@ -116,15 +116,15 @@ hl.bind(mod .. " + ALT + W", hl.dsp.exec_cmd("quickshell ipc call widgets picker
 -- -----------------------------------------------------
 -- Hardware & Media Controls (laptop direct keys)
 -- -----------------------------------------------------
--- Audio & Mic (F1 - F4)
-hl.bind("XF86AudioMute", hl.dsp.exec_cmd("prgnotifier 'volume toggle'"), lock_only)
-hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("prgnotifier 'volume down'"), rep_lock)
-hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("prgnotifier 'volume up'"), rep_lock)
-hl.bind("XF86AudioMicMute", hl.dsp.exec_cmd("prgnotifier 'mic toggle'"), lock_only)
+-- Audio & Mic (F1 - F4) — routed directly through Quickshell's native OSD with wpctl fallback
+hl.bind("XF86AudioMute", hl.dsp.exec_cmd("quickshell ipc call osd volumeToggle || wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), lock_only)
+hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("quickshell ipc call osd volumeDown || wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"), rep_lock)
+hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("quickshell ipc call osd volumeUp || wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"), rep_lock)
+hl.bind("XF86AudioMicMute", hl.dsp.exec_cmd("quickshell ipc call osd micToggle || wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"), lock_only)
 
--- Brightness (F5 - F6)
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("prgnotifier 'light down'"), rep_lock)
-hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("prgnotifier 'light up'"), rep_lock)
+-- Brightness (F5 - F6) — routed directly through Quickshell's native OSD with brightnessctl fallback
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("quickshell ipc call osd brightnessDown || brightnessctl -c backlight set 5%-"), rep_lock)
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("quickshell ipc call osd brightnessUp || brightnessctl -c backlight set 5%+"), rep_lock)
 
 -- Display / Projection (F7)
 hl.bind("XF86Display", hl.dsp.exec_cmd('~/.config/hypr/scripts/sysnotifier.sh "display-toggle"'))
@@ -149,17 +149,17 @@ hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), lock_only)
 -- -----------------------------------------------------
 -- External keyboard function mappings (SUPER + F-keys)
 -- -----------------------------------------------------
-hl.bind(mod .. " + F1", hl.dsp.exec_cmd("prgnotifier 'volume toggle'"), lock_only)
-hl.bind(mod .. " + F2", hl.dsp.exec_cmd("prgnotifier 'volume down'"), rep_lock)
-hl.bind(mod .. " + F3", hl.dsp.exec_cmd("prgnotifier 'volume up'"), rep_lock)
-hl.bind(mod .. " + F4", hl.dsp.exec_cmd("prgnotifier 'mic toggle'"), lock_only)
+hl.bind(mod .. " + F1", hl.dsp.exec_cmd("quickshell ipc call osd volumeToggle || wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), lock_only)
+hl.bind(mod .. " + F2", hl.dsp.exec_cmd("quickshell ipc call osd volumeDown || wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"), rep_lock)
+hl.bind(mod .. " + F3", hl.dsp.exec_cmd("quickshell ipc call osd volumeUp || wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"), rep_lock)
+hl.bind(mod .. " + F4", hl.dsp.exec_cmd("quickshell ipc call osd micToggle || wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"), lock_only)
 hl.bind(mod .. " + F5", hl.dsp.exec_cmd('~/.config/hypr/scripts/sysnotifier.sh "reload"'))
 hl.bind(mod .. " + F6", hl.dsp.exec_cmd('~/.config/hypr/scripts/sysnotifier.sh "touchpad-toggle"'))
 hl.bind(mod .. " + F7", hl.dsp.exec_cmd('~/.config/hypr/scripts/sysnotifier.sh "airplane-toggle"'), lock_only)
 hl.bind(mod .. " + F9", hl.dsp.exec_cmd("quickshell ipc call lockscreen lock || hyprlock"), lock_only)
 hl.bind(mod .. " + F10", hl.dsp.exec_cmd('~/.config/hypr/scripts/sysnotifier.sh "display-toggle"'))
-hl.bind(mod .. " + F11", hl.dsp.exec_cmd("prgnotifier 'light down'"), rep_lock)
-hl.bind(mod .. " + F12", hl.dsp.exec_cmd("prgnotifier 'light up'"), rep_lock)
+hl.bind(mod .. " + F11", hl.dsp.exec_cmd("quickshell ipc call osd brightnessDown || brightnessctl -c backlight set 5%-"), rep_lock)
+hl.bind(mod .. " + F12", hl.dsp.exec_cmd("quickshell ipc call osd brightnessUp || brightnessctl -c backlight set 5%+"), rep_lock)
 
 -- Mouse Bindings
 hl.bind(mod .. " + mouse:272", hl.dsp.window.drag(), { mouse = true })

@@ -6,9 +6,15 @@ import Quickshell.Wayland
 import Quickshell.Hyprland
 import ".."
 
-// Native Shell OSD Pill Overlay for Volume, Mic Mute, Brightness, Power Profile, and Caps/Num Lock.
+// Native Shell OSD Pill Overlay for Volume, Mic Mute, Brightness, Power Profile,
+// Night Light, Caffeine, System Toggles, and Caps/Num Lock.
 // Lazy-loaded & non-interactive (click-through).
-// IPC: `quickshell ipc call osd show <icon> <label> <percent>` | `caps <bool>` | `num <bool>`
+//
+// IPC:
+//   quickshell ipc call osd volumeUp | volumeDown | volumeToggle | micToggle
+//   quickshell ipc call osd brightnessUp | brightnessDown
+//   quickshell ipc call osd display <icon> <label> <percent>
+//   quickshell ipc call osd caps <bool> | num <bool>
 Scope {
     id: root
 
@@ -24,6 +30,7 @@ Scope {
     property bool _lastSrcMuted: false
     property int _lastBright: -1
     property string _lastProfile: ""
+    property bool _lastNightLight: false
 
     readonly property var targetScreen: {
         const fm = Hyprland.focusedMonitor;
@@ -34,6 +41,15 @@ Scope {
         return Quickshell.screens.length > 0 ? Quickshell.screens[0] : null;
     }
 
+    function toneToColor(tone) {
+        const t = String(tone || "").toLowerCase();
+        if (t === "error" || t === "danger") return Theme.error;
+        if (t === "warning" || t === "warn") return Theme.warning;
+        if (t === "success" || t === "ok") return Theme.success;
+        if (t === "muted") return Theme.on_surface_variant;
+        return Theme.primary;
+    }
+
     function present(icon, label, pct, accentColor) {
         if (!Config.nativeOsdEnabled) return;
         root.osdIcon = String(icon || "󰕾");
@@ -42,6 +58,35 @@ Scope {
         root.osdAccent = accentColor || Theme.primary;
         root.shown = true;
         hideTimer.restart();
+    }
+
+    function showVolumeNow() {
+        const pct = Math.round(Audio.sinkVolume * 100);
+        root._lastSinkVol = Audio.sinkVolume;
+        root._lastSinkMuted = Audio.sinkMuted;
+        root.present(
+            Audio.volumeIcon,
+            Audio.sinkMuted ? "Audio Muted" : ("Volume " + pct + "%"),
+            Audio.sinkMuted ? 0 : Math.min(100, pct),
+            Audio.sinkMuted ? Theme.error : (pct > 100 ? Theme.warning : Theme.primary)
+        );
+    }
+
+    function showMicNow() {
+        root._lastSrcMuted = Audio.sourceMuted;
+        root.present(
+            Audio.sourceMuted ? "󰍭" : "󰍬",
+            Audio.sourceMuted ? "Microphone Muted" : "Microphone Live",
+            -1,
+            Audio.sourceMuted ? Theme.error : Theme.success
+        );
+    }
+
+    function showBrightnessNow() {
+        root._lastBright = Brightness.percent;
+        const pct = Math.max(0, Math.min(100, Brightness.percent));
+        const ic = pct < 35 ? "󰃞" : (pct < 70 ? "󰃟" : "󰃠");
+        root.present(ic, "Brightness " + pct + "%", pct, Theme.warning);
     }
 
     Timer {
@@ -55,6 +100,7 @@ Scope {
             root._lastSrcMuted = Audio.sourceMuted;
             root._lastBright = Brightness.percent;
             root._lastProfile = String(Battery.powerProfile || "");
+            root._lastNightLight = NightLight.enabled;
             root.armed = true;
         }
     }
@@ -67,39 +113,26 @@ Scope {
     }
 
     Connections {
+        target: ShellState
+        function onOsdRequested(icon, label, percent, tone) {
+            root.present(icon, label, percent, root.toneToColor(tone));
+        }
+    }
+
+    Connections {
         target: Audio
         function onSinkVolumeChanged() {
             if (!root.armed) return;
             if (Math.abs(Audio.sinkVolume - root._lastSinkVol) < 0.005) return;
-            root._lastSinkVol = Audio.sinkVolume;
-            const pct = Math.round(Audio.sinkVolume * 100);
-            root.present(
-                Audio.volumeIcon,
-                Audio.sinkMuted ? "Muted" : ("Volume " + pct + "%"),
-                Audio.sinkMuted ? 0 : Math.min(100, pct),
-                Audio.sinkMuted ? Theme.error : (pct > 100 ? Theme.warning : Theme.primary)
-            );
+            root.showVolumeNow();
         }
         function onSinkMutedChanged() {
             if (!root.armed || Audio.sinkMuted === root._lastSinkMuted) return;
-            root._lastSinkMuted = Audio.sinkMuted;
-            const pct = Math.round(Audio.sinkVolume * 100);
-            root.present(
-                Audio.volumeIcon,
-                Audio.sinkMuted ? "Audio Muted" : ("Volume " + pct + "%"),
-                Audio.sinkMuted ? 0 : Math.min(100, pct),
-                Audio.sinkMuted ? Theme.error : Theme.primary
-            );
+            root.showVolumeNow();
         }
         function onSourceMutedChanged() {
             if (!root.armed || Audio.sourceMuted === root._lastSrcMuted) return;
-            root._lastSrcMuted = Audio.sourceMuted;
-            root.present(
-                Audio.sourceMuted ? "󰍭" : "󰍬",
-                Audio.sourceMuted ? "Microphone Muted" : "Microphone Live",
-                -1,
-                Audio.sourceMuted ? Theme.error : Theme.success
-            );
+            root.showMicNow();
         }
     }
 
@@ -107,8 +140,7 @@ Scope {
         target: Brightness
         function onPercentChanged() {
             if (!root.armed || Brightness.percent === root._lastBright || Brightness.percent < 0) return;
-            root._lastBright = Brightness.percent;
-            root.present(Brightness.icon, "Brightness " + Brightness.percent + "%", Brightness.percent, Theme.warning);
+            root.showBrightnessNow();
         }
     }
 
@@ -124,8 +156,46 @@ Scope {
         }
     }
 
+    Connections {
+        target: NightLight
+        function onEnabledChanged() {
+            if (!root.armed || NightLight.enabled === root._lastNightLight) return;
+            root._lastNightLight = NightLight.enabled;
+            root.present(
+                NightLight.enabled ? "󰖔" : "󰖙",
+                NightLight.enabled ? ("Night Light On (" + NightLight.temp + ")") : "Night Light Off",
+                -1,
+                NightLight.enabled ? Theme.warning : Theme.on_surface_variant
+            );
+        }
+    }
+
     IpcHandler {
         target: "osd"
+        function volumeUp(): void {
+            Audio.stepSinkVolume(0.05);
+            root.showVolumeNow();
+        }
+        function volumeDown(): void {
+            Audio.stepSinkVolume(-0.05);
+            root.showVolumeNow();
+        }
+        function volumeToggle(): void {
+            Audio.toggleNodeMute(Audio.sink);
+            root.showVolumeNow();
+        }
+        function micToggle(): void {
+            Audio.toggleNodeMute(Audio.source);
+            root.showMicNow();
+        }
+        function brightnessUp(): void {
+            Brightness.step(5);
+            root.showBrightnessNow();
+        }
+        function brightnessDown(): void {
+            Brightness.step(-5);
+            root.showBrightnessNow();
+        }
         function display(icon: string, label: string, percent: int): void {
             root.present(icon, label, percent, Theme.primary);
         }
@@ -144,7 +214,7 @@ Scope {
             screen: root.targetScreen
             anchors { bottom: true }
             margins.bottom: 46
-            implicitWidth: Math.max(210, Math.min(320, pillRow.implicitWidth + 30))
+            implicitWidth: Math.max(210, Math.min(340, pillRow.implicitWidth + 30))
             implicitHeight: root.osdPercent >= 0 ? 52 : 40
             color: "transparent"
             exclusionMode: ExclusionMode.Ignore

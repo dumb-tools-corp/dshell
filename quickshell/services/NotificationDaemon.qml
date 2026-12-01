@@ -473,10 +473,27 @@ Scope {
     }
 
     function announce(title, message) {
+        if (Config.nativeOsdEnabled) {
+            const lbl = message ? (String(title) + ": " + String(message)) : String(title);
+            const ic = root.dnd ? "󰂛" : "󰂚";
+            ShellState.osdRequested(ic, lbl, -1, root.dnd ? "warning" : "primary");
+            return;
+        }
         Quickshell.execDetached([
             "notify-send", "--app-name=Quickshell", "--expire-time=1500",
             "-h", "string:x-canonical-private-synchronous:dnd", title, message
         ]);
+    }
+
+    function isNativeOsdInterceptKey(key, summary, value) {
+        if (value >= 0) return true;
+        const k = String(key || "").trim().toLowerCase();
+        if (k === "volume" || k === "brightness" || k === "light" || k === "mic" || k === "microphone"
+                || k === "dnd" || k === "airplane" || k === "touchpad" || k === "display"
+                || k === "reload" || k === "caffeine") {
+            return true;
+        }
+        return false;
     }
 
     function add(n) {
@@ -488,6 +505,23 @@ Scope {
         const urgency = Math.round(Number(n.urgency));
         const isOsd = value >= 0 || key.length > 0;
         const isTransientOsd = value >= 0 || key === "dnd" || key === "volume" || key === "brightness" || key === "mic";
+
+        // When native shell OSD is enabled, intercept legacy OSD / hardware toggle notifications
+        // (e.g. prgnotifier, sysnotifier, value-bar hints) and route them cleanly to OsdOverlay
+        // so there are never duplicate OSD cards.
+        if (Config.nativeOsdEnabled && urgency !== NotificationUrgency.Critical
+                && root.isNativeOsdInterceptKey(key, n.summary, value)) {
+            const glyph = root.statusGlyph(n) || "󰕾";
+            const s = String(n.summary || "").trim();
+            const b = String(n.body || "").trim();
+            const label = (s && b && b !== (value + "%")) ? (s + " · " + b) : (s || b);
+            const low = (s + " " + b).toLowerCase();
+            const tone = (low.indexOf("muted") >= 0 || low.indexOf("disabled") >= 0) ? "error"
+                       : (low.indexOf("brightness") >= 0 || low.indexOf("light") >= 0) ? "warning"
+                       : "primary";
+            ShellState.osdRequested(glyph, label, value, tone);
+            return;
+        }
 
         const acts = [];
         for (let i = 0; i < n.actions.length; i++) {

@@ -1,8 +1,21 @@
 #!/usr/bin/env bash
 # System toggle & status helper referenced by Hyprland keymaps:
 #   sysnotifier.sh display-toggle | airplane-toggle | touchpad-toggle | reload
+# Routes feedback directly to Quickshell's native OSD (with notify-send fallback).
 
 set -uo pipefail
+
+show_osd() {
+    local icon="$1"
+    local title="$2"
+    local body="${3:-}"
+    local sync_key="${4:-sys}"
+    local label="${title}${body:+ · ${body}}"
+    if command -v quickshell >/dev/null 2>&1; then
+        quickshell ipc call osd display "$icon" "$label" -1 >/dev/null 2>&1 && return 0
+    fi
+    notify-send -h "string:x-canonical-private-synchronous:${sync_key}" "$title" "$body" >/dev/null 2>&1 || true
+}
 
 cmd="${1:-}"
 
@@ -11,10 +24,10 @@ case "$cmd" in
         wifi_state=$(nmcli radio wifi 2>/dev/null || echo "enabled")
         if [[ "$wifi_state" == "enabled" ]]; then
             nmcli radio all off >/dev/null 2>&1 || true
-            notify-send -h string:x-canonical-private-synchronous:airplane "Airplane mode" "Enabled"
+            show_osd "󰀝" "Airplane mode" "Enabled" "airplane"
         else
             nmcli radio all on >/dev/null 2>&1 || true
-            notify-send -h string:x-canonical-private-synchronous:airplane "Airplane mode" "Disabled"
+            show_osd "󰀞" "Airplane mode" "Disabled" "airplane"
         fi
         ;;
 
@@ -22,24 +35,24 @@ case "$cmd" in
         state_file="/tmp/hypr_touchpad_disabled"
         tp_name=$(hyprctl devices -j 2>/dev/null | jq -r '.mice[] | select(.name | test("touchpad|synaptics|elan|trackpad"; "i")) | .name' | head -n1 || true)
         if [[ -z "$tp_name" ]]; then
-            notify-send -h string:x-canonical-private-synchronous:touchpad "Touchpad" "No touchpad device detected"
+            show_osd "󰤳" "Touchpad" "No touchpad detected" "touchpad"
             exit 0
         fi
         if [[ -f "$state_file" ]]; then
             rm -f "$state_file"
             hyprctl eval "hl.device({ name = '${tp_name}', enabled = true })" >/dev/null 2>&1 || true
-            notify-send -h string:x-canonical-private-synchronous:touchpad "Touchpad" "Enabled"
+            show_osd "󰟸" "Touchpad" "Enabled" "touchpad"
         else
             touch "$state_file"
             hyprctl eval "hl.device({ name = '${tp_name}', enabled = false })" >/dev/null 2>&1 || true
-            notify-send -h string:x-canonical-private-synchronous:touchpad "Touchpad" "Disabled"
+            show_osd "󰤳" "Touchpad" "Disabled" "touchpad"
         fi
         ;;
 
     display-toggle)
         mapfile -t mons < <(hyprctl monitors all -j 2>/dev/null | jq -r '.[].name' || true)
         if [[ "${#mons[@]}" -lt 2 ]]; then
-            notify-send -h string:x-canonical-private-synchronous:display "Display" "Single display active (${mons[0]:-eDP-1})"
+            show_osd "󰍹" "Display" "Single display (${mons[0]:-eDP-1})" "display"
             exit 0
         fi
         int="${mons[0]}"
@@ -50,19 +63,19 @@ case "$cmd" in
             extend)
                 echo "mirror" >"$mode_file"
                 hyprctl eval "hl.monitor({ output = '${ext}', mode = 'preferred', position = 'auto', scale = 1, mirror = '${int}' })" >/dev/null 2>&1 || true
-                notify-send -h string:x-canonical-private-synchronous:display "Display" "Mirroring ${int} → ${ext}"
+                show_osd "󰍺" "Display" "Mirroring ${int} → ${ext}" "display"
                 ;;
             mirror)
                 echo "external" >"$mode_file"
                 hyprctl eval "hl.monitor({ output = '${ext}', mode = 'preferred', position = 'auto', scale = 1 })" >/dev/null 2>&1 || true
                 hyprctl eval "hl.monitor({ output = '${int}', disabled = true })" >/dev/null 2>&1 || true
-                notify-send -h string:x-canonical-private-synchronous:display "Display" "External only (${ext})"
+                show_osd "󰍹" "Display" "External only (${ext})" "display"
                 ;;
             *)
                 echo "extend" >"$mode_file"
                 hyprctl eval "hl.monitor({ output = '${int}', mode = 'preferred', position = 'auto', scale = 1.2 })" >/dev/null 2>&1 || true
                 hyprctl eval "hl.monitor({ output = '${ext}', mode = 'preferred', position = 'auto', scale = 1 })" >/dev/null 2>&1 || true
-                notify-send -h string:x-canonical-private-synchronous:display "Display" "Extended (${int} + ${ext})"
+                show_osd "󰍺" "Display" "Extended (${int} + ${ext})" "display"
                 ;;
         esac
         ;;
@@ -70,7 +83,7 @@ case "$cmd" in
     reload)
         hyprctl reload >/dev/null 2>&1 || true
         quickshell ipc call theme reload >/dev/null 2>&1 || true
-        notify-send -h string:x-canonical-private-synchronous:reload "Desktop Reloaded" "Hyprland & Quickshell synced"
+        show_osd "󰑐" "Desktop Reloaded" "Hyprland & Quickshell synced" "reload"
         ;;
 
     *)
