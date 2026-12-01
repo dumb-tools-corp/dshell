@@ -11,15 +11,18 @@ Rectangle {
     property string icon: "󰕮"
     property bool expanded: false
 
-    property int minWidth: 220
+    property int minWidth: 215
     property int minHeight: 112
     property int maxWidth: 820
     property int maxHeight: 720
-    property int compactWidth: 292
-    property int compactHeight: 136
+    property int compactWidth: 215
+    property int compactHeight: 112
     property int expandedWidth: 380
     property int expandedHeight: 280
-    // Universal expanded dimensions shared by all widgets for a consistent grid
+    // Universal minimal & expanded dimensions shared by all widgets for a consistent grid & stacking
+    // (minimal matches Time & Schedule / ClockWidget: 215x112)
+    readonly property int generalMinWidth: 215
+    readonly property int generalMinHeight: 112
     readonly property int generalExpandedWidth: 380
     readonly property int generalExpandedHeight: 280
 
@@ -34,6 +37,18 @@ Rectangle {
     property bool hovered: hoverTracker.hovered
     property bool wantsKeyboardFocus: false
     property var snapCallback: null
+
+    // Hydration state for smart stack auto-ordering
+    property bool isAsyncWidget: false
+    property bool hasData: true
+
+    // Stack state (managed by Desktop.qml)
+    property string stackId: ""
+    property int stackCount: 0
+    property int stackIndex: 0
+    property var stackMemberNames: []
+    property bool isStackTop: true
+    property bool stackDropTarget: false
 
     function releaseFocus() {}
 
@@ -55,16 +70,23 @@ Rectangle {
     signal groupDragStarted()
     signal groupDragMoved(real dx, real dy)
     signal groupDragEnded()
+    signal singleDragMoved(real gx, real gy, real gw, real gh)
+    signal stackShuffleRequested(int delta)
+    signal stackSelectRequested(int index)
+    signal stackUnstackRequested()
     signal dragEnded()
 
+    enabled: frame.isStackTop
+    opacity: frame.isStackTop ? 1.0 : 0.0
     radius: Theme.popupRadius
-    color: Theme.alpha(Theme.surface, hovered || dragging || resizing || selected ? 0.93 : 0.86)
-    border.width: selected ? 2 : 1
-    border.color: (dragging || resizing || selected)
+    color: Theme.alpha(Theme.surface, hovered || dragging || resizing || selected || stackDropTarget ? 0.93 : 0.86)
+    border.width: (selected || stackDropTarget) ? 2 : 1
+    border.color: (dragging || resizing || selected || stackDropTarget)
         ? Theme.primary
         : (hovered ? Theme.alpha(Theme.outline, 0.9) : Theme.outline_variant)
     clip: true
 
+    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
     Behavior on border.color { ColorAnimation { duration: 120 } }
     Behavior on color { ColorAnimation { duration: 120 } }
     Behavior on width {
@@ -87,8 +109,8 @@ Rectangle {
     function toggleExpanded() {
         frame.activated();
         const nextExpanded = !frame.expanded;
-        const targetW = nextExpanded ? frame.generalExpandedWidth : frame.compactWidth;
-        const targetH = nextExpanded ? frame.generalExpandedHeight : frame.compactHeight;
+        const targetW = nextExpanded ? frame.generalExpandedWidth : frame.generalMinWidth;
+        const targetH = nextExpanded ? frame.generalExpandedHeight : frame.generalMinHeight;
         const clamped = clampPosition(frame.x, frame.y, targetW, targetH);
         frame.expanded = nextExpanded;
         frame.x = clamped.x;
@@ -154,6 +176,7 @@ Rectangle {
             const prevY = frame.y;
             frame.applyDraggedPosition(startX + dx, startY + dy, (mouse.modifiers & Qt.AltModifier));
             if (frame.selected) frame.groupDragMoved(frame.x - startX, frame.y - startY);
+            else if (moved) frame.singleDragMoved(frame.x, frame.y, frame.width, frame.height);
         }
         onReleased: {
             if (!frame.dragging) return;
@@ -216,6 +239,7 @@ Rectangle {
                     if (Math.abs(dx) > 2 || Math.abs(dy) > 2) moved = true;
                     frame.applyDraggedPosition(startX + dx, startY + dy, (mouse.modifiers & Qt.AltModifier));
                     if (frame.selected) frame.groupDragMoved(frame.x - startX, frame.y - startY);
+                    else if (moved) frame.singleDragMoved(frame.x, frame.y, frame.width, frame.height);
                 }
                 onDoubleClicked: frame.toggleExpanded()
                 onReleased: {
@@ -261,6 +285,78 @@ Rectangle {
                     id: extraHeaderSlot
                     spacing: 2
                     visible: children.length > 0
+                }
+
+                // Stack indicator dot pill (click dot to jump, click pill / scroll to shuffle, right-click to unstack)
+                Rectangle {
+                    id: stackPill
+                    visible: frame.stackCount > 1
+                    Layout.preferredWidth: stackDotsRow.implicitWidth + 10
+                    Layout.preferredHeight: 18
+                    radius: 9
+                    color: stackPillHover.hovered ? Theme.alpha(Theme.primary, 0.22) : Theme.alpha(Theme.surface_variant, 0.72)
+                    border.width: 1
+                    border.color: stackPillHover.hovered ? Theme.primary : Theme.alpha(Theme.outline, 0.45)
+
+                    HoverHandler {
+                        id: stackPillHover
+                        cursorShape: Qt.PointingHandCursor
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: (mouse) => {
+                            if (mouse.button === Qt.RightButton) frame.stackUnstackRequested();
+                            else frame.stackShuffleRequested(1);
+                        }
+                        onWheel: (wheel) => {
+                            frame.stackShuffleRequested(wheel.angleDelta.y < 0 ? 1 : -1);
+                        }
+                    }
+
+                    Row {
+                        id: stackDotsRow
+                        anchors.centerIn: parent
+                        spacing: 3
+                        z: 2
+
+                        Repeater {
+                            model: Math.min(8, Math.max(0, frame.stackCount))
+                            delegate: Item {
+                                id: dotSlot
+                                required property int index
+                                readonly property bool isCur: index === frame.stackIndex
+                                width: isCur ? 11 : 7
+                                height: 14
+                                anchors.verticalCenter: parent.verticalCenter
+
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: dotSlot.isCur ? 9 : 5
+                                    height: 5
+                                    radius: 2.5
+                                    color: dotSlot.isCur ? Theme.primary : Theme.alpha(Theme.on_surface_variant, 0.55)
+                                    Behavior on width { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                                    Behavior on color { ColorAnimation { duration: 140 } }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: (mouse) => {
+                                        if (mouse.button === Qt.RightButton) frame.stackUnstackRequested();
+                                        else if (dotSlot.isCur) frame.stackShuffleRequested(1);
+                                        else frame.stackSelectRequested(dotSlot.index);
+                                    }
+                                    onWheel: (wheel) => {
+                                        frame.stackShuffleRequested(wheel.angleDelta.y < 0 ? 1 : -1);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Expand / collapse toggle
@@ -390,18 +486,80 @@ Rectangle {
                 const pt = mapToItem(frame.parent, mouse.x, mouse.y);
                 const dx = pt.x - startGlobalX;
                 const dy = pt.y - startGlobalY;
+                const effMinW = frame.generalMinWidth;
+                const effMinH = frame.generalMinHeight;
                 const effMaxW = Math.max(frame.maxWidth, frame.generalExpandedWidth);
                 const effMaxH = Math.max(frame.maxHeight, frame.generalExpandedHeight);
-                const maxAllowedW = Math.min(effMaxW, Math.max(frame.minWidth, frame.boundsWidth - frame.x - frame.edgeMargin));
-                const maxAllowedH = Math.min(effMaxH, Math.max(frame.minHeight, frame.boundsHeight - frame.y - frame.edgeMargin));
-                frame.width = Math.round(Math.max(frame.minWidth, Math.min(maxAllowedW, startW + dx)));
-                frame.height = Math.round(Math.max(frame.minHeight, Math.min(maxAllowedH, startH + dy)));
+                const maxAllowedW = Math.min(effMaxW, Math.max(effMinW, frame.boundsWidth - frame.x - frame.edgeMargin));
+                const maxAllowedH = Math.min(effMaxH, Math.max(effMinH, frame.boundsHeight - frame.y - frame.edgeMargin));
+                frame.width = Math.round(Math.max(effMinW, Math.min(maxAllowedW, startW + dx)));
+                frame.height = Math.round(Math.max(effMinH, Math.min(maxAllowedH, startH + dy)));
             }
             onReleased: {
                 frame.resizing = false;
                 const isNowExpanded = (frame.width >= frame.generalExpandedWidth - 28 || frame.height >= frame.generalExpandedHeight - 36);
                 frame.expanded = isNowExpanded;
                 frame.geometryCommitted(frame.x, frame.y, frame.width, frame.height, frame.expanded);
+            }
+        }
+    }
+
+    // Hover tooltip banner showing stacked member names when hovering the stack dot pill
+    Rectangle {
+        visible: frame.stackCount > 1 && stackPillHover.hovered && frame.stackMemberNames.length > 0
+        z: 25
+        anchors.top: parent.top
+        anchors.topMargin: 30
+        anchors.right: parent.right
+        anchors.rightMargin: 8
+        width: Math.min(parent.width - 16, stackTipLbl.implicitWidth + 14)
+        height: stackTipLbl.implicitHeight + 8
+        radius: Config.cornerRadius
+        color: Theme.alpha(Theme.surface, 0.97)
+        border.width: 1
+        border.color: Theme.alpha(Theme.primary, 0.55)
+
+        Text {
+            id: stackTipLbl
+            anchors.centerIn: parent
+            width: Math.min(frame.width - 30, implicitWidth)
+            elide: Text.ElideRight
+            text: {
+                const parts = [];
+                for (let i = 0; i < frame.stackMemberNames.length; i++) {
+                    parts.push((i === frame.stackIndex ? "● " : "") + frame.stackMemberNames[i]);
+                }
+                return parts.join(" · ") + "  (R-click unstack)";
+            }
+            color: Theme.foreground
+            font.family: Theme.fontFamily
+            font.pixelSize: 9
+        }
+    }
+
+    // Visual overlay shown while another widget is dragged over this one to stack
+    Rectangle {
+        visible: frame.stackDropTarget
+        anchors.fill: parent
+        z: 30
+        radius: frame.radius
+        color: Theme.alpha(Theme.primary, 0.18)
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: dropStackRow.implicitWidth + 18
+            height: 28
+            radius: Config.cornerRadius
+            color: Theme.alpha(Theme.surface, 0.96)
+            border.width: 1
+            border.color: Theme.primary
+
+            Row {
+                id: dropStackRow
+                anchors.centerIn: parent
+                spacing: 6
+                Text { text: "󰓩"; color: Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 13 }
+                Text { text: "Drop to stack"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
             }
         }
     }

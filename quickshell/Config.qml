@@ -25,6 +25,7 @@ Singleton {
     property bool barTransparent: false
     property real barOpacity: 1.0
     property bool barSmartContrast: true
+    property bool folderSmartContrast: true
     property bool showWorkspaces: true
     property bool showMpris: true
     property bool showDictation: true
@@ -57,6 +58,9 @@ Singleton {
     property bool desktopWidgetsEnabled: true
     property bool showDesktopWidgetsButton: true
     property bool desktopGridSnap: true
+    property bool nativeOsdEnabled: true
+    property bool autoPresetOnFocusMode: false
+    property int stackAutoRotateSeconds: 0
     property int desktopClockX: 36
     property int desktopClockY: 84
     property int desktopSystemX: 36
@@ -69,6 +73,7 @@ Singleton {
     property string activeLayoutPreset: ""
     property var desktopWidgetData: ({})
     property var desktopFolders: []
+    property var desktopWidgetStacks: []
     property string desktopWeatherCity: ""
     property string desktopWeatherUnits: "c"
     property int desktopLayoutRevision: 0
@@ -88,15 +93,15 @@ Singleton {
 
     readonly property var persistedKeys: [
         "fontFamily", "fontScale", "cornerRadius",
-        "barHeight", "barMargin", "autoHideBar", "barTransparent", "barOpacity", "barSmartContrast",
+        "barHeight", "barMargin", "autoHideBar", "barTransparent", "barOpacity", "barSmartContrast", "folderSmartContrast",
         "showWorkspaces", "showMpris", "showDictation", "showCaffeine", "showDsearch", "showTray",
         "trayCollapsible", "trayHiddenApps",
         "showNetwork", "showBluetooth", "showBattery", "showClock", "showNotificationsBell", "mutedNotificationApps", "showActivityPill", "showSystemTelemetry", "clockFormat",
         "autoPowerProfile", "acPowerProfile", "batteryPowerProfile", "lowBatteryPowerSaverThreshold",
         "launcherExcludedExtensions", "launcherAllowedExtensions",
-        "desktopWidgetsEnabled", "showDesktopWidgetsButton", "desktopGridSnap", "desktopClockX", "desktopClockY", "desktopSystemX", "desktopSystemY",
+        "desktopWidgetsEnabled", "showDesktopWidgetsButton", "desktopGridSnap", "nativeOsdEnabled", "autoPresetOnFocusMode", "stackAutoRotateSeconds", "desktopClockX", "desktopClockY", "desktopSystemX", "desktopSystemY",
         "desktopWidgets", "desktopWidgetsByMonitor", "desktopLayoutPresets", "activeLayoutPreset",
-        "desktopWidgetData", "desktopFolders", "desktopWeatherCity", "desktopWeatherUnits",
+        "desktopWidgetData", "desktopFolders", "desktopWidgetStacks", "desktopWeatherCity", "desktopWeatherUnits",
         "terminalCmd", "wallpaperDir", "captureSaveDir", "recordingSaveDir",
         "nightLightEnabled", "nightLightTemp",
         "autoThemeSchedule", "dayThemeHour", "nightThemeHour", "dayWallpaper", "nightWallpaper"
@@ -241,6 +246,9 @@ Singleton {
             root.desktopSystemY = entry.y;
         }
         root.desktopWidgets = nextGlobal;
+        if (patch && patch.enabled === false) {
+            pruneWidgetsFromStacks([id], true);
+        }
         root.desktopLayoutRevision++;
         save();
     }
@@ -572,6 +580,327 @@ Singleton {
             root.desktopLayoutRevision++;
             save();
         }
+    }
+
+    // Atomic batch removal of selected widgets (hidden) and folder references (unpinned; never deletes disk dirs).
+    function batchRemoveDesktopItems(screenName, widgetIds, folderIds) {
+        const sName = String(screenName || "");
+        let changed = false;
+
+        if (Array.isArray(widgetIds) && widgetIds.length > 0) {
+            const nextGlobal = Object.assign({}, desktopWidgets || {});
+            const nextByMon = Object.assign({}, desktopWidgetsByMonitor || {});
+            const monMap = sName.length > 0
+                ? ((nextByMon[sName] && typeof nextByMon[sName] === "object")
+                    ? Object.assign({}, nextByMon[sName])
+                    : Object.assign({}, desktopWidgets || {}))
+                : null;
+
+            for (let i = 0; i < widgetIds.length; i++) {
+                const id = String(widgetIds[i] || "");
+                if (!id) continue;
+                const cur = sName.length > 0 ? getWidgetConfigForScreen(sName, id) : getWidgetConfig(id);
+                const entry = {
+                    enabled: false,
+                    x: Math.round(Number(cur.x) || 0),
+                    y: Math.round(Number(cur.y) || 0),
+                    width: Math.round(Number(cur.width) || cur.compactWidth),
+                    height: Math.round(Number(cur.height) || cur.compactHeight),
+                    expanded: !!cur.expanded
+                };
+                nextGlobal[id] = entry;
+                if (monMap) monMap[id] = entry;
+                changed = true;
+            }
+            if (monMap) {
+                nextByMon[sName] = monMap;
+                root.desktopWidgetsByMonitor = nextByMon;
+            }
+            root.desktopWidgets = nextGlobal;
+        }
+
+        if (Array.isArray(folderIds) && folderIds.length > 0) {
+            const removeSet = {};
+            for (let i = 0; i < folderIds.length; i++) {
+                const fid = String(folderIds[i] || "");
+                if (fid) removeSet[fid] = true;
+            }
+            const prev = Array.isArray(desktopFolders) ? desktopFolders : [];
+            const kept = prev.filter(f => !removeSet[String(f.id)]);
+            if (kept.length !== prev.length) {
+                root.desktopFolders = kept;
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            if (Array.isArray(widgetIds) && widgetIds.length > 0) {
+                pruneWidgetsFromStacks(widgetIds, true);
+            }
+            root.desktopLayoutRevision++;
+            save();
+        }
+    }
+
+    // ---- Stackable Desktop Widgets ----
+    function findStackForWidget(widgetId) {
+        const wid = String(widgetId || "");
+        if (!wid) return null;
+        const stacks = Array.isArray(desktopWidgetStacks) ? desktopWidgetStacks : [];
+        for (let i = 0; i < stacks.length; i++) {
+            const st = stacks[i];
+            if (!st || !Array.isArray(st.members)) continue;
+            const mIdx = st.members.indexOf(wid);
+            if (mIdx >= 0) {
+                return { stack: st, index: i, memberIndex: mIdx };
+            }
+        }
+        return null;
+    }
+
+    function pruneWidgetsFromStacks(widgetIds, silent) {
+        if (!Array.isArray(widgetIds) || widgetIds.length === 0) return false;
+        const removeSet = {};
+        for (let i = 0; i < widgetIds.length; i++) removeSet[String(widgetIds[i])] = true;
+        const prev = Array.isArray(desktopWidgetStacks) ? desktopWidgetStacks : [];
+        const next = [];
+        let changed = false;
+        for (let i = 0; i < prev.length; i++) {
+            const st = prev[i];
+            if (!st || !Array.isArray(st.members)) continue;
+            const kept = st.members.filter(m => !removeSet[String(m)]);
+            if (kept.length !== st.members.length) changed = true;
+            if (kept.length >= 2) {
+                const active = Math.max(0, Math.min(kept.length - 1, Number(st.activeIndex) || 0));
+                next.push({ id: String(st.id || ("stack-" + i)), members: kept, activeIndex: active });
+            } else if (st.members.length >= 2) {
+                changed = true;
+            }
+        }
+        if (changed) {
+            root.desktopWidgetStacks = next;
+            if (!silent) {
+                root.desktopLayoutRevision++;
+                save();
+            }
+        }
+        return changed;
+    }
+
+    // Combines 2+ widgets (or merges existing stacks) into a single stack aligned to anchorId's geometry.
+    function stackWidgets(screenName, widgetIds, anchorId) {
+        const sName = String(screenName || "");
+        const rawIds = Array.isArray(widgetIds) ? widgetIds.map(String).filter(s => s.length > 0) : [];
+        if (rawIds.length < 2) return "";
+
+        const prevStacks = Array.isArray(desktopWidgetStacks) ? desktopWidgetStacks : [];
+        const anchor = (anchorId && rawIds.indexOf(String(anchorId)) >= 0) ? String(anchorId) : rawIds[0];
+
+        // Collect all unique members, expanding any existing stacks that contain any of rawIds.
+        const mergedMembers = [];
+        function addMember(id) {
+            if (id && mergedMembers.indexOf(id) < 0) mergedMembers.push(id);
+        }
+
+        // Preserve anchor's existing stack order first if anchor is already stacked
+        const anchorStackInfo = findStackForWidget(anchor);
+        if (anchorStackInfo) {
+            for (let i = 0; i < anchorStackInfo.stack.members.length; i++) {
+                addMember(String(anchorStackInfo.stack.members[i]));
+            }
+        } else {
+            addMember(anchor);
+        }
+
+        for (let i = 0; i < rawIds.length; i++) {
+            const wid = rawIds[i];
+            const info = findStackForWidget(wid);
+            if (info) {
+                for (let j = 0; j < info.stack.members.length; j++) addMember(String(info.stack.members[j]));
+            } else {
+                addMember(wid);
+            }
+        }
+        if (mergedMembers.length < 2) return "";
+
+        // Remove merged members from any old stacks
+        const memberSet = {};
+        for (let i = 0; i < mergedMembers.length; i++) memberSet[mergedMembers[i]] = true;
+        const nextStacks = [];
+        for (let i = 0; i < prevStacks.length; i++) {
+            const st = prevStacks[i];
+            if (!st || !Array.isArray(st.members)) continue;
+            const kept = st.members.filter(m => !memberSet[String(m)]);
+            if (kept.length >= 2) {
+                nextStacks.push({
+                    id: String(st.id || ("stack-" + i)),
+                    members: kept,
+                    activeIndex: Math.max(0, Math.min(kept.length - 1, Number(st.activeIndex) || 0))
+                });
+            }
+        }
+
+        const newId = anchorStackInfo ? String(anchorStackInfo.stack.id) : ("stack-" + Date.now());
+        const startActive = anchorStackInfo
+            ? Math.max(0, Math.min(mergedMembers.length - 1, Number(anchorStackInfo.stack.activeIndex) || 0))
+            : 0;
+        nextStacks.push({ id: newId, members: mergedMembers, activeIndex: startActive });
+        root.desktopWidgetStacks = nextStacks;
+
+        // Align all members to anchor's exact geometry & ensure enabled
+        const anchorCfg = sName.length > 0 ? getWidgetConfigForScreen(sName, anchor) : getWidgetConfig(anchor);
+        const wPatches = [];
+        for (let i = 0; i < mergedMembers.length; i++) {
+            wPatches.push({
+                id: mergedMembers[i],
+                patch: {
+                    enabled: true,
+                    x: Math.round(Number(anchorCfg.x) || 36),
+                    y: Math.round(Number(anchorCfg.y) || 84),
+                    width: Math.max(215, Math.round(Number(anchorCfg.width) || 215)),
+                    height: Math.max(112, Math.round(Number(anchorCfg.height) || 112)),
+                    expanded: !!anchorCfg.expanded
+                }
+            });
+        }
+        batchUpdateDesktopItems(sName, wPatches, []);
+        return newId;
+    }
+
+    function setStackActiveIndex(stackId, nextIndex) {
+        const sid = String(stackId || "");
+        const prev = Array.isArray(desktopWidgetStacks) ? desktopWidgetStacks : [];
+        let changed = false;
+        const next = prev.map(st => {
+            if (!st || String(st.id) !== sid || !Array.isArray(st.members) || st.members.length === 0) return st;
+            const n = st.members.length;
+            const idx = ((Math.round(Number(nextIndex) || 0) % n) + n) % n;
+            if (idx === Number(st.activeIndex)) return st;
+            changed = true;
+            return { id: st.id, members: st.members.slice(), activeIndex: idx };
+        });
+        if (changed) {
+            root.desktopWidgetStacks = next;
+            save();
+        }
+    }
+
+    function shuffleStack(stackId, delta) {
+        const sid = String(stackId || "");
+        const prev = Array.isArray(desktopWidgetStacks) ? desktopWidgetStacks : [];
+        for (let i = 0; i < prev.length; i++) {
+            if (prev[i] && String(prev[i].id) === sid && Array.isArray(prev[i].members) && prev[i].members.length > 1) {
+                const cur = Number(prev[i].activeIndex) || 0;
+                setStackActiveIndex(sid, cur + (Number(delta) || 1));
+                return;
+            }
+        }
+    }
+
+    function unstackWidget(screenName, widgetId) {
+        const wid = String(widgetId || "");
+        const sName = String(screenName || "");
+        const info = findStackForWidget(wid);
+        if (!info) return false;
+        const curCfg = sName.length > 0 ? getWidgetConfigForScreen(sName, wid) : getWidgetConfig(wid);
+        pruneWidgetsFromStacks([wid], true);
+        // Nudge popped-out widget cleanly to the right (or left if near screen edge)
+        const w = Math.max(215, Math.round(Number(curCfg.width) || 215));
+        const nx = Math.round(Number(curCfg.x) || 36) + w + 14;
+        batchUpdateDesktopItems(sName, [{
+            id: wid,
+            patch: { x: nx, y: Math.round(Number(curCfg.y) || 84) }
+        }], []);
+        return true;
+    }
+
+    function updateStackGeometry(screenName, widgetId, gx, gy, gw, gh, gExpanded) {
+        const info = findStackForWidget(widgetId);
+        if (!info) {
+            updateWidgetForScreen(screenName, widgetId, {
+                x: gx, y: gy, width: gw, height: gh, expanded: gExpanded
+            });
+            return;
+        }
+        const patches = [];
+        for (let i = 0; i < info.stack.members.length; i++) {
+            patches.push({
+                id: String(info.stack.members[i]),
+                patch: { x: gx, y: gy, width: gw, height: gh, expanded: !!gExpanded }
+            });
+        }
+        batchUpdateDesktopItems(screenName, patches, []);
+    }
+
+    function unstackAll(screenName) {
+        const sName = String(screenName || "");
+        const prev = Array.isArray(desktopWidgetStacks) ? desktopWidgetStacks : [];
+        if (prev.length === 0) return false;
+        const patches = [];
+        for (let i = 0; i < prev.length; i++) {
+            const st = prev[i];
+            if (!st || !Array.isArray(st.members)) continue;
+            for (let m = 1; m < st.members.length; m++) {
+                const wid = String(st.members[m]);
+                const c = sName.length > 0 ? getWidgetConfigForScreen(sName, wid) : getWidgetConfig(wid);
+                patches.push({
+                    id: wid,
+                    patch: { x: Math.round(Number(c.x) || 36) + m * (Math.max(215, Number(c.width) || 215) + 12) }
+                });
+            }
+        }
+        root.desktopWidgetStacks = [];
+        if (patches.length > 0) {
+            batchUpdateDesktopItems(sName, patches, []);
+        } else {
+            root.desktopLayoutRevision++;
+            save();
+        }
+        return true;
+    }
+
+    function equalizeAllStacks(screenName) {
+        const sName = String(screenName || "");
+        const prev = Array.isArray(desktopWidgetStacks) ? desktopWidgetStacks : [];
+        if (prev.length === 0) return false;
+        const patches = [];
+        for (let i = 0; i < prev.length; i++) {
+            const st = prev[i];
+            if (!st || !Array.isArray(st.members) || st.members.length < 2) continue;
+            const activeIdx = Math.max(0, Math.min(st.members.length - 1, Number(st.activeIndex) || 0));
+            const anchor = String(st.members[activeIdx]);
+            const c = sName.length > 0 ? getWidgetConfigForScreen(sName, anchor) : getWidgetConfig(anchor);
+            const w = Math.max(215, Math.round(Number(c.width) || 215));
+            const h = Math.max(112, Math.round(Number(c.height) || 112));
+            for (let m = 0; m < st.members.length; m++) {
+                patches.push({
+                    id: String(st.members[m]),
+                    patch: { x: Math.round(Number(c.x) || 36), y: Math.round(Number(c.y) || 84), width: w, height: h, expanded: !!c.expanded }
+                });
+            }
+        }
+        if (patches.length > 0) batchUpdateDesktopItems(sName, patches, []);
+        return patches.length > 0;
+    }
+
+    function captureDesktopSnapshot() {
+        return JSON.parse(JSON.stringify({
+            widgets: root.desktopWidgets || ({}),
+            byMon: root.desktopWidgetsByMonitor || ({}),
+            folders: Array.isArray(root.desktopFolders) ? root.desktopFolders : [],
+            stacks: Array.isArray(root.desktopWidgetStacks) ? root.desktopWidgetStacks : []
+        }));
+    }
+
+    function restoreDesktopSnapshot(snap) {
+        if (!snap || typeof snap !== "object") return false;
+        root.desktopWidgets = snap.widgets || ({});
+        root.desktopWidgetsByMonitor = snap.byMon || ({});
+        root.desktopFolders = Array.isArray(snap.folders) ? snap.folders : [];
+        root.desktopWidgetStacks = Array.isArray(snap.stacks) ? snap.stacks : [];
+        root.desktopLayoutRevision++;
+        save();
+        return true;
     }
 
     function resetDesktopLayout() {

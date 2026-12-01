@@ -87,7 +87,7 @@ Scope {
     ]
 
     readonly property var sections: [
-        { id: "overview",   glyph: "󰕮", label: "Overview",        desc: "System snapshot, quick actions & session undo" },
+        { id: "overview",   glyph: "󰒓", label: "General",         desc: "Apps, directories, quick actions, snapshot & session undo" },
         { id: "hyprland",   glyph: "󰖲", label: "Hyprland",        desc: "Window gaps, borders, rounding, blur & animations" },
         { id: "input",      glyph: "󰍽", label: "Input & Devices", desc: "Keyboard layout, repeat rate, pointer & touchpad" },
         { id: "keybinds",   glyph: "󰌌", label: "Keybinds",        desc: "Categorized shortcuts, conflicts & custom bindings" },
@@ -207,12 +207,13 @@ Scope {
         PanelWindow {
             id: win
             screen: root.targetScreen
+            visible: !ShellState.nativePickerActive
             anchors { top: true; bottom: true; left: true; right: true }
             color: "transparent"
             exclusionMode: ExclusionMode.Ignore
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "quickshell-settings-center"
-            WlrLayershell.keyboardFocus: root.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+            WlrLayershell.keyboardFocus: (root.open && !ShellState.nativePickerActive) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
             property bool _shown: false
             readonly property string qLower: String(root.searchQuery || "").trim().toLowerCase()
@@ -598,8 +599,95 @@ Scope {
                                     spacing: 14
 
                                     // ========================================
-                                    // 1. OVERVIEW
+                                    // 1. GENERAL / OVERVIEW
                                     // ========================================
+                                    SettingCard {
+                                        visible: win.showCard("overview", "general overview apps directories terminal wallpaper screenshot capture recording directory path folder browse")
+                                        heading: "APPS & DIRECTORIES"
+
+                                        SettingTextRow {
+                                            label: "Terminal"
+                                            value: Config.terminalCmd
+                                            placeholder: "ghostty"
+                                            onCommitted: (v) => HyprSettings.setConfig("terminalCmd", v, "Terminal command")
+                                        }
+
+                                        SettingTextRow {
+                                            label: "Wallpapers"
+                                            value: Config.tildePath(Config.wallpaperDir)
+                                            placeholder: "~/Pictures/Wallpapers"
+                                            folderPicker: true
+                                            pickerTitle: "Select Wallpapers Folder"
+                                            onCommitted: (v) => HyprSettings.setConfig("wallpaperDir", Config.expandHome(v), "Wallpaper directory")
+                                        }
+
+                                        SettingTextRow {
+                                            label: "Screenshots"
+                                            value: Config.tildePath(Config.captureSaveDir)
+                                            placeholder: "~/Pictures/Screenshots"
+                                            folderPicker: true
+                                            pickerTitle: "Select Screenshots Folder"
+                                            onCommitted: (v) => HyprSettings.setConfig("captureSaveDir", Config.expandHome(v), "Screenshots directory")
+                                        }
+
+                                        SettingTextRow {
+                                            label: "Recordings"
+                                            value: Config.tildePath(Config.recordingSaveDir)
+                                            placeholder: "~/Videos/Recordings"
+                                            folderPicker: true
+                                            pickerTitle: "Select Recordings Folder"
+                                            onCommitted: (v) => HyprSettings.setConfig("recordingSaveDir", Config.expandHome(v), "Recordings directory")
+                                        }
+                                    }
+
+                                    SettingCard {
+                                        visible: win.showCard("overview", "general launcher actions sync files index images reload bangs reindex dsearch")
+                                        heading: "LAUNCHER ACTIONS"
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Repeater {
+                                                model: [
+                                                    { id: "sync",   glyph: "󰑓", label: "Sync Files" },
+                                                    { id: "images", glyph: "󰋩", label: "Index Images" },
+                                                    { id: "bangs",  glyph: "󰌌", label: "Reload Bangs" }
+                                                ]
+                                                delegate: Rectangle {
+                                                    id: genActBtn
+                                                    required property var modelData
+                                                    Layout.fillWidth: true
+                                                    height: 34; radius: Config.cornerRadius
+                                                    color: genActM.containsMouse ? Theme.primary : Theme.surface
+                                                    border.width: 1; border.color: genActM.containsMouse ? Theme.primary : Theme.outline_variant
+
+                                                    Row {
+                                                        anchors.centerIn: parent; spacing: 6
+                                                        Text { text: genActBtn.modelData.glyph; color: genActM.containsMouse ? Theme.on_primary : Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 13 }
+                                                        Text { text: genActBtn.modelData.label; color: genActM.containsMouse ? Theme.on_primary : Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 11; font.bold: true }
+                                                    }
+
+                                                    MouseArea {
+                                                        id: genActM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                        onClicked: {
+                                                            if (genActBtn.modelData.id === "sync") {
+                                                                Quickshell.execDetached(["quickshell", "ipc", "call", "launcher", "reindex"]);
+                                                                Notify.status("Syncing file index…");
+                                                            } else if (genActBtn.modelData.id === "images") {
+                                                                Quickshell.execDetached(["dsearch", "index", "sync-images"]);
+                                                                Notify.status("Indexing images (OCR & vision)…");
+                                                            } else if (genActBtn.modelData.id === "bangs") {
+                                                                Quickshell.execDetached(["quickshell", "ipc", "call", "launcher", "reloadConfig"]);
+                                                                Notify.status("Launcher bangs reloaded");
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     GridLayout {
                                         visible: !win.searching && root.activeSection === "overview"
                                         Layout.fillWidth: true
@@ -832,180 +920,34 @@ Scope {
                                     }
 
                                     // ========================================
-                                    // 2. HYPRLAND (Layout, Gaps, Borders, Opacity, Blur, Animations)
+                                    // 2. HYPRLAND (Lazy-loaded HyprlandSettingsPanel)
                                     // ========================================
-                                    SettingCard {
-                                        visible: win.showCard("hyprland", "hyprland gaps in out border size rounding layout dwindle master windows")
-                                        heading: "GAPS, BORDERS & LAYOUT"
-                                        detail: "Live via hyprctl"
-
-                                        SettingStepperRow {
-                                            title: "Inner window gaps (gaps_in)"
-                                            subtitle: "Space between adjacent tiled windows"
-                                            value: HyprSettings.gapsIn; minVal: 0; maxVal: 32; step: 1; suffix: "px"
-                                            onChanged: (v) => HyprSettings.setHypr("general.gaps_in", v, "Inner gaps")
-                                        }
-                                        Divider {}
-                                        SettingStepperRow {
-                                            title: "Outer screen gaps (gaps_out)"
-                                            subtitle: "Distance from bar & screen edges (popups sync automatically)"
-                                            value: HyprSettings.gapsOut; minVal: 0; maxVal: 40; step: 1; suffix: "px"
-                                            onChanged: (v) => HyprSettings.setHypr("general.gaps_out", v, "Outer gaps")
-                                        }
-                                        Divider {}
-                                        SettingStepperRow {
-                                            title: "Window border width"
-                                            subtitle: "Thickness of focused & unfocused window borders"
-                                            value: HyprSettings.borderSize; minVal: 0; maxVal: 6; step: 1; suffix: "px"
-                                            onChanged: (v) => HyprSettings.setHypr("general.border_size", v, "Border size")
-                                        }
-                                        Divider {}
-                                        SettingStepperRow {
-                                            title: "Window corner rounding"
-                                            subtitle: "Corner radius of tiled & floating windows"
-                                            value: HyprSettings.rounding; minVal: 0; maxVal: 24; step: 2; suffix: "px"
-                                            onChanged: (v) => HyprSettings.setHypr("decoration.rounding", v, "Window rounding")
-                                        }
-                                        Divider {}
-                                        SettingChoiceRow {
-                                            title: "Tiling layout"
-                                            currentValue: HyprSettings.layout
-                                            choices: [
-                                                { label: "Dwindle", value: "dwindle" },
-                                                { label: "Master",  value: "master" }
-                                            ]
-                                            onPicked: (v) => HyprSettings.setHypr("general.layout", v, "Hyprland layout")
-                                        }
-                                    }
-
-                                    SettingCard {
-                                        visible: win.showCard("hyprland", "hyprland opacity active inactive dim blur passes size animations")
-                                        heading: "OPACITY, BLUR & ANIMATIONS"
-
-                                        SettingStepperRow {
-                                            title: "Active window opacity"
-                                            value: HyprSettings.activeOpacity; minVal: 0.5; maxVal: 1.0; step: 0.02; decimals: 2
-                                            onChanged: (v) => HyprSettings.setHypr("decoration.active_opacity", v, "Active opacity")
-                                        }
-                                        Divider {}
-                                        SettingStepperRow {
-                                            title: "Inactive window opacity"
-                                            value: HyprSettings.inactiveOpacity; minVal: 0.5; maxVal: 1.0; step: 0.02; decimals: 2
-                                            onChanged: (v) => HyprSettings.setHypr("decoration.inactive_opacity", v, "Inactive opacity")
-                                        }
-                                        Divider {}
-                                        SettingToggleRow {
-                                            title: "Dim inactive windows"
-                                            subtitle: "Subtly darken unfocused windows"
-                                            checked: HyprSettings.dimInactive
-                                            onToggled: HyprSettings.setHypr("decoration.dim_inactive", !HyprSettings.dimInactive, "Dim inactive")
-                                        }
-                                        Divider {}
-                                        SettingStepperRow {
-                                            visible: HyprSettings.dimInactive
-                                            title: "Inactive dim strength"
-                                            value: HyprSettings.dimStrength; minVal: 0.0; maxVal: 0.5; step: 0.05; decimals: 2
-                                            onChanged: (v) => HyprSettings.setHypr("decoration.dim_strength", v, "Dim strength")
-                                        }
-                                        Divider { visible: HyprSettings.dimInactive }
-                                        SettingToggleRow {
-                                            title: "Background blur"
-                                            subtitle: "Dual-kawase blur behind translucent windows"
-                                            checked: HyprSettings.blurEnabled
-                                            onToggled: HyprSettings.setHypr("decoration.blur.enabled", !HyprSettings.blurEnabled, "Blur enabled")
-                                        }
-                                        Divider { visible: HyprSettings.blurEnabled }
-                                        SettingStepperRow {
-                                            visible: HyprSettings.blurEnabled
-                                            title: "Blur size"
-                                            value: HyprSettings.blurSize; minVal: 1; maxVal: 20; step: 1
-                                            onChanged: (v) => HyprSettings.setHypr("decoration.blur.size", v, "Blur size")
-                                        }
-                                        Divider { visible: HyprSettings.blurEnabled }
-                                        SettingStepperRow {
-                                            visible: HyprSettings.blurEnabled
-                                            title: "Blur passes"
-                                            value: HyprSettings.blurPasses; minVal: 1; maxVal: 5; step: 1
-                                            onChanged: (v) => HyprSettings.setHypr("decoration.blur.passes", v, "Blur passes")
-                                        }
-                                        Divider {}
-                                        SettingToggleRow {
-                                            title: "Compositor animations"
-                                            subtitle: "Window open, close & workspace slide transitions"
-                                            checked: HyprSettings.animationsEnabled
-                                            onToggled: HyprSettings.setHypr("animations.enabled", !HyprSettings.animationsEnabled, "Animations")
+                                    Loader {
+                                        id: hyprTabLoader
+                                        readonly property bool shouldShow: win.showCard("hyprland", "hyprland gaps in out border size rounding layout dwindle master windows opacity active inactive dim blur passes size animations")
+                                        visible: shouldShow
+                                        active: root.open && shouldShow
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: item ? item.implicitHeight : 0
+                                        sourceComponent: HyprlandSettingsPanel {
+                                            width: hyprTabLoader.width
+                                            searchQuery: win.searching ? root.searchQuery : ""
                                         }
                                     }
 
                                     // ========================================
-                                    // 3. INPUT & DEVICES
+                                    // 3. INPUT & DEVICES (Lazy-loaded InputSettingsPanel)
                                     // ========================================
-                                    SettingCard {
-                                        visible: win.showCard("input", "input keyboard layout repeat rate delay mouse sensitivity follow touchpad natural scroll tap click")
-                                        heading: "KEYBOARD"
-
-                                        SettingChoiceRow {
-                                            title: "Keyboard layout"
-                                            currentValue: HyprSettings.kbLayout
-                                            choices: [
-                                                { label: "US", value: "us" },
-                                                { label: "UK", value: "gb" },
-                                                { label: "DE", value: "de" },
-                                                { label: "FR", value: "fr" }
-                                            ]
-                                            onPicked: (v) => HyprSettings.setHypr("input.kb_layout", v, "Keyboard layout")
-                                        }
-                                        Divider {}
-                                        SettingStepperRow {
-                                            title: "Key repeat rate"
-                                            subtitle: "Repeats per second when holding a key"
-                                            value: HyprSettings.repeatRate; minVal: 15; maxVal: 60; step: 5; suffix: "/s"
-                                            onChanged: (v) => HyprSettings.setHypr("input.repeat_rate", v, "Repeat rate")
-                                        }
-                                        Divider {}
-                                        SettingStepperRow {
-                                            title: "Key repeat delay"
-                                            subtitle: "Delay before key repeat starts"
-                                            value: HyprSettings.repeatDelay; minVal: 150; maxVal: 800; step: 50; suffix: "ms"
-                                            onChanged: (v) => HyprSettings.setHypr("input.repeat_delay", v, "Repeat delay")
-                                        }
-                                    }
-
-                                    SettingCard {
-                                        visible: win.showCard("input", "input mouse pointer sensitivity follow focus touchpad natural scroll tap click")
-                                        heading: "POINTER & TOUCHPAD"
-
-                                        SettingChoiceRow {
-                                            title: "Focus follows mouse"
-                                            subtitle: "How pointer hover changes active window focus"
-                                            currentValue: HyprSettings.followMouse
-                                            choices: [
-                                                { label: "Click",  value: 0 },
-                                                { label: "Hover",  value: 1 },
-                                                { label: "Strict", value: 2 }
-                                            ]
-                                            onPicked: (v) => HyprSettings.setHypr("input.follow_mouse", v, "Follow mouse")
-                                        }
-                                        Divider {}
-                                        SettingStepperRow {
-                                            title: "Pointer sensitivity"
-                                            subtitle: "Acceleration offset (-1.0 to +1.0)"
-                                            value: HyprSettings.sensitivity; minVal: -1.0; maxVal: 1.0; step: 0.1; decimals: 1
-                                            onChanged: (v) => HyprSettings.setHypr("input.sensitivity", v, "Pointer sensitivity")
-                                        }
-                                        Divider {}
-                                        SettingToggleRow {
-                                            title: "Touchpad natural scrolling"
-                                            subtitle: "Content follows finger direction"
-                                            checked: HyprSettings.naturalScroll
-                                            onToggled: HyprSettings.setHypr("input.touchpad.natural_scroll", !HyprSettings.naturalScroll, "Natural scroll")
-                                        }
-                                        Divider {}
-                                        SettingToggleRow {
-                                            title: "Touchpad tap-to-click"
-                                            subtitle: "Single tap acts as left click"
-                                            checked: HyprSettings.tapToClick
-                                            onToggled: HyprSettings.setHypr("input.touchpad.tap_to_click", !HyprSettings.tapToClick, "Tap to click")
+                                    Loader {
+                                        id: inputTabLoader
+                                        readonly property bool shouldShow: win.showCard("input", "input keyboard layout repeat rate delay mouse pointer sensitivity follow focus touchpad natural scroll tap click")
+                                        visible: shouldShow
+                                        active: root.open && shouldShow
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: item ? item.implicitHeight : 0
+                                        sourceComponent: InputSettingsPanel {
+                                            width: inputTabLoader.width
+                                            searchQuery: win.searching ? root.searchQuery : ""
                                         }
                                     }
 
@@ -1027,344 +969,48 @@ Scope {
                                     }
 
                                     // ========================================
-                                    // 5. APPEARANCE & THEME
+                                    // 5. APPEARANCE & THEME (Lazy-loaded AppearanceSettingsPanel)
                                     // ========================================
-                                    SettingCard {
-                                        visible: win.showCard("appearance", "appearance theme dark light corner radius font scale typography dtheme")
-                                        heading: "THEME & TYPOGRAPHY"
-
-                                        SettingChoiceRow {
-                                            title: "Theme mode"
-                                            subtitle: "Generated by dtheme across Hyprland, Quickshell & GTK"
-                                            currentValue: Theme.mode
-                                            choices: [
-                                                { label: "Dark",  value: "dark" },
-                                                { label: "Light", value: "light" }
-                                            ]
-                                            onPicked: (v) => Theme.setMode(v)
-                                        }
-                                        Divider {}
-                                        SettingChoiceRow {
-                                            title: "Shell corner radius"
-                                            subtitle: "Applies to popups, cards, tiles & floating bar"
-                                            currentValue: Config.cornerRadius
-                                            choices: [
-                                                { label: "Sharp", value: 0 },
-                                                { label: "4px",   value: 4 },
-                                                { label: "8px",   value: 8 },
-                                                { label: "12px",  value: 12 }
-                                            ]
-                                            onPicked: (v) => HyprSettings.setConfig("cornerRadius", v, "Shell corner radius")
-                                        }
-                                        Divider {}
-                                        SettingChoiceRow {
-                                            title: "UI font scale"
-                                            currentValue: Config.fontScale
-                                            choices: [
-                                                { label: "0.9×", value: 0.9 },
-                                                { label: "1.0×", value: 1.0 },
-                                                { label: "1.1×", value: 1.1 },
-                                                { label: "1.2×", value: 1.2 }
-                                            ]
-                                            onPicked: (v) => HyprSettings.setConfig("fontScale", v, "Font scale")
-                                        }
-                                    }
-
-                                    SettingCard {
-                                        visible: win.showCard("appearance", "dtheme preset inspiration palette nord catppuccin tokyo gruvbox dracula vercel strength wallpaper")
-                                        heading: "DTHEME INSPIRATION PRESETS"
-                                        detail: "Active: " + Theme.inspiration
-
-                                        Flow {
-                                            Layout.fillWidth: true
-                                            spacing: 6
-
-                                            Repeater {
-                                                model: root.dthemePresets
-                                                delegate: Rectangle {
-                                                    id: preChip
-                                                    required property string modelData
-                                                    readonly property bool sel: Theme.inspiration === modelData
-                                                    width: preLbl.implicitWidth + 16
-                                                    height: 26; radius: Config.cornerRadius
-                                                    color: sel ? Theme.primary : (preM.containsMouse ? Theme.surface_variant : Theme.surface)
-                                                    border.width: 1; border.color: sel ? Theme.primary : Theme.outline_variant
-                                                    Text {
-                                                        id: preLbl; anchors.centerIn: parent
-                                                        text: preChip.modelData
-                                                        color: preChip.sel ? Theme.on_primary : Theme.foreground
-                                                        font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: preChip.sel
-                                                    }
-                                                    MouseArea {
-                                                        id: preM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                                        onClicked: Theme.setPreset(preChip.modelData)
-                                                    }
-                                                }
+                                    Loader {
+                                        id: appearanceTabLoader
+                                        readonly property bool shouldShow: win.showCard("appearance", "appearance theme dark light corner radius font scale typography dtheme preset inspiration palette nord catppuccin tokyo gruvbox dracula vercel strength wallpaper background image picture awww night light warm kelvin temperature schedule day auto")
+                                        visible: shouldShow
+                                        active: root.open && shouldShow
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: item ? item.implicitHeight : 0
+                                        sourceComponent: AppearanceSettingsPanel {
+                                            width: appearanceTabLoader.width
+                                            searchQuery: win.searching ? root.searchQuery : ""
+                                            dthemePresets: root.dthemePresets
+                                            dthemeStrengths: root.dthemeStrengths
+                                            wallpapers: root.wallpapers
+                                            activeWallpaper: root.activeWallpaper
+                                            onStrengthUpdated: (k, v) => {
+                                                const next = Object.assign({}, root.dthemeStrengths);
+                                                next[k] = v;
+                                                root.dthemeStrengths = next;
                                             }
-                                        }
-
-                                        Divider {}
-
-                                        SettingChoiceRow {
-                                            title: "Surface preset strength"
-                                            subtitle: "0.0 = wallpaper-derived · 1.0 = pure preset"
-                                            currentValue: Number(root.dthemeStrengths.surfaces || 1.0).toFixed(2)
-                                            choices: [
-                                                { label: "0.0", value: "0.00" },
-                                                { label: "0.35", value: "0.35" },
-                                                { label: "0.65", value: "0.65" },
-                                                { label: "1.0", value: "1.00" }
-                                            ]
-                                            onPicked: (v) => {
-                                                Theme.setStrength("surfaces", v);
-                                                const next = Object.assign({}, root.dthemeStrengths); next.surfaces = Number(v); root.dthemeStrengths = next;
-                                            }
-                                        }
-                                        Divider {}
-                                        SettingChoiceRow {
-                                            title: "Accent preset strength"
-                                            subtitle: "Blend accent color between wallpaper and preset"
-                                            currentValue: Number(root.dthemeStrengths.accents || 0.0).toFixed(2)
-                                            choices: [
-                                                { label: "0.0", value: "0.00" },
-                                                { label: "0.35", value: "0.35" },
-                                                { label: "0.65", value: "0.65" },
-                                                { label: "1.0", value: "1.00" }
-                                            ]
-                                            onPicked: (v) => {
-                                                Theme.setStrength("accents", v);
-                                                const next = Object.assign({}, root.dthemeStrengths); next.accents = Number(v); root.dthemeStrengths = next;
-                                            }
-                                        }
-                                        Divider {}
-                                        SettingChoiceRow {
-                                            title: "Global blend strength"
-                                            currentValue: Number(root.dthemeStrengths.global || 0.5).toFixed(2)
-                                            choices: [
-                                                { label: "0.0", value: "0.00" },
-                                                { label: "0.50", value: "0.50" },
-                                                { label: "0.75", value: "0.75" },
-                                                { label: "1.0", value: "1.00" }
-                                            ]
-                                            onPicked: (v) => {
-                                                Theme.setStrength("global", v);
-                                                const next = Object.assign({}, root.dthemeStrengths); next.global = Number(v); root.dthemeStrengths = next;
-                                            }
-                                        }
-                                    }
-
-                                    SettingCard {
-                                        visible: win.showCard("appearance", "wallpaper background image picture theme awww")
-                                        heading: "QUICK WALLPAPER STRIP"
-                                        detail: root.wallpapers.length + " recent"
-
-                                        GridLayout {
-                                            visible: root.wallpapers.length > 0
-                                            Layout.fillWidth: true
-                                            columns: 4
-                                            columnSpacing: 8
-                                            rowSpacing: 8
-
-                                            Repeater {
-                                                model: root.wallpapers.slice(0, 8)
-                                                delegate: Rectangle {
-                                                    id: wpCard
-                                                    required property var modelData
-                                                    readonly property bool isCur: root.activeWallpaper === modelData.path
-                                                    Layout.fillWidth: true
-                                                    Layout.preferredHeight: 68
-                                                    radius: Config.cornerRadius
-                                                    color: Theme.background
-                                                    border.width: isCur ? 2 : 1
-                                                    border.color: isCur ? Theme.primary : (wpM.containsMouse ? Theme.foreground : Theme.outline_variant)
-                                                    clip: true
-
-                                                    Image {
-                                                        anchors.fill: parent
-                                                        source: (wpCard.modelData.thumb || wpCard.modelData.path) ? ("file://" + (wpCard.modelData.thumb || wpCard.modelData.path)) : ""
-                                                        fillMode: Image.PreserveAspectCrop
-                                                        asynchronous: true
-                                                        sourceSize.width: 220
-                                                        sourceSize.height: 124
-                                                    }
-
-                                                    Rectangle {
-                                                        visible: wpCard.isCur
-                                                        anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 4
-                                                        width: 16; height: 16; radius: Config.cornerRadius
-                                                        color: Theme.primary
-                                                        Text { anchors.centerIn: parent; text: "✓"; color: Theme.on_primary; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
-                                                    }
-
-                                                    MouseArea {
-                                                        id: wpM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                                        onClicked: {
-                                                            root.activeWallpaper = wpCard.modelData.path;
-                                                            Theme.applyWallpaper(wpCard.modelData.path);
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        FooterButton {
-                                            glyph: "󰸉"
-                                            label: "Open Full Wallpaper Picker…"
-                                            onClicked: {
+                                            onWallpaperPicked: (p) => { root.activeWallpaper = p; }
+                                            onFullPickerRequested: {
                                                 root.closePanel();
                                                 Quickshell.execDetached(["quickshell", "ipc", "call", "wallpaper", "open"]);
                                             }
                                         }
                                     }
 
-                                    SettingCard {
-                                        visible: win.showCard("appearance", "night light warm kelvin temperature schedule day auto theme")
-                                        heading: "NIGHT LIGHT & DAY/NIGHT SCHEDULE"
-
-                                        SettingToggleRow {
-                                            title: "Night Light blue-light filter"
-                                            subtitle: "Uses hyprsunset or Hyprland GLSL screen shader"
-                                            checked: NightLight.enabled
-                                            onToggled: NightLight.toggle()
-                                        }
-                                        Divider {}
-                                        SettingChoiceRow {
-                                            title: "Color temperature"
-                                            currentValue: NightLight.temp
-                                            choices: [
-                                                { label: "2700K (Warm)",    value: "2700K" },
-                                                { label: "3400K (Neutral)", value: "3400K" },
-                                                { label: "4200K (Mild)",    value: "4200K" }
-                                            ]
-                                            onPicked: (v) => NightLight.setTemp(v)
-                                        }
-                                        Divider {}
-                                        SettingToggleRow {
-                                            title: "Auto Day / Night theme schedule"
-                                            subtitle: "Automatically switch Light/Dark & Night Light by time of day"
-                                            checked: Config.autoThemeSchedule
-                                            onToggled: HyprSettings.setConfig("autoThemeSchedule", !Config.autoThemeSchedule, "Auto schedule")
-                                        }
-                                        Divider { visible: Config.autoThemeSchedule }
-                                        SettingStepperRow {
-                                            visible: Config.autoThemeSchedule
-                                            title: "Day theme start hour"
-                                            value: Config.dayThemeHour; minVal: 4; maxVal: 12; step: 1; suffix: ":00"
-                                            onChanged: (v) => HyprSettings.setConfig("dayThemeHour", v, "Day start hour")
-                                        }
-                                        Divider { visible: Config.autoThemeSchedule }
-                                        SettingStepperRow {
-                                            visible: Config.autoThemeSchedule
-                                            title: "Night theme start hour"
-                                            value: Config.nightThemeHour; minVal: 16; maxVal: 23; step: 1; suffix: ":00"
-                                            onChanged: (v) => HyprSettings.setConfig("nightThemeHour", v, "Night start hour")
-                                        }
-                                    }
-
                                     // ========================================
-                                    // 5. BAR & DESKTOP
+                                    // 6. BAR, DESKTOP & OSD (Lazy-loaded BarDesktopSettingsPanel)
                                     // ========================================
-                                    SettingCard {
-                                        visible: win.showCard("bar", "bar height margin auto hide transparent smart contrast opacity desktop widgets snap")
-                                        heading: "TOP BAR GEOMETRY & BEHAVIOUR"
-
-                                        SettingChoiceRow {
-                                            title: "Bar height"
-                                            currentValue: Config.barHeight
-                                            choices: [
-                                                { label: "22px", value: 22 },
-                                                { label: "26px", value: 26 },
-                                                { label: "30px", value: 30 },
-                                                { label: "34px", value: 34 }
-                                            ]
-                                            onPicked: (v) => HyprSettings.setConfig("barHeight", v, "Bar height")
-                                        }
-                                        Divider {}
-                                        SettingChoiceRow {
-                                            title: "Bar outer margin"
-                                            currentValue: Config.barMargin
-                                            choices: [
-                                                { label: "0px",  value: 0 },
-                                                { label: "4px",  value: 4 },
-                                                { label: "8px",  value: 8 },
-                                                { label: "11px", value: 11 }
-                                            ]
-                                            onPicked: (v) => HyprSettings.setConfig("barMargin", v, "Bar margin")
-                                        }
-                                        Divider {}
-                                        SettingToggleRow {
-                                            title: "Auto-hide top bar"
-                                            subtitle: "Slide away when idle; reveal on top-edge hover"
-                                            checked: Config.autoHideBar
-                                            onToggled: HyprSettings.setConfig("autoHideBar", !Config.autoHideBar, "Auto-hide bar")
-                                        }
-                                        Divider {}
-                                        SettingToggleRow {
-                                            title: "Transparent top bar"
-                                            subtitle: "Per-module wallpaper contrast (updates once per wallpaper)"
-                                            checked: Config.barTransparent
-                                            onToggled: {
-                                                const next = !Config.barTransparent;
-                                                HyprSettings.setConfig("barTransparent", next, "Transparent bar");
-                                                if (next && Config.barOpacity >= 0.7) Config.set("barOpacity", 0.0);
-                                                else if (!next && Config.barOpacity < 0.5) Config.set("barOpacity", 1.0);
-                                            }
-                                        }
-                                        Divider {}
-                                        SettingToggleRow {
-                                            title: "Desktop widgets surface"
-                                            subtitle: "Show draggable widgets and pinned folders on desktop"
-                                            checked: Config.desktopWidgetsEnabled
-                                            onToggled: HyprSettings.setConfig("desktopWidgetsEnabled", !Config.desktopWidgetsEnabled, "Desktop widgets")
-                                        }
-                                        Divider {}
-                                        SettingToggleRow {
-                                            title: "Snap desktop widgets to grid & edges"
-                                            checked: Config.desktopGridSnap
-                                            onToggled: HyprSettings.setConfig("desktopGridSnap", !Config.desktopGridSnap, "Widget snap")
-                                        }
-                                    }
-
-                                    SettingCard {
-                                        visible: win.showCard("bar", "bar modules workspaces media activity clock tray caffeine wifi bluetooth notifications battery")
-                                        heading: "BAR MODULES"
-
-                                        GridLayout {
-                                            Layout.fillWidth: true
-                                            columns: 2
-                                            columnSpacing: 20
-                                            rowSpacing: 8
-
-                                            Repeater {
-                                                model: [
-                                                    { label: "Workspaces",       key: "showWorkspaces" },
-                                                    { label: "Media (MPRIS)",    key: "showMpris" },
-                                                    { label: "Activity Pill",    key: "showActivityPill" },
-                                                    { label: "Clock",            key: "showClock" },
-                                                    { label: "System Telemetry", key: "showSystemTelemetry" },
-                                                    { label: "System Tray",      key: "showTray" },
-                                                    { label: "Caffeine",         key: "showCaffeine" },
-                                                    { label: "Network",          key: "showNetwork" },
-                                                    { label: "Bluetooth",        key: "showBluetooth" },
-                                                    { label: "Notifications",    key: "showNotificationsBell" },
-                                                    { label: "Battery",          key: "showBattery" }
-                                                ]
-                                                delegate: RowLayout {
-                                                    id: bmRow
-                                                    required property var modelData
-                                                    Layout.fillWidth: true
-                                                    Text {
-                                                        Layout.fillWidth: true
-                                                        text: bmRow.modelData.label
-                                                        color: Theme.foreground
-                                                        font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall
-                                                    }
-                                                    ToggleSwitch {
-                                                        checked: !!Config[bmRow.modelData.key]
-                                                        onToggled: HyprSettings.setConfig(bmRow.modelData.key, !Config[bmRow.modelData.key], bmRow.modelData.label)
-                                                    }
-                                                }
-                                            }
+                                    Loader {
+                                        id: barTabLoader
+                                        readonly property bool shouldShow: win.showCard("bar", "bar height margin auto hide transparent smart contrast readability auto color text icons folder names opacity desktop widgets snap osd stack rotate focus preset modules workspaces media activity clock telemetry tray caffeine wifi bluetooth notifications battery")
+                                        visible: shouldShow
+                                        active: root.open && shouldShow
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: item ? item.implicitHeight : 0
+                                        sourceComponent: BarDesktopSettingsPanel {
+                                            width: barTabLoader.width
+                                            searchQuery: win.searching ? root.searchQuery : ""
                                         }
                                     }
 

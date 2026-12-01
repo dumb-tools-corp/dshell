@@ -78,7 +78,8 @@ Singleton {
             nightLightTemp: String(NightLight.temp || "3400K"),
             caffeineOn: !!Caffeine.active,
             themeMode: String(Theme.mode || "dark"),
-            activeLayoutPreset: String(Config.activeLayoutPreset || "")
+            activeLayoutPreset: String(Config.activeLayoutPreset || ""),
+            desktopSnap: Config.autoPresetOnFocusMode ? Config.captureDesktopSnapshot() : null
         };
     }
 
@@ -90,6 +91,9 @@ Singleton {
         const nd = ShellState.notificationDaemon;
         if (nd) nd.dnd = !!snap.dnd;
         Config.set("autoHideBar", !!snap.autoHideBar);
+        if (snap.desktopSnap) {
+            Config.restoreDesktopSnapshot(snap.desktopSnap);
+        }
         Config.set("desktopWidgetsEnabled", !!snap.desktopWidgetsEnabled);
         NightLight.setTemp(snap.nightLightTemp);
         NightLight.setEnabled(!!snap.nightLightEnabled);
@@ -132,11 +136,17 @@ Singleton {
         if (m === "focus") {
             if (nd) nd.dnd = true;
             Config.set("autoHideBar", true);
-            Config.set("desktopWidgetsEnabled", false);
+            if (Config.autoPresetOnFocusMode) {
+                Config.applyLayoutPreset("Focus", "");
+            } else {
+                Config.set("desktopWidgetsEnabled", false);
+            }
             if (!ShellState.timerRunning) {
                 ShellState.startFocusTimer(25);
             }
-            Notify.status("Focus mode on (DND · Auto-hide · 25m)");
+            Notify.status(Config.autoPresetOnFocusMode
+                ? "Focus mode on (DND · Focus widget preset · 25m)"
+                : "Focus mode on (DND · Auto-hide · 25m)");
         } else if (m === "presentation") {
             if (nd) nd.dnd = true;
             Config.set("desktopWidgetsEnabled", false);

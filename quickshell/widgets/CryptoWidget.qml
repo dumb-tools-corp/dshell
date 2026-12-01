@@ -21,6 +21,8 @@ WidgetFrame {
     property var rows: []
     property bool loading: false
     property bool _hydrated: false
+    isAsyncWidget: true
+    hasData: rows.length > 0
     readonly property int cacheTtlMs: 180000 // 3 min
     readonly property string cacheSig: coinIds.join(",")
 

@@ -34,6 +34,9 @@ Scope {
     // critical notifications still show.
     property bool dnd: false
     property bool centerOpen: false
+    property bool groupByApp: true
+    property var collapsedApps: ({})
+    property int historyRev: 0
     property int unreadCount: 0
     property int nextHid: 1
     property bool _restored: false
@@ -86,6 +89,7 @@ Scope {
                 });
             }
             root.unreadCount = Math.min(historyModel.count, Math.max(0, Number(saved.unreadCount) || 0));
+            root.historyRev += 1;
         }
         root._restored = true;
     }
@@ -149,6 +153,7 @@ Scope {
             historyModel.remove(historyModel.count - 1);
         }
         if (!root.centerOpen) root.unreadCount++;
+        root.historyRev += 1;
         root.persistNotifState(false);
     }
 
@@ -156,15 +161,65 @@ Scope {
         for (let i = 0; i < historyModel.count; i++) {
             if (historyModel.get(i).hid === hid) {
                 historyModel.remove(i);
+                root.historyRev += 1;
                 root.persistNotifState(false);
                 return;
             }
         }
     }
 
+    function removeAppHistory(appName) {
+        const target = String(appName || "");
+        let removed = false;
+        for (let i = historyModel.count - 1; i >= 0; i--) {
+            if (String(historyModel.get(i).appName || "System") === target) {
+                historyModel.remove(i);
+                removed = true;
+            }
+        }
+        if (removed) {
+            root.historyRev += 1;
+            root.persistNotifState(false);
+        }
+    }
+
+    function toggleAppCollapsed(appName) {
+        const key = String(appName || "System");
+        const next = Object.assign({}, root.collapsedApps || {});
+        next[key] = !next[key];
+        root.collapsedApps = next;
+    }
+
+    function buildGroupedHistory() {
+        const _r = root.historyRev;
+        const map = {};
+        const order = [];
+        for (let i = 0; i < historyModel.count; i++) {
+            const it = historyModel.get(i);
+            const app = String(it.appName || "System");
+            const copy = {
+                hid: it.hid,
+                appName: app,
+                summary: String(it.summary || ""),
+                body: String(it.body || ""),
+                glyph: String(it.glyph || ""),
+                urgency: Number(it.urgency) || 1,
+                ts: Number(it.ts) || 0
+            };
+            if (!map[app]) {
+                map[app] = { appName: app, glyph: copy.glyph, latestTs: copy.ts, maxUrgency: copy.urgency, items: [] };
+                order.push(app);
+            }
+            map[app].items.push(copy);
+            if (copy.urgency > map[app].maxUrgency) map[app].maxUrgency = copy.urgency;
+        }
+        return order.map(k => map[k]);
+    }
+
     function clearHistory() {
         historyModel.clear();
         root.unreadCount = 0;
+        root.historyRev += 1;
         root.persistNotifState(true);
     }
 
@@ -816,6 +871,24 @@ Scope {
                             spacing: 8
 
                             Rectangle {
+                                visible: historyModel.count > 1
+                                width: grpLbl.implicitWidth + 12
+                                height: 24; radius: Config.cornerRadius
+                                color: root.groupByApp ? Theme.alpha(Theme.primary, 0.18) : Theme.surface_variant
+                                border.width: 1; border.color: root.groupByApp ? Theme.primary : Theme.outline_variant
+                                Text {
+                                    id: grpLbl; anchors.centerIn: parent
+                                    text: root.groupByApp ? "Grouped" : "Flat"
+                                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: root.groupByApp
+                                    color: root.groupByApp ? Theme.primary : Theme.on_surface_variant
+                                }
+                                MouseArea {
+                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.groupByApp = !root.groupByApp
+                                }
+                            }
+
+                            Rectangle {
                                 width: dndLbl.implicitWidth + 14
                                 height: 24; radius: Config.cornerRadius
                                 color: root.dnd ? Theme.alpha(Theme.warning, 0.2) : Theme.surface_variant
@@ -914,10 +987,198 @@ Scope {
                         }
                     }
 
-                    // History list
+                    // Grouped-by-app collapsible history view
+                    Flickable {
+                        id: groupedFlick
+                        visible: historyModel.count > 0 && root.groupByApp
+                        width: parent.width
+                        height: Math.min(480, groupedCol.implicitHeight)
+                        contentWidth: width
+                        contentHeight: groupedCol.implicitHeight
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+
+                        Column {
+                            id: groupedCol
+                            width: parent.width
+                            spacing: 6
+
+                            Repeater {
+                                model: (root.centerOpen && root.groupByApp) ? root.buildGroupedHistory() : []
+                                delegate: Column {
+                                    id: grpSec
+                                    required property var modelData
+                                    readonly property bool multi: modelData.items.length > 1
+                                    readonly property bool collapsed: multi && !!root.collapsedApps[modelData.appName]
+                                    width: groupedCol.width
+                                    spacing: 4
+
+                                    // Collapsible App Group Header (shown when an app has 2+ notifications)
+                                    Rectangle {
+                                        visible: grpSec.multi
+                                        width: parent.width
+                                        height: 28
+                                        radius: Config.cornerRadius
+                                        color: grpHdrM.containsMouse ? Theme.surface_variant : Theme.alpha(Theme.surface_variant, 0.45)
+                                        border.width: 1
+                                        border.color: grpSec.modelData.maxUrgency === 2 ? Theme.alpha(Theme.error, 0.55) : Theme.outline_variant
+
+                                        MouseArea {
+                                            id: grpHdrM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.toggleAppCollapsed(grpSec.modelData.appName)
+                                        }
+
+                                        Row {
+                                            anchors.left: parent.left; anchors.leftMargin: 10
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 6
+                                            Text {
+                                                text: grpSec.collapsed ? "▸" : "▾"
+                                                color: Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 11; font.bold: true
+                                            }
+                                            Text {
+                                                visible: grpSec.modelData.glyph.length > 0
+                                                text: grpSec.modelData.glyph
+                                                color: grpSec.modelData.maxUrgency === 2 ? Theme.error : Theme.primary
+                                                font.family: Theme.fontFamily; font.pixelSize: 11
+                                            }
+                                            Text {
+                                                text: grpSec.modelData.appName
+                                                color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+                                            }
+                                            Rectangle {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: cntG.implicitWidth + 8; height: 16; radius: Config.cornerRadius
+                                                color: Theme.alpha(Theme.primary, 0.18)
+                                                Text { id: cntG; anchors.centerIn: parent; text: String(grpSec.modelData.items.length); color: Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true }
+                                            }
+                                            Text {
+                                                visible: grpSec.collapsed && grpSec.modelData.items.length > 0
+                                                width: Math.max(40, grpSec.width - 190)
+                                                elide: Text.ElideRight
+                                                text: "· " + grpSec.modelData.items[0].summary
+                                                color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 10
+                                            }
+                                        }
+
+                                        Row {
+                                            anchors.right: parent.right; anchors.rightMargin: 8
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 8
+
+                                            Text {
+                                                visible: grpSec.modelData.appName !== "System" && grpSec.modelData.appName !== "Quickshell"
+                                                readonly property bool appMuted: Config.isNotificationAppMuted(grpSec.modelData.appName)
+                                                text: appMuted ? "󰂛" : "󰂚"
+                                                font.family: Theme.fontFamily; font.pixelSize: 11
+                                                color: appMuted ? Theme.warning : (gMuteM.containsMouse ? Theme.primary : Theme.outline)
+                                                MouseArea {
+                                                    id: gMuteM; anchors.fill: parent; anchors.margins: -3; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                    onClicked: Config.toggleMutedNotificationApp(grpSec.modelData.appName)
+                                                }
+                                            }
+
+                                            Text {
+                                                text: "×"
+                                                font.family: Theme.fontFamily; font.pixelSize: 14
+                                                color: gClrM.containsMouse ? Theme.error : Theme.outline
+                                                MouseArea {
+                                                    id: gClrM; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                    onClicked: root.removeAppHistory(grpSec.modelData.appName)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Notifications inside this app group
+                                    Repeater {
+                                        model: grpSec.collapsed ? [] : grpSec.modelData.items
+                                        delegate: Rectangle {
+                                            id: gCard
+                                            required property var modelData
+                                            width: grpSec.width
+                                            implicitHeight: gBodyCol.implicitHeight + 14
+                                            height: implicitHeight
+                                            radius: Config.cornerRadius
+                                            color: Theme.alpha(Theme.surface_variant, 0.62)
+                                            border.width: 1
+                                            border.color: gCard.modelData.urgency === 2 ? Theme.alpha(Theme.error, 0.65) : Theme.outline_variant
+
+                                            Rectangle {
+                                                width: 3; height: parent.height; radius: Config.cornerRadius
+                                                color: gCard.modelData.urgency === 2 ? Theme.error : (gCard.modelData.urgency === 0 ? Theme.outline : Theme.primary)
+                                            }
+
+                                            Column {
+                                                id: gBodyCol
+                                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                                anchors.leftMargin: 12; anchors.rightMargin: 28; anchors.topMargin: 7
+                                                spacing: 2
+
+                                                Row {
+                                                    spacing: 6
+                                                    Text {
+                                                        visible: !grpSec.multi && gCard.modelData.glyph.length > 0
+                                                        text: gCard.modelData.glyph
+                                                        font.family: Theme.fontFamily; font.pixelSize: 11
+                                                        color: gCard.modelData.urgency === 2 ? Theme.error : Theme.primary
+                                                    }
+                                                    Text {
+                                                        visible: !grpSec.multi
+                                                        text: gCard.modelData.appName
+                                                        font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true
+                                                        color: Theme.on_surface_variant
+                                                    }
+                                                    Text {
+                                                        text: (grpSec.multi ? "" : "· ") + (centerWin.ageTick >= 0 ? root.formatAge(gCard.modelData.ts) : "")
+                                                        font.family: Theme.fontFamily; font.pixelSize: 9
+                                                        color: Theme.outline
+                                                    }
+                                                }
+
+                                                Text {
+                                                    width: parent.width
+                                                    visible: gCard.modelData.summary.length > 0
+                                                    text: gCard.modelData.summary
+                                                    elide: Text.ElideRight
+                                                    font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true
+                                                    color: Theme.foreground
+                                                }
+
+                                                Text {
+                                                    width: parent.width
+                                                    visible: gCard.modelData.body.length > 0
+                                                    text: gCard.modelData.body
+                                                    wrapMode: Text.Wrap
+                                                    maximumLineCount: 3
+                                                    elide: Text.ElideRight
+                                                    font.family: Theme.fontFamily; font.pixelSize: 10
+                                                    color: Theme.alpha(Theme.foreground, 0.8)
+                                                }
+                                            }
+
+                                            Text {
+                                                anchors.top: parent.top; anchors.right: parent.right
+                                                anchors.topMargin: 5; anchors.rightMargin: 8
+                                                text: "×"
+                                                font.family: Theme.fontFamily; font.pixelSize: 14
+                                                color: gRmM.containsMouse ? Theme.error : Theme.outline
+                                                MouseArea {
+                                                    id: gRmM; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                    onClicked: root.removeHistory(gCard.modelData.hid)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Flat History list (when Grouped toggle is off)
                     ListView {
                         id: historyList
-                        visible: historyModel.count > 0
+                        visible: historyModel.count > 0 && !root.groupByApp
                         width: parent.width
                         height: Math.min(480, contentHeight)
                         clip: true

@@ -42,7 +42,7 @@ PanelWindow {
         homeDir + "/Projects"
     ]
 
-    readonly property var modeOrder: ["all", "files", "clipboard", "emoji", "wallpapers", "widgets", "settings"]
+    readonly property var modeOrder: ["all", "files", "clipboard", "emoji", "wallpapers", "widgets"]
     readonly property var modeMeta: ({
         all:        { label: "All",        glyph: "󰍉", hint: "Search apps, files, or !ask / !ocr / !web / !cal / !sh…" },
         files:      { label: "Files",      glyph: "󰈔", hint: "Search filenames & indexed contents (type: source: after:)…" },
@@ -59,6 +59,7 @@ PanelWindow {
     property var bangConfig: []
 
     readonly property var sysCommands: [
+        { id: "powermenu", title: "Power / Session Menu",              kw: "power session menu shutdown reboot sleep lock logout", glyph: "󰐥", cmd: ["quickshell", "ipc", "call", "powermenu", "toggle"] },
         { id: "lock",      title: "Lock Screen",                       kw: "lock hyprlock screen",                        glyph: "󰌾", cmd: ["quickshell", "ipc", "call", "lockscreen", "lock"] },
         { id: "sleep",     title: "Sleep",                             kw: "suspend sleep",                               glyph: "󰒲", cmd: ["systemctl", "suspend"] },
         { id: "logout",    title: "Log Out",                           kw: "logout sign out exit",                        glyph: "󰍃", confirm: true, cmd: ["sh", "-c", "loginctl terminate-session \"$XDG_SESSION_ID\""] },
@@ -76,8 +77,8 @@ PanelWindow {
         { id: "mode-foc",  title: "Toggle Focus Mode",                    kw: "focus mode dnd pomodoro work",             glyph: "󰔟", cmd: ["quickshell", "ipc", "call", "mode", "toggle", "focus"] },
         { id: "mode-pre",  title: "Toggle Presentation Mode",             kw: "presentation screen share dnd caffeine",   glyph: "󰐨", cmd: ["quickshell", "ipc", "call", "mode", "toggle", "presentation"] },
         { id: "mode-ngt",  title: "Toggle Night Mode",                    kw: "night mode dark warm light dnd",           glyph: "󰖔", cmd: ["quickshell", "ipc", "call", "mode", "toggle", "night"] },
-        { id: "sys-settings", title: "All Settings (Hyprland & Shell)",    kw: "settings system hyprland gaps blur input appearance bar omasettings preferences", glyph: "󰒓", cmd: ["quickshell", "ipc", "call", "settings", "toggle"] },
-        { id: "search-cfg", title: "Launcher & Search Settings",           kw: "dsearch settings filetypes extensions exclude filter bar theme", glyph: "󰒓", mode: "settings" },
+        { id: "sys-settings", title: "General & System Settings",          kw: "settings system general hyprland gaps blur input appearance bar omasettings preferences directories", glyph: "󰒓", cmd: ["quickshell", "ipc", "call", "settings", "openSection", "overview"] },
+        { id: "search-cfg", title: "Launcher & Search Settings",           kw: "dsearch settings filetypes extensions exclude filter bar theme", glyph: "󰒓", cmd: ["quickshell", "ipc", "call", "settings", "openSection", "launcher"] },
         { id: "wifi",      title: "Wi-Fi Panel",                          kw: "wifi wi-fi network internet",              glyph: "󰖩", cmd: ["quickshell", "ipc", "call", "popup", "toggle", "wifi"] },
         { id: "bluetooth", title: "Bluetooth Panel",                      kw: "bluetooth devices pair",                   glyph: "󰂯", cmd: ["quickshell", "ipc", "call", "popup", "toggle", "bluetooth"] },
         { id: "reidx",     title: "Refresh File & Vector Index",       kw: "reindex refresh files vector fts5 cache",       glyph: "󰑓", keepOpen: true, fn: () => root.rebuildFileCache(true) },
@@ -154,14 +155,14 @@ PanelWindow {
     property bool indexRevisionCheckRunning: false
 
     screen: targetScreen
-    visible: open || card.opacity > 0.01
+    visible: (open || card.opacity > 0.01) && !ShellState.nativePickerActive
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
     anchors { top: true; bottom: true; left: true; right: true }
 
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "quickshell-launcher"
-    WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: (open && !ShellState.nativePickerActive) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     // ------------------------------------------------------------------ process helper
     Component {
@@ -512,9 +513,6 @@ PanelWindow {
         const nextMode = normalizeMode(m);
         if (mode === "dmenu" && nextMode !== "dmenu" && dmenuOutPath) finishDmenu("");
         const changed = nextMode !== mode;
-        if (nextMode === "settings" && mode !== "settings" && mode !== "dmenu") {
-            lastNonSettingsMode = mode;
-        }
         mode = nextMode;
         if (changed) {
             query = "";
@@ -1777,7 +1775,7 @@ PanelWindow {
         if (mode === "files") return fileItemsFromCache(terms, 80);
         if (mode === "emoji") return emojiItems(terms);
         if (mode === "wallpapers") return wallpaperItems(terms);
-        if (mode === "widgets" || mode === "settings") return [];
+        if (mode === "widgets") return [];
         return rootItems(q, terms);
     }
 
@@ -1786,8 +1784,7 @@ PanelWindow {
     readonly property bool grid: mode === "emoji"
     readonly property bool wallpaperGrid: mode === "wallpapers"
     readonly property bool widgetsMode: mode === "widgets"
-    readonly property bool settingsMode: mode === "settings"
-    readonly property bool showPreview: !settingsMode && !wallpaperGrid && !widgetsMode && (root.isRagBangActive() || ((mode === "clipboard" || mode === "files") || (mode === "all" && current !== null && current.preview !== undefined))) && results.length > 0
+    readonly property bool showPreview: !wallpaperGrid && !widgetsMode && (root.isRagBangActive() || ((mode === "clipboard" || mode === "files") || (mode === "all" && current !== null && current.preview !== undefined))) && results.length > 0
 
     onResultsChanged: {
         if (selected >= results.length) selected = Math.max(0, results.length - 1);
@@ -1954,13 +1951,12 @@ PanelWindow {
             break;
         case Qt.Key_Comma:
             if (ctrl && mode !== "dmenu") {
-                if (settingsMode) setMode(lastNonSettingsMode);
-                else setMode("settings");
+                dismiss();
+                Quickshell.execDetached(["quickshell", "ipc", "call", "settings", "openSection", "overview"]);
                 return;
             }
             break;
         case Qt.Key_Escape:
-            if (settingsMode && searchInput.text.length > 0) { searchInput.text = ""; return; }
             if (widgetsMode && widgetsView.isEditing) { widgetsView.closeEditor(); return; }
             if (actionsOpen) actionsOpen = false; else dismiss();
             return;
@@ -1978,11 +1974,9 @@ PanelWindow {
             }
             return;
         case Qt.Key_Down:
-            if (settingsMode && searchInput.text.length === 0) { searchSettingsView.stepCategory(1); return; }
             move(grid ? gridCols : 1);
             return;
         case Qt.Key_Up:
-            if (settingsMode && searchInput.text.length === 0) { searchSettingsView.stepCategory(-1); return; }
             move(grid ? -gridCols : -1);
             return;
         case Qt.Key_PageDown: move(8); return;
@@ -2429,7 +2423,7 @@ PanelWindow {
                         id: listView
                         anchors.fill: parent
                         anchors.margins: 6
-                        visible: !root.settingsMode && !root.grid && !root.wallpaperGrid && !root.widgetsMode && root.results.length > 0
+                        visible: !root.grid && !root.wallpaperGrid && !root.widgetsMode && root.results.length > 0
                         clip: true
                         model: root.results
                         boundsBehavior: Flickable.StopAtBounds
@@ -2455,7 +2449,7 @@ PanelWindow {
                         id: gridView
                         anchors.fill: parent
                         anchors.margins: 8
-                        visible: !root.settingsMode && root.grid && !root.wallpaperGrid && root.results.length > 0
+                        visible: root.grid && !root.wallpaperGrid && root.results.length > 0
                         clip: true
                         model: root.results
                         boundsBehavior: Flickable.StopAtBounds
@@ -2497,7 +2491,7 @@ PanelWindow {
                         id: wallGridView
                         anchors.fill: parent
                         anchors.margins: 8
-                        visible: !root.settingsMode && root.wallpaperGrid && root.results.length > 0
+                        visible: root.wallpaperGrid && root.results.length > 0
                         clip: true
                         model: root.wallpaperGrid ? root.results : []
                         boundsBehavior: Flickable.StopAtBounds
@@ -2601,28 +2595,13 @@ PanelWindow {
                     WidgetsView {
                         id: widgetsView
                         anchors.fill: parent
-                        visible: !root.settingsMode && root.widgetsMode
+                        visible: root.widgetsMode
                         searchQuery: root.query
-                    }
-
-                    // ---- Dedicated Launcher & Shell Settings View (first-class mode: "settings")
-                    SearchSettingsView {
-                        id: searchSettingsView
-                        anchors.fill: parent
-                        visible: root.settingsMode
-                        searchQuery: root.query
-                        onFiltersChanged: root.filterRev++
-                        onSyncFilesRequested: root.rebuildFileCache(true)
-                        onSyncImagesRequested: root.rebuildImageIndex()
-                        onReloadBangsRequested: {
-                            root.loadBangConfig();
-                            Notify.status("Launcher bangs reloaded");
-                        }
                     }
 
                     Text {
                         anchors.centerIn: parent
-                        visible: !root.settingsMode && !root.widgetsMode && root.results.length === 0
+                        visible: !root.widgetsMode && root.results.length === 0
                         horizontalAlignment: Text.AlignHCenter
                         text: root.emptyText()
                         color: Theme.on_surface_variant
@@ -2654,15 +2633,13 @@ PanelWindow {
                 Text {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
-                    text: root.settingsMode
-                          ? "↑↓ Sections · Type to filter settings · ⇥ Mode · Esc Close"
-                          : (root.widgetsMode
-                          ? "84 widgets + desktop folders · click 󰏫 to edit settings · Esc Close"
+                    text: root.widgetsMode
+                          ? "85 widgets + desktop folders · click 󰏫 to edit settings · Esc Close"
                           : (root.wallpaperGrid
                           ? (root.results.length + " wallpapers · hjkl/↑↓←→ · R Random · ^T " + (Theme.isDark ? "Light" : "Dark") + " · / Search")
                           : (root.grid && root.current ? (root.current.glyph + "  " + root.current.title)
                           : (root.results.length + (root.results.length === 1 ? " result" : " results")
-                             + (root.fileIndexing ? " · indexing…" : (root.imageIndexing ? " · indexing images…" : ""))))))
+                             + (root.fileIndexing ? " · indexing…" : (root.imageIndexing ? " · indexing images…" : "")))))
                     color: Theme.on_surface_variant
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeSmall
@@ -2691,18 +2668,17 @@ PanelWindow {
                 Text {
                     visible: root.mode !== "dmenu"
                     text: "⌃,  Settings"
-                    color: (root.settingsMode || footerSettingsM.containsMouse) ? Theme.primary : Theme.on_surface_variant
+                    color: footerSettingsM.containsMouse ? Theme.primary : Theme.on_surface_variant
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeSmall
-                    font.bold: root.settingsMode
                     MouseArea {
                         id: footerSettingsM
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            if (root.settingsMode) root.setMode(root.lastNonSettingsMode);
-                            else root.setMode("settings");
+                            root.dismiss();
+                            Quickshell.execDetached(["quickshell", "ipc", "call", "settings", "openSection", "overview"]);
                         }
                     }
                 }

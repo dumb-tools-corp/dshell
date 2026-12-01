@@ -2,7 +2,14 @@
 """Open the native XDG Desktop Portal folder chooser (directory mode) and print JSON paths.
 
 Falls back to zenity --file-selection --directory if the D-Bus portal is unavailable.
+
+Optional CLI flags:
+  --single            Select a single folder (default: multiple)
+  --title <text>      Dialog title (default: "Add Folder to Desktop")
+  --accept <text>     Accept button label (default: "Add to Desktop" or "Select" with --single)
+  --current <path>    Initial directory to open in the native chooser
 """
+import argparse
 import json
 import os
 import subprocess
@@ -20,7 +27,7 @@ def uri_to_dir(uri: str) -> str:
     return ""
 
 
-def pick_via_portal() -> list[str] | None:
+def pick_via_portal(title: str, accept_label: str, multiple: bool, current_dir: str) -> list[str] | None:
     try:
         import dbus
         from dbus.mainloop.glib import DBusGMainLoop
@@ -62,38 +69,35 @@ def pick_via_portal() -> list[str] | None:
             path=req_path,
         )
 
-        options = dbus.Dictionary(
-            {
-                "handle_token": dbus.String(token),
-                "directory": dbus.Boolean(True),
-                "multiple": dbus.Boolean(True),
-                "modal": dbus.Boolean(True),
-                "accept_label": dbus.String("Add to Desktop"),
-            },
-            signature="sv",
-        )
-        chooser.OpenFile("", "Add Folder to Desktop", options)
+        opts_map: dict[str, object] = {
+            "handle_token": dbus.String(token),
+            "directory": dbus.Boolean(True),
+            "multiple": dbus.Boolean(multiple),
+            "modal": dbus.Boolean(True),
+            "accept_label": dbus.String(accept_label),
+        }
+        cur = os.path.expanduser(current_dir) if current_dir else ""
+        if cur and os.path.isdir(cur):
+            opts_map["current_folder"] = dbus.ByteArray(os.fsencode(cur) + b"\x00")
+
+        options = dbus.Dictionary(opts_map, signature="sv")
+        chooser.OpenFile("", title, options)
         loop.run()
-        return list(result["paths"])  # type: ignore[arg-type]
+        paths = list(result["paths"])  # type: ignore[arg-type]
+        return paths[:1] if (not multiple and paths) else paths
     except Exception:
         return None
 
 
-def pick_via_zenity() -> list[str]:
+def pick_via_zenity(title: str, multiple: bool, current_dir: str) -> list[str]:
     try:
-        res = subprocess.run(
-            [
-                "zenity",
-                "--file-selection",
-                "--directory",
-                "--multiple",
-                "--separator=\n",
-                "--title=Add Folder to Desktop",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        cmd = ["zenity", "--file-selection", "--directory", f"--title={title}"]
+        if multiple:
+            cmd.extend(["--multiple", "--separator=\n"])
+        cur = os.path.expanduser(current_dir) if current_dir else ""
+        if cur and os.path.isdir(cur):
+            cmd.append(f"--filename={cur.rstrip('/')}/")
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if res.returncode != 0:
             return []
         out = []
@@ -101,15 +105,26 @@ def pick_via_zenity() -> list[str]:
             p = uri_to_dir(line)
             if p and p not in out:
                 out.append(p)
-        return out
+        return out[:1] if (not multiple and out) else out
     except Exception:
         return []
 
 
 def main() -> int:
-    paths = pick_via_portal()
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--single", action="store_true")
+    parser.add_argument("--title", default="")
+    parser.add_argument("--accept", default="")
+    parser.add_argument("--current", default="")
+    args, _ = parser.parse_known_args()
+
+    multiple = not args.single
+    title = args.title or ("Select Folder" if args.single else "Add Folder to Desktop")
+    accept_label = args.accept or ("Select" if args.single else "Add to Desktop")
+
+    paths = pick_via_portal(title, accept_label, multiple, args.current)
     if paths is None:
-        paths = pick_via_zenity()
+        paths = pick_via_zenity(title, multiple, args.current)
     print(json.dumps({"paths": paths}))
     return 0
 

@@ -1,18 +1,67 @@
 import QtQuick
 import QtQuick.Layouts
+import Quickshell
+import Quickshell.Io
 import ".."
 
 // Settings labelled text input row committing on Enter / focus loss.
+// When `folderPicker: true`, automatically includes a native XDG portal folder picker button.
 RowLayout {
     id: root
 
     property string label: ""
     property string value: ""
     property string placeholder: ""
+    property bool folderPicker: false
+    property string pickerTitle: ""
     signal committed(string newValue)
 
     Layout.fillWidth: true
-    spacing: 10
+    spacing: 8
+
+    function openFolderPicker() {
+        if (pickProc.running) return;
+        const cur = Config.expandHome((fieldIn.text || root.value || root.placeholder || "").trim());
+        const title = root.pickerTitle.length > 0
+            ? root.pickerTitle
+            : ("Select " + (root.label.length > 0 ? root.label : "Folder") + " Folder");
+        const cmd = [
+            "python3",
+            Quickshell.shellPath("scripts/pick_folder.py"),
+            "--single",
+            "--title", title,
+            "--accept", "Select"
+        ];
+        if (cur.length > 0) {
+            cmd.push("--current");
+            cmd.push(cur);
+        }
+        ShellState.nativePickerActive = true;
+        pickProc.command = cmd;
+        pickProc.running = true;
+    }
+
+    Process {
+        id: pickProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                ShellState.nativePickerActive = false;
+                try {
+                    const obj = JSON.parse(String(text || "{}"));
+                    if (Array.isArray(obj.paths) && obj.paths.length > 0 && obj.paths[0]) {
+                        const chosen = Config.tildePath(String(obj.paths[0]));
+                        fieldIn.text = chosen;
+                        root.committed(chosen);
+                    }
+                } catch (e) {}
+            }
+        }
+        onExited: ShellState.nativePickerActive = false
+    }
+
+    Component.onDestruction: {
+        if (pickProc.running) ShellState.nativePickerActive = false;
+    }
 
     Text {
         Layout.preferredWidth: 120
@@ -57,6 +106,46 @@ RowLayout {
                 font.family: Theme.fontFamily
                 font.pixelSize: 11
             }
+        }
+    }
+
+    // Native XDG portal folder picker button (automatically shown for every folder row)
+    Rectangle {
+        visible: root.folderPicker
+        Layout.preferredWidth: pickRow.implicitWidth + 14
+        Layout.preferredHeight: 30
+        radius: Config.cornerRadius
+        color: pickM.containsMouse ? Theme.primary : Theme.surface_variant
+        border.width: 1
+        border.color: pickM.containsMouse ? Theme.primary : Theme.outline_variant
+
+        Row {
+            id: pickRow
+            anchors.centerIn: parent
+            spacing: 5
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "󰉋"
+                color: pickM.containsMouse ? Theme.on_primary : Theme.primary
+                font.family: Theme.fontFamily
+                font.pixelSize: 13
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Browse"
+                color: pickM.containsMouse ? Theme.on_primary : Theme.foreground
+                font.family: Theme.fontFamily
+                font.pixelSize: 10
+                font.bold: true
+            }
+        }
+
+        MouseArea {
+            id: pickM
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.openFolderPicker()
         }
     }
 }

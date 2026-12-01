@@ -39,7 +39,7 @@ Singleton {
     readonly property var connectedNetwork: (networks.length > 0 && networks[0].connected) ? networks[0] : null
     readonly property bool isConnected: connectedNetwork !== null
     readonly property string ssid: connectedNetwork ? connectedNetwork.name : ""
-    readonly property real signalStrength: connectedNetwork ? connectedNetwork.signalStrength : 0.0
+    readonly property real signalStrength: (connectedNetwork && connectedNetwork.signalStrength !== undefined) ? (Number(connectedNetwork.signalStrength) || 0.0) : 0.0
     readonly property bool wifiOn: Networking.wifiEnabled
     readonly property bool hwBlocked: Networking.wifiHardwareEnabled === false
     readonly property bool rescanning: rescanProc.running

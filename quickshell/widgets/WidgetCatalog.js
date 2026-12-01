@@ -365,6 +365,12 @@ var WIDGETS = [
       settingsSchema: [
           { key: "coins", label: "CoinGecko IDs (comma-separated)", type: "text", fallback: "bitcoin, ethereum, solana" }
       ] },
+    { id: "stocks",       name: "Stocks Watchlist",  category: "Utilities",    icon: "󰄪", file: "StocksWidget.qml",
+      desc: "Live stock quotes, daily % change, and 5-day sparklines for customizable tickers.",
+      cw: 215, ch: 112, ew: 380, eh: 280, x: 640, y: 400, defOn: false, hasSettings: true,
+      settingsSchema: [
+          { key: "symbols", label: "Ticker Symbols (comma-separated)", type: "text", fallback: "AAPL, NVDA, MSFT, TSLA, SPY" }
+      ] },
     { id: "tally",        name: "Multi Counter",     category: "Utilities",    icon: "󰐕", file: "TallyWidget.qml",
       desc: "Three persistent named tally counters with +/- buttons and one-tap reset.",
       cw: 280, ch: 176, ew: 360, eh: 256, x: 940, y: 400, defOn: false, hasSettings: true,

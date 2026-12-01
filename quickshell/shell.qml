@@ -173,6 +173,8 @@ ShellRoot {
     CaptureStudio {}
     KeybindsOverlay {}
     SettingsCenter {}
+    PowerMenu {}
+    OsdOverlay {}
 
     // Desktop layer: widgets sit above the wallpaper and below normal windows.
     Variants {

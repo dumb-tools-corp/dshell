@@ -218,11 +218,13 @@ Item {
             Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: parent.width
-                height: labelText.implicitHeight + (root.adaptiveSplitBg ? 4 : 0)
+                readonly property bool smartOn: Config.folderSmartContrast
+                readonly property bool showScrim: smartOn && root.adaptiveSplitBg
+                height: labelText.implicitHeight + (showScrim ? 4 : 0)
 
-                // Subtle scrim pill ONLY when this folder's label straddles a stark dark/light seam
+                // Subtle scrim pill ONLY when smart contrast is enabled and label straddles a stark dark/light seam
                 Rectangle {
-                    visible: root.adaptiveSplitBg
+                    visible: parent.showScrim
                     anchors.centerIn: parent
                     width: Math.min(parent.width, labelText.implicitWidth + 10)
                     height: parent.height
@@ -236,16 +238,18 @@ Item {
                 Text {
                     id: labelText
                     anchors.centerIn: parent
-                    width: parent.width - (root.adaptiveSplitBg ? 8 : 0)
+                    width: parent.width - (parent.showScrim ? 8 : 0)
                     text: root.folderLabel
                     elide: Text.ElideRight
                     horizontalAlignment: Text.AlignHCenter
-                    readonly property bool useDarkInk: root.adaptiveSplitBg ? !Theme.isDark : root.adaptiveLightBg
-                    color: useDarkInk ? "#101016" : "#f8f8fc"
-                    style: root.adaptiveSplitBg ? Text.Normal : Text.Raised
-                    styleColor: useDarkInk
-                        ? Qt.rgba(1, 1, 1, root.adaptiveBusyBg ? 0.90 : 0.74)
-                        : Qt.rgba(0, 0, 0, root.adaptiveBusyBg ? 0.94 : 0.82)
+                    readonly property bool useDarkInk: parent.showScrim ? !Theme.isDark : root.adaptiveLightBg
+                    color: parent.smartOn ? (useDarkInk ? "#101016" : "#f8f8fc") : Theme.foreground
+                    style: parent.showScrim ? Text.Normal : Text.Raised
+                    styleColor: parent.smartOn
+                        ? (useDarkInk
+                            ? Qt.rgba(1, 1, 1, root.adaptiveBusyBg ? 0.90 : 0.74)
+                            : Qt.rgba(0, 0, 0, root.adaptiveBusyBg ? 0.94 : 0.82))
+                        : Qt.rgba(0, 0, 0, 0.55)
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeSmall
                     font.bold: true
@@ -519,8 +523,9 @@ Item {
                         MouseArea {
                             anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                Config.updateDesktopFolder(root.folderId, { colorKey: parent.modelData });
-                                hexIn.text = parent.modelData;
+                                const picked = parent.modelData;
+                                hexIn.text = picked;
+                                Config.updateDesktopFolder(root.folderId, { colorKey: picked });
                             }
                         }
                     }

@@ -95,6 +95,19 @@ Singleton {
         if (node) Pipewire.preferredDefaultAudioSink = node;
     }
 
+    function cycleOutputDevice() {
+        const devs = outputDevices;
+        if (!devs || devs.length < 2) return false;
+        let idx = -1;
+        for (let i = 0; i < devs.length; i++) {
+            if (sink && devs[i].id === sink.id) { idx = i; break; }
+        }
+        const next = devs[(idx + 1) % devs.length];
+        setDefaultOutput(next);
+        Notify.status("Output: " + nodeLabel(next, "Audio Device"));
+        return true;
+    }
+
     function setDefaultInput(node) {
         if (node) Pipewire.preferredDefaultAudioSource = node;
     }

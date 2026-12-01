@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import "../popups"
 import "../widgets/WidgetCatalog.js" as Catalog
 import ".."
@@ -18,6 +19,59 @@ Item {
     readonly property var editingMeta: (editingTarget.length > 0 && editingTarget.indexOf("folder:") !== 0) ? Catalog.byId(editingTarget) : null
     readonly property var editingSchema: (editingMeta && Array.isArray(editingMeta.settingsSchema)) ? editingMeta.settingsSchema : []
     property var schemaDraft: ({})
+    property string _pickerTarget: "" // "addFolder" | "gitRepo" | "editFolder"
+
+    function openNativeFolderPicker(target, title, acceptLabel, single, currentPath) {
+        if (nativeFolderProc.running) return;
+        view._pickerTarget = target;
+        const cmd = ["python3", Quickshell.shellPath("scripts/pick_folder.py")];
+        if (single) cmd.push("--single");
+        if (title) { cmd.push("--title"); cmd.push(title); }
+        if (acceptLabel) { cmd.push("--accept"); cmd.push(acceptLabel); }
+        const cur = Config.expandHome(String(currentPath || "").trim());
+        if (cur.length > 0) { cmd.push("--current"); cmd.push(cur); }
+        ShellState.nativePickerActive = true;
+        nativeFolderProc.command = cmd;
+        nativeFolderProc.running = true;
+    }
+
+    Process {
+        id: nativeFolderProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                ShellState.nativePickerActive = false;
+                try {
+                    const obj = JSON.parse(String(text || "{}"));
+                    const paths = Array.isArray(obj.paths) ? obj.paths : [];
+                    if (paths.length === 0) return;
+                    if (view._pickerTarget === "addFolder") {
+                        if (!Config.desktopWidgetsEnabled) Config.set("desktopWidgetsEnabled", true);
+                        for (let i = 0; i < paths.length; i++) {
+                            Config.addDesktopFolder(String(paths[i]));
+                        }
+                        Notify.status(paths.length === 1 ? "Pinned folder to desktop" : ("Pinned " + paths.length + " folders to desktop"));
+                    } else if (view._pickerTarget === "gitRepo") {
+                        const chosen = Config.tildePath(String(paths[0]));
+                        gitRepoIn.text = chosen;
+                        Config.setWidgetData("git_repo", chosen);
+                        Notify.status("Git repo path updated");
+                    } else if (view._pickerTarget === "editFolder") {
+                        const chosen = String(paths[0]);
+                        fPathIn.text = Config.tildePath(chosen);
+                        if (folderSettingsBox.fid) {
+                            Config.updateDesktopFolder(folderSettingsBox.fid, { path: chosen });
+                            Notify.status("Folder path updated");
+                        }
+                    }
+                } catch (e) {}
+            }
+        }
+        onExited: ShellState.nativePickerActive = false
+    }
+
+    Component.onDestruction: {
+        if (nativeFolderProc.running) ShellState.nativePickerActive = false;
+    }
 
     function saveSchemaDraft(notifyUser) {
         if (!editingTarget || editingSchema.length === 0) return;
@@ -579,6 +633,44 @@ Item {
                         }
 
                         Rectangle {
+                            width: browseAddRow.implicitWidth + 12
+                            height: 28
+                            radius: Config.cornerRadius
+                            color: browseAddM.containsMouse ? Theme.primary : Theme.surface_variant
+                            border.width: 1
+                            border.color: browseAddM.containsMouse ? Theme.primary : Theme.outline_variant
+
+                            Row {
+                                id: browseAddRow
+                                anchors.centerIn: parent
+                                spacing: 4
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "󰉋"
+                                    color: browseAddM.containsMouse ? Theme.on_primary : Theme.primary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 12
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "Browse"
+                                    color: browseAddM.containsMouse ? Theme.on_primary : Theme.foreground
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
+                            }
+
+                            MouseArea {
+                                id: browseAddM
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: view.openNativeFolderPicker("addFolder", "Add Folder to Desktop", "Add to Desktop", false, customFolderIn.text)
+                            }
+                        }
+
+                        Rectangle {
                             width: 30
                             height: 28
                             radius: Config.cornerRadius
@@ -1120,6 +1212,20 @@ Item {
                         Layout.fillWidth: true; spacing: 8
                         Rectangle { Layout.fillWidth: true; height: 32; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: gitRepoIn; anchors.fill: parent; anchors.margins: 8; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; selectByMouse: true } }
                         Rectangle {
+                            width: gitPickRow.implicitWidth + 14; height: 32; radius: Config.cornerRadius
+                            color: gitPickM.containsMouse ? Theme.primary : Theme.surface_variant
+                            border.width: 1; border.color: gitPickM.containsMouse ? Theme.primary : Theme.outline_variant
+                            Row {
+                                id: gitPickRow; anchors.centerIn: parent; spacing: 5
+                                Text { text: "󰉋"; color: gitPickM.containsMouse ? Theme.on_primary : Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 13 }
+                                Text { text: "Browse"; color: gitPickM.containsMouse ? Theme.on_primary : Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
+                            }
+                            MouseArea {
+                                id: gitPickM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: view.openNativeFolderPicker("gitRepo", "Select Git Repository Folder", "Select", true, gitRepoIn.text)
+                            }
+                        }
+                        Rectangle {
                             width: 72; height: 32; radius: Config.cornerRadius; color: Theme.primary
                             Text { anchors.centerIn: parent; text: "Save"; color: Theme.on_primary; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { Config.setWidgetData("git_repo", gitRepoIn.text.trim()); Notify.status("Git repo path updated"); } }
@@ -1153,8 +1259,22 @@ Item {
 
                     RowLayout {
                         Layout.fillWidth: true; spacing: 8
-                        Rectangle { Layout.preferredWidth: 180; height: 30; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: fLabelIn; anchors.fill: parent; anchors.margins: 6; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; selectByMouse: true } }
+                        Rectangle { Layout.preferredWidth: 160; height: 30; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: fLabelIn; anchors.fill: parent; anchors.margins: 6; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; selectByMouse: true } }
                         Rectangle { Layout.fillWidth: true; height: 30; radius: Config.cornerRadius; color: Theme.surface; border.width: 1; border.color: Theme.outline_variant; TextInput { id: fPathIn; anchors.fill: parent; anchors.margins: 6; verticalAlignment: Text.AlignVCenter; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; selectByMouse: true } }
+                        Rectangle {
+                            width: fPickRow.implicitWidth + 14; height: 30; radius: Config.cornerRadius
+                            color: fPickM.containsMouse ? Theme.primary : Theme.surface_variant
+                            border.width: 1; border.color: fPickM.containsMouse ? Theme.primary : Theme.outline_variant
+                            Row {
+                                id: fPickRow; anchors.centerIn: parent; spacing: 5
+                                Text { text: "󰉋"; color: fPickM.containsMouse ? Theme.on_primary : Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 13 }
+                                Text { text: "Browse"; color: fPickM.containsMouse ? Theme.on_primary : Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
+                            }
+                            MouseArea {
+                                id: fPickM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: view.openNativeFolderPicker("editFolder", "Select Folder", "Select", true, fPathIn.text)
+                            }
+                        }
                         Rectangle {
                             width: 64; height: 30; radius: Config.cornerRadius; color: Theme.primary
                             Text { anchors.centerIn: parent; text: "Save"; color: Theme.on_primary; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }

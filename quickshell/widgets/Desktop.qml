@@ -20,10 +20,11 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Bottom
     WlrLayershell.namespace: "quickshell-desktop"
     // Keep keyboardFocus None by default so clicking/dragging widgets never steals
-    // Hyprland keyboard focus from newly launched apps. Switch to OnDemand only while
-    // the context menu is open or a text-input widget (Scratchpad, Tasks, Countdown)
-    // is actively being hovered/edited.
-    WlrLayershell.keyboardFocus: (!root.suppressKeyboardFocus && (root.menuOpen || root.anyWidgetWantsKeyboard))
+    // Hyprland keyboard focus from newly launched apps. Switch to OnDemand while the
+    // pointer is over the desktop surface, the context menu is open, a selection is
+    // active (so Delete/Backspace/Escape work right after marquee drag-select), or a
+    // text-input widget is actively being edited.
+    WlrLayershell.keyboardFocus: (!root.suppressKeyboardFocus && (root.menuOpen || root.anyWidgetWantsKeyboard || root.selectedKeys.length > 0 || desktopHover.hovered))
                                  ? WlrKeyboardFocus.OnDemand
                                  : WlrKeyboardFocus.None
 
@@ -62,7 +63,7 @@ PanelWindow {
     }
 
     function sampleFolderContrast(force) {
-        if (!Config.desktopWidgetsEnabled || root.width < 120 || root.height < 120) return;
+        if (!Config.desktopWidgetsEnabled || !Config.folderSmartContrast || root.width < 120 || root.height < 120) return;
         const regs = [];
         for (let j = 0; j < folderRepeater.count; j++) {
             const fc = folderRepeater.itemAt(j);
@@ -138,6 +139,13 @@ PanelWindow {
         function onModeChanged() { root.scheduleFolderContrast(true); }
     }
 
+    Connections {
+        target: Config
+        function onFolderSmartContrastChanged() {
+            if (Config.folderSmartContrast) root.scheduleFolderContrast(true);
+        }
+    }
+
     onWidthChanged: scheduleFolderContrast(true)
     onHeightChanged: scheduleFolderContrast(true)
     Component.onCompleted: scheduleFolderContrast(true)
@@ -159,6 +167,251 @@ PanelWindow {
     property var spacingDragSnapshot: []
     property var selectionBounds: ({ x: 0, y: 0, w: 0, h: 0 })
 
+    // ---- Stackable Widgets, Hydration-Aware Auto-Promotion & Desktop Undo/Redo ----
+    property string stackDropTargetId: ""
+    property var _prevHasData: ({})
+    property var desktopUndoStack: []
+    property var desktopRedoStack: []
+
+    function pushDesktopUndo(label) {
+        const snap = Config.captureDesktopSnapshot();
+        const next = desktopUndoStack.slice(-11);
+        next.push({ label: String(label || "Layout change"), snap: snap });
+        desktopUndoStack = next;
+        desktopRedoStack = [];
+    }
+
+    function undoDesktopLayout() {
+        if (desktopUndoStack.length === 0) return;
+        const curSnap = Config.captureDesktopSnapshot();
+        const nextUndo = desktopUndoStack.slice();
+        const entry = nextUndo.pop();
+        desktopUndoStack = nextUndo;
+        const nextRedo = desktopRedoStack.slice(-11);
+        nextRedo.push({ label: entry.label, snap: curSnap });
+        desktopRedoStack = nextRedo;
+        clearSelection();
+        Config.restoreDesktopSnapshot(entry.snap);
+        Qt.callLater(root.syncStackVisuals);
+        Notify.status("Undo: " + entry.label);
+    }
+
+    function redoDesktopLayout() {
+        if (desktopRedoStack.length === 0) return;
+        const curSnap = Config.captureDesktopSnapshot();
+        const nextRedo = desktopRedoStack.slice();
+        const entry = nextRedo.pop();
+        desktopRedoStack = nextRedo;
+        const nextUndo = desktopUndoStack.slice(-11);
+        nextUndo.push({ label: entry.label, snap: curSnap });
+        desktopUndoStack = nextUndo;
+        clearSelection();
+        Config.restoreDesktopSnapshot(entry.snap);
+        Qt.callLater(root.syncStackVisuals);
+        Notify.status("Redo: " + entry.label);
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Z"
+        enabled: !root.anyWidgetWantsKeyboard && root.desktopUndoStack.length > 0
+        onActivated: root.undoDesktopLayout()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+Z"
+        enabled: !root.anyWidgetWantsKeyboard && root.desktopRedoStack.length > 0
+        onActivated: root.redoDesktopLayout()
+    }
+
+    // Optional automatic stack rotation (off when stackAutoRotateSeconds <= 0)
+    Timer {
+        id: stackAutoRotateTimer
+        interval: Math.max(10, Number(Config.stackAutoRotateSeconds) || 30) * 1000
+        repeat: true
+        running: Config.desktopWidgetsEnabled && (Number(Config.stackAutoRotateSeconds) || 0) > 0
+                 && Array.isArray(Config.desktopWidgetStacks) && Config.desktopWidgetStacks.length > 0
+        onTriggered: {
+            const stacks = Array.isArray(Config.desktopWidgetStacks) ? Config.desktopWidgetStacks : [];
+            for (let i = 0; i < stacks.length; i++) {
+                const st = stacks[i];
+                if (!st || !Array.isArray(st.members) || st.members.length < 2) continue;
+                const curIdx = Math.max(0, Math.min(st.members.length - 1, Number(st.activeIndex) || 0));
+                const curLdr = root.findWidgetLoader(st.members[curIdx]);
+                if (curLdr && curLdr.item && (curLdr.item.hovered || curLdr.item.dragging || curLdr.item.resizing || curLdr.item.wantsKeyboardFocus)) {
+                    continue;
+                }
+                // Prefer rotating to the next hydrated member
+                for (let step = 1; step < st.members.length; step++) {
+                    const candIdx = (curIdx + step) % st.members.length;
+                    if (root.widgetHasData(st.members[candIdx])) {
+                        Config.setStackActiveIndex(st.id, candIdx);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    function findWidgetLoader(wid) {
+        const key = String(wid || "");
+        for (let i = 0; i < widgetRepeater.count; i++) {
+            const ldr = widgetRepeater.itemAt(i);
+            if (ldr && ldr.active && ldr.item && String(ldr.modelData.id) === key) return ldr;
+        }
+        return null;
+    }
+
+    function widgetHasData(wid) {
+        const ldr = findWidgetLoader(wid);
+        if (!ldr || !ldr.item) return false;
+        return ldr.item.hasData !== false;
+    }
+
+    function syncStackVisuals() {
+        for (let i = 0; i < widgetRepeater.count; i++) {
+            const ldr = widgetRepeater.itemAt(i);
+            if (!ldr || !ldr.active || !ldr.item) continue;
+            const wid = String(ldr.modelData.id);
+            const info = Config.findStackForWidget(wid);
+            if (info) {
+                const st = info.stack;
+                const activeIdx = Math.max(0, Math.min(st.members.length - 1, Number(st.activeIndex) || 0));
+                const isTop = (info.memberIndex === activeIdx);
+                const names = [];
+                for (let m = 0; m < st.members.length; m++) {
+                    const meta = Catalog.byId(String(st.members[m]));
+                    names.push(meta ? meta.name : String(st.members[m]));
+                }
+                ldr.item.stackId = String(st.id || "");
+                ldr.item.stackCount = st.members.length;
+                ldr.item.stackIndex = activeIdx;
+                ldr.item.stackMemberNames = names;
+                ldr.item.isStackTop = isTop;
+                if (isTop) {
+                    if (ldr.z < root.topZ) {
+                        root.topZ += 1;
+                        ldr.z = root.topZ;
+                    }
+                } else {
+                    ldr.z = 1;
+                }
+            } else {
+                ldr.item.stackId = "";
+                ldr.item.stackCount = 0;
+                ldr.item.stackIndex = 0;
+                ldr.item.stackMemberNames = [];
+                ldr.item.isStackTop = true;
+            }
+        }
+    }
+
+    // Ensures stacks always show a hydrated widget on top when the current active widget lacks data.
+    function reconcileStackHydration(targetStackId) {
+        const stacks = Array.isArray(Config.desktopWidgetStacks) ? Config.desktopWidgetStacks : [];
+        for (let i = 0; i < stacks.length; i++) {
+            const st = stacks[i];
+            if (!st || !Array.isArray(st.members) || st.members.length < 2) continue;
+            if (targetStackId && String(st.id) !== String(targetStackId)) continue;
+            const curIdx = Math.max(0, Math.min(st.members.length - 1, Number(st.activeIndex) || 0));
+            const curWid = String(st.members[curIdx]);
+            if (!widgetHasData(curWid)) {
+                for (let j = 0; j < st.members.length; j++) {
+                    if (widgetHasData(String(st.members[j]))) {
+                        Config.setStackActiveIndex(st.id, j);
+                        break;
+                    }
+                }
+            }
+        }
+        syncStackVisuals();
+    }
+
+    // Called whenever a widget's `hasData` flips.
+    // Rule: while widget 2 is unhydrated, hydrated widget 1 stays on top;
+    // the moment an unhydrated widget hydrates (false -> true), it promotes to the top!
+    function handleWidgetHydrationChange(wid, nowHasData) {
+        const key = String(wid || "");
+        const prev = root._prevHasData.hasOwnProperty(key) ? !!root._prevHasData[key] : null;
+        const nextMap = Object.assign({}, root._prevHasData);
+        nextMap[key] = !!nowHasData;
+        root._prevHasData = nextMap;
+
+        const info = Config.findStackForWidget(key);
+        if (!info) return;
+        const st = info.stack;
+        const activeIdx = Math.max(0, Math.min(st.members.length - 1, Number(st.activeIndex) || 0));
+
+        if (prev === false && nowHasData === true) {
+            // Freshly hydrated member -> promote immediately to top of stack
+            if (info.memberIndex !== activeIdx) {
+                Config.setStackActiveIndex(st.id, info.memberIndex);
+            }
+        } else if (nowHasData === false && info.memberIndex === activeIdx) {
+            // Active top widget lost data -> fall back to a hydrated sibling if available
+            reconcileStackHydration(st.id);
+        }
+        syncStackVisuals();
+    }
+
+    function updateStackDropTarget(draggedWid, gx, gy, gw, gh) {
+        const dragStack = Config.findStackForWidget(draggedWid);
+        let bestId = "";
+        let bestRatio = 0.38;
+        const dragArea = Math.max(1, gw * gh);
+
+        for (let i = 0; i < widgetRepeater.count; i++) {
+            const ldr = widgetRepeater.itemAt(i);
+            if (!ldr || !ldr.active || !ldr.item || !ldr.item.visible || !ldr.item.isStackTop) continue;
+            const candId = String(ldr.modelData.id);
+            if (candId === draggedWid) continue;
+            if (dragStack && dragStack.stack.members.indexOf(candId) >= 0) continue;
+
+            const ox = ldr.item.x, oy = ldr.item.y, ow = ldr.item.width, oh = ldr.item.height;
+            const ix = Math.max(0, Math.min(gx + gw, ox + ow) - Math.max(gx, ox));
+            const iy = Math.max(0, Math.min(gy + gh, oy + oh) - Math.max(gy, oy));
+            const inter = ix * iy;
+            const ratio = inter / Math.min(dragArea, Math.max(1, ow * oh));
+            if (ratio > bestRatio) {
+                bestRatio = ratio;
+                bestId = candId;
+            }
+        }
+        root.stackDropTargetId = bestId;
+    }
+
+    function selectedWidgetIds() {
+        const out = [];
+        for (let i = 0; i < selectedKeys.length; i++) {
+            const k = String(selectedKeys[i]);
+            if (k.indexOf("w:") === 0) out.push(k.slice(2));
+        }
+        return out;
+    }
+
+    function stackSelectedWidgets() {
+        const wids = selectedWidgetIds();
+        if (wids.length < 2) return;
+        pushDesktopUndo("Stack " + wids.length + " widgets");
+        // Order hydrated widgets first and unhydrated widgets after them
+        const hydrated = wids.filter(id => widgetHasData(id));
+        const unhydrated = wids.filter(id => !widgetHasData(id));
+        const ordered = hydrated.concat(unhydrated);
+        const anchorId = ordered[0];
+        const sid = Config.stackWidgets(root.screenName, ordered, anchorId);
+        if (sid) {
+            clearSelection();
+            Qt.callLater(() => root.reconcileStackHydration(sid));
+            Notify.status("Stacked " + ordered.length + " widgets · click dots to shuffle");
+        }
+    }
+
+    Connections {
+        target: Config
+        function onDesktopWidgetStacksChanged() {
+            root.syncStackVisuals();
+        }
+    }
+
     function isKeySelected(key) {
         return selectedKeys.indexOf(key) >= 0;
     }
@@ -167,7 +420,7 @@ PanelWindow {
         const out = [];
         for (let i = 0; i < widgetRepeater.count; i++) {
             const ldr = widgetRepeater.itemAt(i);
-            if (ldr && ldr.active && ldr.item && ldr.item.visible) {
+            if (ldr && ldr.active && ldr.item && ldr.item.visible && ldr.item.isStackTop) {
                 out.push({ key: "w:" + ldr.modelData.id, kind: "w", id: String(ldr.modelData.id), item: ldr.item });
             }
         }
@@ -222,6 +475,46 @@ PanelWindow {
         if (selectedKeys.length === 0) return;
         selectedKeys = [];
         syncSelectionVisuals();
+    }
+
+    function removeSelectedItems() {
+        const sel = getSelectedEntries();
+        if (sel.length === 0) return;
+        pushDesktopUndo("Remove " + sel.length + " item" + (sel.length === 1 ? "" : "s"));
+        const widgetIds = [];
+        const folderIds = [];
+        for (let i = 0; i < sel.length; i++) {
+            if (sel[i].kind === "w") widgetIds.push(sel[i].id);
+            else folderIds.push(sel[i].id);
+        }
+        selectedKeys = [];
+        syncSelectionVisuals();
+        Config.batchRemoveDesktopItems(root.screenName, widgetIds, folderIds);
+        const total = widgetIds.length + folderIds.length;
+        if (total === 1) {
+            Notify.status(folderIds.length === 1 ? "Removed folder from desktop" : "Removed widget from desktop");
+        } else {
+            Notify.status("Removed " + total + " items from desktop");
+        }
+        root.scheduleFolderContrast(false);
+    }
+
+    Shortcut {
+        sequence: "Delete"
+        enabled: root.selectedKeys.length > 0 && !root.anyWidgetWantsKeyboard && !root.menuOpen
+        onActivated: root.removeSelectedItems()
+    }
+
+    Shortcut {
+        sequence: "Backspace"
+        enabled: root.selectedKeys.length > 0 && !root.anyWidgetWantsKeyboard && !root.menuOpen
+        onActivated: root.removeSelectedItems()
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.selectedKeys.length > 0 && !root.anyWidgetWantsKeyboard && !root.menuOpen
+        onActivated: root.clearSelection()
     }
 
     function toggleKeySelection(key) {
@@ -281,6 +574,7 @@ PanelWindow {
     }
 
     function commitEntries(entries) {
+        if (entries.length > 0) pushDesktopUndo("Move / align items");
         const widgetPatches = [];
         const folderPatches = [];
         for (let i = 0; i < entries.length; i++) {
@@ -293,10 +587,15 @@ PanelWindow {
             it.x = c.x;
             it.y = c.y;
             if (e.kind === "w") {
-                widgetPatches.push({
-                    id: e.id,
-                    patch: { x: c.x, y: c.y, width: it.width, height: it.height, expanded: !!it.expanded }
-                });
+                const patchObj = { x: c.x, y: c.y, width: it.width, height: it.height, expanded: !!it.expanded };
+                const stInfo = Config.findStackForWidget(e.id);
+                if (stInfo) {
+                    for (let m = 0; m < stInfo.stack.members.length; m++) {
+                        widgetPatches.push({ id: String(stInfo.stack.members[m]), patch: patchObj });
+                    }
+                } else {
+                    widgetPatches.push({ id: e.id, patch: patchObj });
+                }
             } else {
                 folderPatches.push({
                     id: e.id,
@@ -561,10 +860,12 @@ PanelWindow {
 
     function collectSiblingRects(excludeItem) {
         const rects = [];
+        const exStack = (excludeItem && excludeItem.widgetId) ? Config.findStackForWidget(excludeItem.widgetId) : null;
         for (let i = 0; i < widgetRepeater.count; i++) {
             const ldr = widgetRepeater.itemAt(i);
-            if (ldr && ldr.item && ldr.item !== excludeItem && ldr.active && ldr.item.visible) {
+            if (ldr && ldr.item && ldr.item !== excludeItem && ldr.active && ldr.item.visible && ldr.item.isStackTop) {
                 if (excludeItem && excludeItem.selected && ldr.item.selected) continue;
+                if (exStack && exStack.stack.members.indexOf(String(ldr.modelData.id)) >= 0) continue;
                 rects.push({ x: ldr.item.x, y: ldr.item.y, w: ldr.item.width, h: ldr.item.height });
             }
         }
@@ -663,6 +964,7 @@ PanelWindow {
 
     function releaseDesktopFocus() {
         root.menuOpen = false;
+        if (root.selectedKeys.length > 0) root.clearSelection();
         for (let i = 0; i < widgetRepeater.count; i++) {
             const loader = widgetRepeater.itemAt(i);
             if (loader && loader.item && loader.item.releaseFocus) {
@@ -693,7 +995,7 @@ PanelWindow {
         function onRawEvent(event) {
             const name = event ? String(event.name || "") : "";
             if (name === "openwindow" || name === "activewindow" || name === "activewindowv2" || name === "workspace") {
-                if (root.menuOpen || root.anyWidgetWantsKeyboard) {
+                if (root.menuOpen || root.anyWidgetWantsKeyboard || root.selectedKeys.length > 0) {
                     root.releaseDesktopFocus();
                 }
             }
@@ -710,10 +1012,12 @@ PanelWindow {
         if (!item || !cfg || item.dragging || item.resizing || root.groupDragging) return;
         const rawX = Math.round(Number(cfg.x) || 0);
         const rawY = Math.round(Number(cfg.y) || 0);
+        const effMinW = item.generalMinWidth ? item.generalMinWidth : item.minWidth;
+        const effMinH = item.generalMinHeight ? item.generalMinHeight : item.minHeight;
         const effMaxW = item.generalExpandedWidth ? Math.max(item.maxWidth, item.generalExpandedWidth) : item.maxWidth;
         const effMaxH = item.generalExpandedHeight ? Math.max(item.maxHeight, item.generalExpandedHeight) : item.maxHeight;
-        const targetW = Math.max(item.minWidth, Math.min(effMaxW, Number(cfg.width) || item.width));
-        const targetH = Math.max(item.minHeight, Math.min(effMaxH, Number(cfg.height) || item.height));
+        const targetW = Math.max(effMinW, Math.min(effMaxW, Number(cfg.width) || item.width));
+        const targetH = Math.max(effMinH, Math.min(effMaxH, Number(cfg.height) || item.height));
         item.width = targetW;
         item.height = targetH;
         item.expanded = !!cfg.expanded;
@@ -785,6 +1089,13 @@ PanelWindow {
             Text { text: "󰉋"; color: Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 14 }
             Text { text: "Drop to pin folder reference"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true }
         }
+    }
+
+    // Tracks pointer over desktop so OnDemand keyboard focus is armed before a marquee drag begins.
+    Item {
+        anchors.fill: parent
+        z: -1
+        HoverHandler { id: desktopHover }
     }
 
     // Desktop background interaction:
@@ -897,26 +1208,65 @@ PanelWindow {
 
                 onLoaded: {
                     syncItem();
-                    item.selected = Qt.binding(function () { return root.selectedKeys.indexOf("w:" + widgetLoader.modelData.id) >= 0; });
+                    const wid = String(widgetLoader.modelData.id);
+                    item.selected = Qt.binding(function () { return root.selectedKeys.indexOf("w:" + wid) >= 0; });
+                    item.stackDropTarget = Qt.binding(function () { return root.stackDropTargetId === wid; });
+                    // Record initial hydration state and watch for transitions (false -> true promotes to top of stack)
+                    const initMap = Object.assign({}, root._prevHasData);
+                    initMap[wid] = item.hasData !== false;
+                    root._prevHasData = initMap;
+                    item.hasDataChanged.connect(function () {
+                        if (widgetLoader.item) root.handleWidgetHydrationChange(wid, widgetLoader.item.hasData !== false);
+                    });
+
                     item.snapCallback = function (it, rx, ry, w, h) {
                         return root.computeSnap(it, rx, ry, w, h);
                     };
+                    item.singleDragMoved.connect(function (gx, gy, gw, gh) {
+                        root.updateStackDropTarget(wid, gx, gy, gw, gh);
+                    });
                     item.dragEnded.connect(root.clearSnapGuides);
                     item.activated.connect(function () { root.bringToFront(widgetLoader); });
-                    item.selectionToggled.connect(function () { root.toggleKeySelection("w:" + widgetLoader.modelData.id); });
+                    item.selectionToggled.connect(function () { root.toggleKeySelection("w:" + wid); });
                     item.groupDragStarted.connect(function () { root.beginGroupDrag(); });
-                    item.groupDragMoved.connect(function (dx, dy) { root.moveGroupDrag("w:" + widgetLoader.modelData.id, dx, dy); });
+                    item.groupDragMoved.connect(function (dx, dy) { root.moveGroupDrag("w:" + wid, dx, dy); });
                     item.groupDragEnded.connect(function () { root.finishGroupDrag(); });
+                    item.stackShuffleRequested.connect(function (delta) {
+                        const info = Config.findStackForWidget(wid);
+                        if (info) Config.shuffleStack(info.stack.id, delta);
+                    });
+                    item.stackSelectRequested.connect(function (idx) {
+                        const info = Config.findStackForWidget(wid);
+                        if (info) Config.setStackActiveIndex(info.stack.id, idx);
+                    });
+                    item.stackUnstackRequested.connect(function () {
+                        root.pushDesktopUndo("Unstack " + (widgetLoader.modelData.name || wid));
+                        if (Config.unstackWidget(root.screenName, wid)) {
+                            Notify.status("Unstacked " + (widgetLoader.modelData.name || wid));
+                        }
+                    });
                     item.wantsKeyboardFocusChanged.connect(root.refreshWidgetKeyboardFocus);
                     item.closeRequested.connect(function () {
-                        Config.updateWidgetForScreen(root.screenName, widgetLoader.modelData.id, { enabled: false });
+                        root.pushDesktopUndo("Hide " + (widgetLoader.modelData.name || wid));
+                        Config.updateWidgetForScreen(root.screenName, wid, { enabled: false });
                     });
                     item.geometryCommitted.connect(function (gx, gy, gw, gh, gExp) {
-                        Config.updateWidgetForScreen(root.screenName, widgetLoader.modelData.id, {
-                            x: gx, y: gy, width: gw, height: gh, expanded: gExp
-                        });
+                        const targetId = root.stackDropTargetId;
+                        root.stackDropTargetId = "";
+                        if (targetId.length > 0 && targetId !== wid) {
+                            root.pushDesktopUndo("Stack widgets");
+                            const sid = Config.stackWidgets(root.screenName, [targetId, wid], targetId);
+                            if (sid) {
+                                Qt.callLater(function () { root.reconcileStackHydration(sid); });
+                                Notify.status("Stacked widgets · click dots to shuffle");
+                            }
+                            return;
+                        }
+                        root.pushDesktopUndo("Move " + (widgetLoader.modelData.name || wid));
+                        Config.updateStackGeometry(root.screenName, wid, gx, gy, gw, gh, gExp);
                     });
                     root.refreshWidgetKeyboardFocus();
+                    Qt.callLater(function () { root.reconcileStackHydration(""); });
                 }
 
                 onActiveChanged: {
@@ -1006,10 +1356,11 @@ PanelWindow {
                 onCloseRequested: Config.updateDesktopFolder(folderCard.folderId, { enabled: false })
                 onRemoveRequested: Config.removeDesktopFolder(folderCard.folderId)
                 onGeometryCommitted: (gx, gy, gw, gh, gExp) => {
+                    const desktop = root;
                     Config.updateDesktopFolder(folderCard.folderId, {
                         x: gx, y: gy, width: gw, height: gh, expanded: gExp
                     });
-                    root.scheduleFolderContrast(false);
+                    if (desktop) desktop.scheduleFolderContrast(false);
                 }
             }
         }
@@ -1095,6 +1446,26 @@ PanelWindow {
                     text: root.selectedKeys.length + " selected"
                     color: Theme.primary
                     font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+                }
+            }
+
+            // One-click Stack Selected Widgets (shown when 2+ widgets are selected)
+            Rectangle {
+                visible: root.selectedWidgetIds().length >= 2
+                Layout.preferredWidth: stkLbl.implicitWidth + 14
+                Layout.preferredHeight: 24
+                radius: Config.cornerRadius
+                color: stkM.containsMouse ? Theme.primary : Theme.alpha(Theme.primary, 0.16)
+                border.width: 1; border.color: Theme.primary
+                Text {
+                    id: stkLbl; anchors.centerIn: parent
+                    text: "󰓩 Stack"
+                    color: stkM.containsMouse ? Theme.on_primary : Theme.primary
+                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+                }
+                MouseArea {
+                    id: stkM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: root.stackSelectedWidgets()
                 }
             }
 
@@ -1202,12 +1573,21 @@ PanelWindow {
                 MouseArea { id: grdM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.alignSelection("grid") }
             }
 
+            // Remove selected items from desktop (Delete / Backspace)
+            Rectangle {
+                Layout.preferredWidth: 24; Layout.preferredHeight: 24; radius: Config.cornerRadius
+                color: delSelM.containsMouse ? Theme.error : Theme.alpha(Theme.error, 0.14)
+                border.width: 1; border.color: delSelM.containsMouse ? Theme.error : Theme.alpha(Theme.error, 0.45)
+                Text { anchors.centerIn: parent; text: "󰆴"; color: delSelM.containsMouse ? Theme.on_primary : Theme.error; font.family: Theme.fontFamily; font.pixelSize: 12 }
+                MouseArea { id: delSelM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.removeSelectedItems() }
+            }
+
             // Clear selection
             Rectangle {
                 Layout.preferredWidth: 24; Layout.preferredHeight: 24; radius: Config.cornerRadius
-                color: clrSelM.containsMouse ? Theme.alpha(Theme.error, 0.22) : "transparent"
+                color: clrSelM.containsMouse ? Theme.surface_variant : "transparent"
                 border.width: 1; border.color: Theme.outline_variant
-                Text { anchors.centerIn: parent; text: "✕"; color: clrSelM.containsMouse ? Theme.error : Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                Text { anchors.centerIn: parent; text: "✕"; color: clrSelM.containsMouse ? Theme.foreground : Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 10 }
                 MouseArea { id: clrSelM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.clearSelection() }
             }
         }
@@ -1348,6 +1728,92 @@ PanelWindow {
                 width: parent.width
                 height: 1
                 color: Theme.outline_variant
+            }
+
+            Rectangle {
+                visible: root.desktopUndoStack.length > 0
+                width: parent.width
+                height: 36
+                radius: Config.cornerRadius
+                color: undoCtxAction.containsMouse ? Theme.surface_variant : "transparent"
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: "󰕌  Undo layout (" + root.desktopUndoStack.length + ")"
+                    color: Theme.warning
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                    font.bold: true
+                }
+                MouseArea {
+                    id: undoCtxAction
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        root.menuOpen = false;
+                        root.undoDesktopLayout();
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: Array.isArray(Config.desktopWidgetStacks) && Config.desktopWidgetStacks.length > 0
+                width: parent.width
+                height: 36
+                radius: Config.cornerRadius
+                color: eqStackAction.containsMouse ? Theme.surface_variant : "transparent"
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: "󰓩  Equalize stack sizes"
+                    color: Theme.foreground
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                }
+                MouseArea {
+                    id: eqStackAction
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        root.menuOpen = false;
+                        root.pushDesktopUndo("Equalize stacks");
+                        Config.equalizeAllStacks(root.screenName);
+                        Notify.status("Equalized stacked widget sizes");
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: Array.isArray(Config.desktopWidgetStacks) && Config.desktopWidgetStacks.length > 0
+                width: parent.width
+                height: 36
+                radius: Config.cornerRadius
+                color: unstackAllAction.containsMouse ? Theme.surface_variant : "transparent"
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: "󰓪  Unstack all widgets"
+                    color: Theme.foreground
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                }
+                MouseArea {
+                    id: unstackAllAction
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        root.menuOpen = false;
+                        root.pushDesktopUndo("Unstack all");
+                        Config.unstackAll(root.screenName);
+                        Notify.status("Unstacked all widgets");
+                    }
+                }
             }
 
             Rectangle {

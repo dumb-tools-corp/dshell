@@ -35,6 +35,8 @@ WidgetFrame {
     }
 
     readonly property bool showExpandedDetails: expanded || isTall
+    isAsyncWidget: true
+    hasData: activePlayer !== null && String(activePlayer.trackTitle || "").length > 0
     readonly property int artSize: showExpandedDetails
         ? Math.max(64, Math.min(104, Math.round(contentHeight * 0.42)))
         : Math.max(46, Math.min(68, contentHeight - 24))

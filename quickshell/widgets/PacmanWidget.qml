@@ -21,6 +21,8 @@ WidgetFrame {
     property bool checking: false
     property string lastChecked: "—"
     property bool _hydrated: false
+    isAsyncWidget: true
+    hasData: lastChecked !== "—" || pendingList.length > 0
 
     function hydrateAndMaybeFetch(force) {
         if (!visible) return;

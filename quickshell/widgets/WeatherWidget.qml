@@ -37,6 +37,8 @@ WidgetFrame {
     readonly property int cacheTtlMs: 1200000 // 20 min
     readonly property string cacheSignature: String(Config.desktopWeatherCity || "").trim().toLowerCase() + "|" + String(Config.desktopWeatherUnits || "c")
     property bool _hydrated: false
+    isAsyncWidget: true
+    hasData: tempText !== "--" && errorText.length === 0
 
     function applyWeatherSnapshot(snap, updatedAtMs) {
         if (!snap || typeof snap !== "object") return false;

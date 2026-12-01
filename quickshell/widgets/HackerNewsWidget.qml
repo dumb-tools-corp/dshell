@@ -22,6 +22,8 @@ WidgetFrame {
     property bool loading: false
     property string err: ""
     property bool _hydrated: false
+    isAsyncWidget: true
+    hasData: stories.length > 0
     readonly property int cacheTtlMs: 1800000 // 30 min
 
     function hydrateAndMaybeFetch(force) {

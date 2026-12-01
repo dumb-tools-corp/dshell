@@ -139,41 +139,7 @@ ColumnLayout {
         stdout: StdioCollector { onStreamFinished: root.applyDsearchPayload(text) }
     }
 
-    // ---- APPS & DIRECTORIES ----
-    SettingCard {
-        visible: root.matchCard("launcher terminal wallpaper screenshot capture recording directory path folder apps")
-        heading: "APPS & DIRECTORIES"
-
-        SettingTextRow {
-            label: "Terminal"
-            value: Config.terminalCmd
-            placeholder: "ghostty"
-            onCommitted: (v) => HyprSettings.setConfig("terminalCmd", v, "Terminal command")
-        }
-
-        SettingTextRow {
-            label: "Wallpapers"
-            value: Config.tildePath(Config.wallpaperDir)
-            placeholder: "~/Pictures/Wallpapers"
-            onCommitted: (v) => HyprSettings.setConfig("wallpaperDir", Config.expandHome(v), "Wallpaper directory")
-        }
-
-        SettingTextRow {
-            label: "Screenshots"
-            value: Config.tildePath(Config.captureSaveDir)
-            placeholder: "~/Pictures/Screenshots"
-            onCommitted: (v) => HyprSettings.setConfig("captureSaveDir", Config.expandHome(v), "Screenshots directory")
-        }
-
-        SettingTextRow {
-            label: "Recordings"
-            value: Config.tildePath(Config.recordingSaveDir)
-            placeholder: "~/Videos/Recordings"
-            onCommitted: (v) => HyprSettings.setConfig("recordingSaveDir", Config.expandHome(v), "Recordings directory")
-        }
-    }
-
-    // ---- LAUNCHER QUICK ACTIONS ----
+    // ---- LAUNCHER QUICK ACTIONS (Apps & Directories live in General Settings) ----
     SettingCard {
         visible: root.matchCard("launcher sync files index images bangs reload reindex dsearch")
         heading: "LAUNCHER & INDEX ACTIONS"

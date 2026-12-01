@@ -29,6 +29,9 @@ Singleton {
     // ---- Active Context Mode (driven by FocusModes) ----
     property string activeMode: "" // "" | "focus" | "presentation" | "night"
 
+    // ---- Native XDG Portal File/Folder Picker active (lets overlay windows temporarily yield) ----
+    property bool nativePickerActive: false
+
     // ---- Reference to NotificationDaemon (wired by shell.qml) ----
     property var notificationDaemon: null
 

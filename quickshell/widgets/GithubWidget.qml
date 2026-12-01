@@ -23,6 +23,8 @@ WidgetFrame {
     property var topRepos: []
     property bool loaded: false
     property bool _hydrated: false
+    isAsyncWidget: true
+    hasData: loaded || reposCount > 0 || topRepos.length > 0
     readonly property int cacheTtlMs: 600000 // 10 min
 
     function hydrateAndMaybeFetch(force) {

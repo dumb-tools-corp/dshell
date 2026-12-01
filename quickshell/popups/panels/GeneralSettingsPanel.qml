@@ -58,6 +58,24 @@ ColumnLayout {
 
         RowLayout {
             Layout.fillWidth: true
+            Text { Layout.fillWidth: true; text: "Auto-color bar text"; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; color: Theme.foreground }
+            ToggleSwitch {
+                checked: Config.barSmartContrast
+                onToggled: Config.set("barSmartContrast", !Config.barSmartContrast)
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Text { Layout.fillWidth: true; text: "Auto-color folder names"; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; color: Theme.foreground }
+            ToggleSwitch {
+                checked: Config.folderSmartContrast
+                onToggled: Config.set("folderSmartContrast", !Config.folderSmartContrast)
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
             Text { Layout.fillWidth: true; text: "Auto-hide top bar"; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; color: Theme.foreground }
             ToggleSwitch {
                 checked: Config.autoHideBar
