@@ -341,6 +341,7 @@ Scope {
 
     LazyLoader {
         active: root.windowLoaded
+        onActiveChanged: if (!active) Qt.callLater(gc)
 
         PanelWindow {
             id: swWin

@@ -1250,10 +1250,49 @@ PanelWindow {
         visible: Config.desktopWidgetsEnabled && !ShellState.screenLocked
         z: 1
 
-        // Dynamically lazy-load ONLY enabled widgets from the 34-widget catalog (zero RAM when disabled)
+        // Track only enabled widget descriptors so disabled catalog entries create zero Loader objects.
+        // Reassigned ONLY when the enabled ID set actually changes (never during drag/resize commits).
+        property var enabledWidgetModels: []
+        property string _enabledWidgetSig: ""
+
+        function syncEnabledWidgetModels() {
+            if (!Config.isLoaded) return;
+            const list = [];
+            const ids = [];
+            if (Config.desktopWidgetsEnabled) {
+                for (let i = 0; i < Catalog.WIDGETS.length; i++) {
+                    const meta = Catalog.WIDGETS[i];
+                    const c = Config.getWidgetConfigForScreen(root.screenName, meta.id);
+                    if (c && c.enabled) {
+                        list.push(meta);
+                        ids.push(meta.id);
+                    }
+                }
+            }
+            const sig = ids.join(",");
+            if (sig !== widgetsLayer._enabledWidgetSig) {
+                widgetsLayer._enabledWidgetSig = sig;
+                widgetsLayer.enabledWidgetModels = list;
+            }
+        }
+
+        Component.onCompleted: syncEnabledWidgetModels()
+
+        Connections {
+            target: Config
+            function onDesktopWidgetsEnabledChanged() { widgetsLayer.syncEnabledWidgetModels(); }
+            function onDesktopLayoutRevisionChanged() { widgetsLayer.syncEnabledWidgetModels(); }
+            function onIsLoadedChanged() { widgetsLayer.syncEnabledWidgetModels(); }
+        }
+
+        Connections {
+            target: root
+            function onScreenNameChanged() { widgetsLayer.syncEnabledWidgetModels(); }
+        }
+
         Repeater {
             id: widgetRepeater
-            model: Catalog.WIDGETS
+            model: widgetsLayer.enabledWidgetModels
 
             delegate: Loader {
                 id: widgetLoader
@@ -1325,7 +1364,7 @@ PanelWindow {
                             root.pushDesktopUndo("Stack widgets");
                             const sid = Config.stackWidgets(root.screenName, [targetId, wid], targetId);
                             if (sid) {
-                                Qt.callLater(function () { root.reconcileStackHydration(sid); });
+                                Qt.callLater(root.reconcileStackHydration, sid);
                                 Notify.status("Stacked widgets · click dots to shuffle");
                             }
                             return;
@@ -1334,7 +1373,7 @@ PanelWindow {
                         Config.updateStackGeometry(root.screenName, wid, gx, gy, gw, gh, gExp);
                     });
                     root.refreshWidgetKeyboardFocus();
-                    Qt.callLater(function () { root.reconcileStackHydration(""); });
+                    Qt.callLater(root.reconcileStackHydration, "");
                 }
 
                 onActiveChanged: {

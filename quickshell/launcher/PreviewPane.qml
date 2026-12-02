@@ -190,6 +190,7 @@ Rectangle {
                 source: pane.previewData.kind === "image" ? String(pane.previewData.source || "") : ""
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
+                cache: false
                 sourceSize.width: 640
                 sourceSize.height: 520
             }

@@ -443,14 +443,17 @@ PanelWindow {
         id: popupUnloadTimer
         interval: 180
         repeat: false
-        onTriggered: barWindow._closingPopup = ""
+        onTriggered: {
+            barWindow._closingPopup = "";
+            Qt.callLater(gc);
+        }
     }
 
     onActivePopupChanged: {
         if (activePopup !== "") hideTooltip(null);
         const prev = _prevActivePopup;
         _prevActivePopup = activePopup;
-        if (prev !== "" && prev !== activePopup && prev !== "battery" && prev !== "settings") {
+        if (prev !== "" && prev !== activePopup) {
             _closingPopup = prev;
             popupUnloadTimer.restart();
         } else if (activePopup !== "" && activePopup === _closingPopup) {
@@ -885,12 +888,13 @@ PanelWindow {
         }
     }
 
-    // Keep Battery and General Settings pre-loaded for instant opening.
-    BatteryPopup {
-        id: batteryPopup
-        parentBar: barWindow
-        anchorItem: barWindow.moduleItem("bat")
-        open: barWindow.activePopup === "battery"
+    LazyLoader {
+        activeAsync: barWindow.activePopup === "battery" || barWindow._closingPopup === "battery"
+        BatteryPopup {
+            parentBar: barWindow
+            anchorItem: barWindow.moduleItem("bat")
+            open: barWindow.activePopup === "battery"
+        }
     }
 
     LazyLoader {
@@ -930,11 +934,13 @@ PanelWindow {
         }
     }
 
-    SettingsPopup {
-        id: settingsPopup
-        parentBar: barWindow
-        anchorItem: settingsCornerHotspot
-        open: barWindow.activePopup === "settings"
+    LazyLoader {
+        activeAsync: barWindow.activePopup === "settings" || barWindow._closingPopup === "settings"
+        SettingsPopup {
+            parentBar: barWindow
+            anchorItem: settingsCornerHotspot
+            open: barWindow.activePopup === "settings"
+        }
     }
 
     // Shared bar icon hover tooltip (lazy-loaded, non-interactive click-through overlay)

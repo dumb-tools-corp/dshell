@@ -3,7 +3,7 @@ hl.on("hyprland.start", function()
 		"dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE",
 		"wl-paste --type text --watch cliphist store",
 		"wl-paste --type image --watch cliphist store",
-		"systemctl --user restart quickshell.service || exec env QSG_RENDER_LOOP=basic QT_LOGGING_RULES=qt.svg.draw.warning=false quickshell",
+		"systemctl --user restart quickshell.service || exec env QSG_RENDER_LOOP=basic QSG_RHI_BACKEND=vulkan MALLOC_CONF=narenas:2,dirty_decay_ms:500,muzzy_decay_ms:500,tcache_max:4096 QT_LOGGING_RULES=qt.svg.draw.warning=false quickshell",
 		"exec awww-daemon",
 		"exec udiskie --no-notify",
 		"ollama serve",

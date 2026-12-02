@@ -4,10 +4,11 @@ This shell uses Quickshell's `LazyLoader` for expensive windows and popup trees.
 
 ## What is deferred
 
-- The main launcher is created on its first IPC open and destroyed 2.2 seconds after it closes. The short grace period allows the close animation to finish and avoids destroying it during a quick reopen.
-- The Control Center (`SettingsPopup`) stays pre-loaded for instant opening, while all 6 of its sub-panels (`GeneralSettingsPanel`, `WifiPanel`, `BluetoothPanel`, `BatteryPanel`, `AudioPanel`, `DisplayPanel`) are lazy-loaded via `Loader` only while their submenu is active.
-- The full All Settings modal (`SettingsCenter`), Keybinds cheatsheet, CaptureStudio, WindowSwitcher, and Notification Center drawer all mount via `LazyLoader` on demand.
-- Direct bar popups (`WifiPopup`, `BluetoothPopup`, `VolumePopup`, `CalendarPopup`, `MprisPopup`, `ClockFormatPopup`, `TrayMenuPopup`) mount via `LazyLoader` on demand and unload after their close animation completes.
+- The main launcher is created on its first IPC open and destroyed 6 seconds after it closes (deferred while background `dsearch` jobs are active), followed by `gc()`.
+- All bar popups — including `BatteryPopup` and Control Center (`SettingsPopup`), plus `WifiPopup`, `BluetoothPopup`, `VolumePopup`, `CalendarPopup`, `MprisPopup`, `ClockFormatPopup`, and `TrayMenuPopup` — mount via `LazyLoader` on demand and unload after their close animation completes with `gc()`.
+- The full All Settings modal (`SettingsCenter`), Keybinds cheatsheet, CaptureStudio, WindowSwitcher, SnapOverlay, and Notification Center drawer all mount via `LazyLoader` on demand and invoke `gc()` on unload.
+- Desktop widgets (`widgets/Desktop.qml`) only instantiate `Loader` delegates for currently enabled widgets (instead of all 85 catalog entries), pause timers/animations while locked or buried in stacks, and avoid caching large transient textures (`LockScreen` wallpaper, `WallpaperPickerView` thumbnails, `PreviewPane`, `CaptureStudio`).
+- Runtime memory & GPU tuning (`systemd/user/quickshell.service` & `hypr/conf/autostart.lua`): uses `QSG_RHI_BACKEND=vulkan` (hardware Intel/Vulkan with zero-copy `dmabuf` ScreencopyView, avoiding Mesa Gallium's OpenGL footprint) and jemalloc tuning (`MALLOC_CONF=narenas:2,dirty_decay_ms:500,muzzy_decay_ms:500,tcache_max:4096`) so freed pages return promptly to the OS.
 - Shared event-driven singletons (`Display`, `WifiState`, `BluetoothPower`, `Audio`, `Caffeine`, `Keybinds`, `CalendarService`) eliminate redundant per-widget polling timers across the bar and desktop widgets.
 
 ## Behaviour and trade-offs

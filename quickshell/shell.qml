@@ -59,7 +59,7 @@ ShellRoot {
 
     Timer {
         id: launcherUnloadTimer
-        interval: 15000
+        interval: 6000
         repeat: false
         onTriggered: {
             const item = launcherLoader.item;
@@ -69,6 +69,7 @@ ShellRoot {
                 return;
             }
             launcherLoader.active = false;
+            Qt.callLater(gc);
         }
     }
 

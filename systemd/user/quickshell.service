@@ -8,7 +8,9 @@ StartLimitIntervalSec=60
 [Service]
 Type=simple
 Environment=QSG_RENDER_LOOP=basic
+Environment=QSG_RHI_BACKEND=vulkan
 Environment=QT_LOGGING_RULES=qt.svg.draw.warning=false
+Environment=MALLOC_CONF=narenas:2,dirty_decay_ms:500,muzzy_decay_ms:500,tcache_max:4096
 ExecStart=/usr/bin/quickshell
 Restart=on-failure
 RestartSec=1

@@ -351,6 +351,8 @@ Scope {
                     source: root.wallpaperUrl
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
+                    cache: false
+                    sourceSize: Qt.size(Math.max(1, Math.round(container.width)), Math.max(1, Math.round(container.height)))
                     smooth: true
                     visible: false
                 }
