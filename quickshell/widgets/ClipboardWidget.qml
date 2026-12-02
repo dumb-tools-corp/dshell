@@ -45,7 +45,7 @@ WidgetFrame {
         }
     }
 
-    Timer { interval: 8000; running: root.visible; repeat: true; onTriggered: root.refresh() }
+    Timer { interval: 8000; running: root.visible && !ShellState.screenLocked; repeat: true; onTriggered: root.refresh() }
     Component.onCompleted: refresh()
 
     headerActions: [

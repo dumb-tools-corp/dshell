@@ -12,7 +12,7 @@ write_val() {
     if [[ -w "$path" ]]; then
         printf '%s\n' "$val" > "$path"
     else
-        pkexec /bin/sh -c "printf '%s\n' \"$val\" > \"$path\""
+        pkexec /bin/sh -c 'printf "%s\n" "$1" > "$2"' _ "$val" "$path"
     fi
 }
 

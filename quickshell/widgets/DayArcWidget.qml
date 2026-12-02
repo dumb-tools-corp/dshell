@@ -15,15 +15,21 @@ WidgetFrame {
         const d = Config.desktopWidgetData && Config.desktopWidgetData["dayarc_cfg"];
         return (d && typeof d === "object") ? d : ({ wakeHour: 7, sleepHour: 23 });
     }
-    readonly property int wakeH: Math.max(0, Math.min(14, parseInt(cfg.wakeHour) || 7))
-    readonly property int sleepH: Math.max(wakeH + 4, Math.min(24, parseInt(cfg.sleepHour) || 23))
+    readonly property int wakeH: {
+        const v = (cfg.wakeHour !== undefined && cfg.wakeHour !== null && cfg.wakeHour !== "") ? parseInt(cfg.wakeHour) : 7;
+        return Math.max(0, Math.min(14, isNaN(v) ? 7 : v));
+    }
+    readonly property int sleepH: {
+        const v = (cfg.sleepHour !== undefined && cfg.sleepHour !== null && cfg.sleepHour !== "") ? parseInt(cfg.sleepHour) : 23;
+        return Math.max(wakeH + 4, Math.min(24, isNaN(v) ? 23 : v));
+    }
 
     property date now: new Date()
     readonly property real curHour: now.getHours() + now.getMinutes() / 60.0
     readonly property real pct: Math.max(0, Math.min(1, (curHour - wakeH) / (sleepH - wakeH)))
-    readonly property real remHours: Math.max(0, sleepH - curHour)
+    readonly property int remMinutes: Math.max(0, Math.round((sleepH - curHour) * 60))
 
-    Timer { interval: 30000; running: root.visible; repeat: true; onTriggered: { root.now = new Date(); arcC.requestPaint(); } }
+    Timer { interval: 30000; running: root.visible && root.isStackTop; repeat: true; onTriggered: { root.now = new Date(); arcC.requestPaint(); } }
     onPctChanged: arcC.requestPaint()
 
     ColumnLayout {
@@ -60,7 +66,9 @@ WidgetFrame {
             Text { text: String(root.wakeH).padStart(2, "0") + ":00"; color: Theme.outline; font.family: Theme.fontFamily; font.pixelSize: 9 }
             Item { Layout.fillWidth: true }
             Text {
-                text: root.remHours > 0 ? (Math.floor(root.remHours) + "h " + Math.round((root.remHours % 1) * 60) + "m left (" + Math.round(root.pct * 100) + "%)") : "Wind down"
+                text: root.remMinutes > 0
+                    ? (Math.floor(root.remMinutes / 60) + "h " + (root.remMinutes % 60) + "m left (" + Math.round(root.pct * 100) + "%)")
+                    : "Wind down"
                 color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
             }
             Item { Layout.fillWidth: true }

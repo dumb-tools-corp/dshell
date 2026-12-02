@@ -12,9 +12,11 @@ PopupBase {
     popupName: "traymenu"
     popupGravity: Edges.Bottom
     implicitWidth: 252
-    implicitHeight: Math.max(46, Math.min(list.implicitHeight, 460) + 16)
+    implicitHeight: 476
 
-    Behavior on implicitHeight { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    mask: Region {
+        item: surfaceCard
+    }
 
     property var stack: []
 
@@ -33,7 +35,10 @@ PopupBase {
     }
 
     PopupSurface {
+        id: surfaceCard
         animProgress: root.animProgress
+        surfaceHeight: Math.max(46, Math.min(list.implicitHeight, 460) + 16)
+        animateHeight: root.open && root._animShown
         clip: true
 
         Flickable {
@@ -110,10 +115,13 @@ PopupBase {
                                 Text {
                                     visible: row.e.buttonType !== QsMenuButtonType.None
                                     Layout.preferredWidth: 14
-                                    text: row.e.checkState === Qt.Checked ? "✓" : ""
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: row.e.buttonType === QsMenuButtonType.RadioButton
+                                          ? (row.e.checkState === Qt.Checked ? "●" : "○")
+                                          : (row.e.checkState === Qt.Checked ? "✓" : "☐")
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Theme.fontSizeSmall
-                                    color: Theme.primary
+                                    color: row.e.checkState === Qt.Checked ? Theme.primary : Theme.outline
                                 }
                                 IconImage {
                                     visible: row.e.icon !== ""

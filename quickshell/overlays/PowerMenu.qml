@@ -75,9 +75,16 @@ Scope {
         if (aid === "lock") {
             Quickshell.execDetached(["quickshell", "ipc", "call", "lockscreen", "lock"]);
         } else if (aid === "sleep") {
-            Quickshell.execDetached(["systemctl", "suspend"]);
+            Quickshell.execDetached([
+                "sh", "-c",
+                "quickshell ipc call lockscreen lock >/dev/null 2>&1; sleep 0.2; exec \"$1\" --force",
+                "_", Quickshell.shellPath("scripts/graceful_sleep.sh")
+            ]);
         } else if (aid === "logout") {
-            Quickshell.execDetached(["sh", "-c", "loginctl terminate-session \"$XDG_SESSION_ID\""]);
+            Quickshell.execDetached([
+                "sh", "-c",
+                "if [ -n \"$XDG_SESSION_ID\" ]; then loginctl terminate-session \"$XDG_SESSION_ID\"; else hyprctl dispatch exit; fi"
+            ]);
         } else if (aid === "reboot") {
             Quickshell.execDetached(["systemctl", "reboot"]);
         } else if (aid === "poweroff") {
@@ -147,78 +154,86 @@ Scope {
     LazyLoader {
         active: root.open || root._closing
 
-        PanelWindow {
-            id: win
-            screen: root.targetScreen
-            anchors { top: true; bottom: true; left: true; right: true }
-            color: "transparent"
-            exclusionMode: ExclusionMode.Ignore
-            WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.namespace: "quickshell-powermenu"
-            WlrLayershell.keyboardFocus: root.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        Variants {
+            model: Quickshell.screens
 
-            property bool _shown: false
-            property int focusedIdx: 0
+            PanelWindow {
+                id: win
+                required property var modelData
+                screen: modelData
+                readonly property bool isPrimaryTarget: root.targetScreen
+                    ? (modelData && modelData.name === root.targetScreen.name)
+                    : (Quickshell.screens.length > 0 && modelData === Quickshell.screens[0])
+                anchors { top: true; bottom: true; left: true; right: true }
+                color: "transparent"
+                exclusionMode: ExclusionMode.Ignore
+                WlrLayershell.layer: WlrLayer.Overlay
+                WlrLayershell.namespace: "quickshell-powermenu"
+                WlrLayershell.keyboardFocus: (root.open && win.isPrimaryTarget) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-            Component.onCompleted: {
-                if (root.open) Qt.callLater(() => { if (root.open) win._shown = true; });
-            }
-            Connections {
-                target: root
-                function onOpenChanged() {
-                    if (root.open) {
-                        win.focusedIdx = 0;
-                        Qt.callLater(() => { if (root.open) win._shown = true; });
-                    } else {
-                        win._shown = false;
+                property bool _shown: false
+                property int focusedIdx: 0
+
+                Component.onCompleted: {
+                    if (root.open) Qt.callLater(() => { if (root.open) win._shown = true; });
+                }
+                Connections {
+                    target: root
+                    function onOpenChanged() {
+                        if (root.open) {
+                            win.focusedIdx = 0;
+                            Qt.callLater(() => { if (root.open) win._shown = true; });
+                        } else {
+                            win._shown = false;
+                        }
                     }
                 }
-            }
 
-            Shortcut {
-                sequence: "Escape"
-                enabled: root.open
-                onActivated: {
-                    if (root.pendingActionId.length > 0) root.cancelPending();
-                    else root.closeMenu();
+                Shortcut {
+                    sequence: "Escape"
+                    enabled: root.open && win.isPrimaryTarget
+                    onActivated: {
+                        if (root.pendingActionId.length > 0) root.cancelPending();
+                        else root.closeMenu();
+                    }
                 }
-            }
-            Shortcut { sequence: "L"; enabled: root.open; onActivated: root.triggerAction("lock") }
-            Shortcut { sequence: "S"; enabled: root.open; onActivated: root.triggerAction("sleep") }
-            Shortcut { sequence: "E"; enabled: root.open; onActivated: root.triggerAction("logout") }
-            Shortcut { sequence: "R"; enabled: root.open; onActivated: root.triggerAction("reboot") }
-            Shortcut { sequence: "P"; enabled: root.open; onActivated: root.triggerAction("poweroff") }
-            Shortcut {
-                sequence: "Left"
-                enabled: root.open && root.pendingActionId === ""
-                onActivated: win.focusedIdx = (win.focusedIdx - 1 + root.actions.length) % root.actions.length
-            }
-            Shortcut {
-                sequence: "Right"
-                enabled: root.open && root.pendingActionId === ""
-                onActivated: win.focusedIdx = (win.focusedIdx + 1) % root.actions.length
-            }
-            Shortcut {
-                sequence: "Return"
-                enabled: root.open
-                onActivated: {
-                    if (root.pendingActionId.length > 0) root.executeAction(root.pendingActionId);
-                    else root.triggerAction(root.actions[win.focusedIdx].id);
+                Shortcut { sequence: "L"; enabled: root.open && win.isPrimaryTarget && root.pendingActionId === ""; onActivated: root.triggerAction("lock") }
+                Shortcut { sequence: "S"; enabled: root.open && win.isPrimaryTarget && root.pendingActionId === ""; onActivated: root.triggerAction("sleep") }
+                Shortcut { sequence: "E"; enabled: root.open && win.isPrimaryTarget && root.pendingActionId === ""; onActivated: root.triggerAction("logout") }
+                Shortcut { sequence: "R"; enabled: root.open && win.isPrimaryTarget && root.pendingActionId === ""; onActivated: root.triggerAction("reboot") }
+                Shortcut { sequence: "P"; enabled: root.open && win.isPrimaryTarget && root.pendingActionId === ""; onActivated: root.triggerAction("poweroff") }
+                Shortcut {
+                    sequence: "Left"
+                    enabled: root.open && win.isPrimaryTarget && root.pendingActionId === ""
+                    onActivated: win.focusedIdx = (win.focusedIdx - 1 + root.actions.length) % root.actions.length
                 }
-            }
+                Shortcut {
+                    sequence: "Right"
+                    enabled: root.open && win.isPrimaryTarget && root.pendingActionId === ""
+                    onActivated: win.focusedIdx = (win.focusedIdx + 1) % root.actions.length
+                }
+                Shortcut {
+                    sequences: ["Return", "Enter"]
+                    enabled: root.open && win.isPrimaryTarget
+                    onActivated: {
+                        if (root.pendingActionId.length > 0) root.executeAction(root.pendingActionId);
+                        else root.triggerAction(root.actions[win.focusedIdx].id);
+                    }
+                }
 
-            // Scrim backdrop
-            Rectangle {
-                anchors.fill: parent
-                color: Qt.rgba(0, 0, 0, 0.54)
-                opacity: win._shown ? 1.0 : 0.0
-                Behavior on opacity { NumberAnimation { duration: 150 } }
-                MouseArea { anchors.fill: parent; onClicked: root.closeMenu() }
-            }
+                // Scrim backdrop (all monitors)
+                Rectangle {
+                    anchors.fill: parent
+                    color: Qt.rgba(0, 0, 0, 0.54)
+                    opacity: win._shown ? 1.0 : 0.0
+                    Behavior on opacity { NumberAnimation { duration: 150 } }
+                    MouseArea { anchors.fill: parent; onClicked: root.closeMenu() }
+                }
 
-            // Centered Power Card
-            Rectangle {
-                id: card
+                // Centered Power Card (focused monitor only)
+                Rectangle {
+                    id: card
+                    visible: win.isPrimaryTarget
                 width: Math.min(640, parent.width - 48)
                 height: cardCol.implicitHeight + 32
                 anchors.centerIn: parent
@@ -410,6 +425,7 @@ Scope {
                         font.family: Theme.fontFamily; font.pixelSize: 10
                     }
                 }
+            }
             }
         }
     }

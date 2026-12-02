@@ -32,6 +32,13 @@ WidgetFrame {
         onTriggered: Config.setWidgetData("notes", noteEdit.text)
     }
 
+    Component.onDestruction: {
+        if (saveDebounce.running) {
+            saveDebounce.stop();
+            Config.setWidgetData("notes", noteEdit.text);
+        }
+    }
+
     headerActions: [
         Rectangle {
             width: 20; height: 20; radius: 3
@@ -40,7 +47,7 @@ WidgetFrame {
             Text { anchors.centerIn: parent; text: "󰆏"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 11 }
             MouseArea {
                 id: cpM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                onClicked: { Quickshell.execDetached(["wl-copy", noteEdit.text]); Notify.status("Scratchpad copied"); }
+                onClicked: { Quickshell.execDetached(["wl-copy", "--", noteEdit.text]); Notify.status("Scratchpad copied"); }
             }
         },
         Rectangle {

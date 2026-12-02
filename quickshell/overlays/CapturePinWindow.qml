@@ -15,7 +15,27 @@ PanelWindow {
     signal editRequested(string path)
     signal closeRequested(int pinId)
 
-    screen: targetScreen || (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
+    readonly property var resolvedScreen: {
+        const sName = modelData && modelData.screenName ? String(modelData.screenName) : "";
+        if (sName.length > 0) {
+            for (let i = 0; i < Quickshell.screens.length; i++) {
+                if (Quickshell.screens[i] && Quickshell.screens[i].name === sName) return Quickshell.screens[i];
+            }
+        }
+        return targetScreen || (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null);
+    }
+
+    function clampPos(nx, ny, w, h) {
+        const scr = pinWin.resolvedScreen;
+        const maxX = scr ? Math.max(0, Math.round(scr.width - w)) : 10000;
+        const maxY = scr ? Math.max(0, Math.round(scr.height - h)) : 10000;
+        return {
+            x: Math.max(0, Math.min(maxX, Math.round(nx))),
+            y: Math.max(0, Math.min(maxY, Math.round(ny)))
+        };
+    }
+
+    screen: resolvedScreen
     anchors { top: true; left: true }
     margins.left: pinX
     margins.top: pinY
@@ -71,15 +91,22 @@ PanelWindow {
             onPressed: (m) => { grabX = m.x; grabY = m.y; }
             onPositionChanged: (m) => {
                 if (!pressed) return;
-                pinWin.pinX = Math.max(0, Math.round(pinWin.pinX + (m.x - grabX)));
-                pinWin.pinY = Math.max(0, Math.round(pinWin.pinY + (m.y - grabY)));
+                const pos = pinWin.clampPos(pinWin.pinX + (m.x - grabX), pinWin.pinY + (m.y - grabY), pinWin.pinW, pinWin.pinH);
+                pinWin.pinX = pos.x;
+                pinWin.pinY = pos.y;
             }
             onWheel: (w) => {
                 const factor = w.angleDelta.y > 0 ? 1.1 : 0.9;
-                const nw = Math.max(140, Math.min(1200, Math.round(pinWin.pinW * factor)));
-                const nh = Math.max(90, Math.min(900, Math.round(pinWin.pinH * factor)));
+                const scr = pinWin.resolvedScreen;
+                const limW = scr ? Math.min(1200, Math.round(scr.width)) : 1200;
+                const limH = scr ? Math.min(900, Math.round(scr.height)) : 900;
+                const nw = Math.max(140, Math.min(limW, Math.round(pinWin.pinW * factor)));
+                const nh = Math.max(90, Math.min(limH, Math.round(pinWin.pinH * factor)));
                 pinWin.pinW = nw;
                 pinWin.pinH = nh;
+                const pos = pinWin.clampPos(pinWin.pinX, pinWin.pinY, nw, nh);
+                pinWin.pinX = pos.x;
+                pinWin.pinY = pos.y;
             }
         }
 

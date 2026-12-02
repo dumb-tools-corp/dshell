@@ -15,7 +15,7 @@ WidgetFrame {
     readonly property string secStr: String(Math.floor(nowMs / 1000))
     readonly property string isoStr: new Date(nowMs).toISOString()
 
-    Timer { interval: 1000; running: root.visible; repeat: true; onTriggered: root.nowMs = Date.now() }
+    Timer { interval: 1000; running: root.visible && !ShellState.screenLocked; repeat: true; onTriggered: root.nowMs = Date.now() }
 
     ColumnLayout {
         anchors.fill: parent

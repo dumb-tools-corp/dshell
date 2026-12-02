@@ -48,6 +48,7 @@ Rectangle {
     property int stackIndex: 0
     property var stackMemberNames: []
     property bool isStackTop: true
+    property bool stackPeeking: false
     property bool stackDropTarget: false
 
     function releaseFocus() {}
@@ -76,6 +77,7 @@ Rectangle {
     signal stackUnstackRequested()
     signal dragEnded()
 
+    visible: frame.isStackTop || frame.stackPeeking
     enabled: frame.isStackTop
     opacity: frame.isStackTop ? 1.0 : 0.0
     radius: Theme.popupRadius
@@ -109,8 +111,8 @@ Rectangle {
     function toggleExpanded() {
         frame.activated();
         const nextExpanded = !frame.expanded;
-        const targetW = nextExpanded ? frame.generalExpandedWidth : frame.generalMinWidth;
-        const targetH = nextExpanded ? frame.generalExpandedHeight : frame.generalMinHeight;
+        const targetW = nextExpanded ? Math.max(frame.expandedWidth, frame.minWidth) : Math.max(frame.compactWidth, frame.minWidth);
+        const targetH = nextExpanded ? Math.max(frame.expandedHeight, frame.minHeight) : Math.max(frame.compactHeight, frame.minHeight);
         const clamped = clampPosition(frame.x, frame.y, targetW, targetH);
         frame.expanded = nextExpanded;
         frame.x = clamped.x;
@@ -486,10 +488,10 @@ Rectangle {
                 const pt = mapToItem(frame.parent, mouse.x, mouse.y);
                 const dx = pt.x - startGlobalX;
                 const dy = pt.y - startGlobalY;
-                const effMinW = frame.generalMinWidth;
-                const effMinH = frame.generalMinHeight;
-                const effMaxW = Math.max(frame.maxWidth, frame.generalExpandedWidth);
-                const effMaxH = Math.max(frame.maxHeight, frame.generalExpandedHeight);
+                const effMinW = Math.max(180, frame.minWidth);
+                const effMinH = Math.max(104, frame.minHeight);
+                const effMaxW = Math.max(frame.maxWidth, frame.expandedWidth);
+                const effMaxH = Math.max(frame.maxHeight, frame.expandedHeight);
                 const maxAllowedW = Math.min(effMaxW, Math.max(effMinW, frame.boundsWidth - frame.x - frame.edgeMargin));
                 const maxAllowedH = Math.min(effMaxH, Math.max(effMinH, frame.boundsHeight - frame.y - frame.edgeMargin));
                 frame.width = Math.round(Math.max(effMinW, Math.min(maxAllowedW, startW + dx)));
@@ -497,7 +499,7 @@ Rectangle {
             }
             onReleased: {
                 frame.resizing = false;
-                const isNowExpanded = (frame.width >= frame.generalExpandedWidth - 28 || frame.height >= frame.generalExpandedHeight - 36);
+                const isNowExpanded = (frame.width >= frame.expandedWidth - 28 || frame.height >= frame.expandedHeight - 36);
                 frame.expanded = isNowExpanded;
                 frame.geometryCommitted(frame.x, frame.y, frame.width, frame.height, frame.expanded);
             }

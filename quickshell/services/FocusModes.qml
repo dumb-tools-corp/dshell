@@ -83,9 +83,9 @@ Singleton {
         };
     }
 
-    function restoreSnapshot() {
+    function restoreSnapshot(keepSnapshot, nextMode) {
         const snap = root.savedSnapshot;
-        root.savedSnapshot = null;
+        if (!keepSnapshot) root.savedSnapshot = null;
         if (!snap) return;
 
         const nd = ShellState.notificationDaemon;
@@ -94,12 +94,19 @@ Singleton {
         if (snap.desktopSnap) {
             Config.restoreDesktopSnapshot(snap.desktopSnap);
         }
+        if (snap.activeLayoutPreset !== undefined) {
+            Config.set("activeLayoutPreset", String(snap.activeLayoutPreset || ""));
+        }
         Config.set("desktopWidgetsEnabled", !!snap.desktopWidgetsEnabled);
-        NightLight.setTemp(snap.nightLightTemp);
-        NightLight.setEnabled(!!snap.nightLightEnabled);
-        Caffeine.setEnabled(!!snap.caffeineOn);
-        if (snap.themeMode && snap.themeMode !== Theme.mode) {
-            Theme.setMode(snap.themeMode);
+        if (nextMode !== "night") {
+            NightLight.setTemp(snap.nightLightTemp);
+            NightLight.setEnabled(!!snap.nightLightEnabled);
+            if (snap.themeMode && snap.themeMode !== Theme.mode) {
+                Theme.setMode(snap.themeMode);
+            }
+        }
+        if (nextMode !== "presentation") {
+            Caffeine.setEnabled(!!snap.caffeineOn);
         }
         ShellState.clearTimerIfSource("focus");
     }
@@ -111,7 +118,7 @@ Singleton {
                 const prevLabel = getMeta(root.activeMode).label;
                 root.activeMode = "";
                 ShellState.activeMode = "";
-                restoreSnapshot();
+                restoreSnapshot(false, "");
                 root.persistMode(true);
                 Notify.status(prevLabel + " mode off");
             }
@@ -120,12 +127,17 @@ Singleton {
         if (!modeMeta[m]) return;
         if (root.activeMode === m) return;
 
-        // Capture baseline snapshot only when entering from normal mode
+        // Capture baseline snapshot when entering from normal mode, or cleanly restore
+        // the previous mode's changes before applying the newly selected mode.
         if (root.activeMode === "") {
             root.savedSnapshot = captureSnapshot();
         } else {
-            // Reset timer from previous mode if leaving focus
-            ShellState.clearTimerIfSource("focus");
+            if (root.savedSnapshot) {
+                restoreSnapshot(true, m);
+            } else {
+                ShellState.clearTimerIfSource("focus");
+                root.savedSnapshot = captureSnapshot();
+            }
         }
 
         root.activeMode = m;
@@ -182,8 +194,12 @@ Singleton {
         }
         const now = new Date();
         const hour = now.getHours();
-        const dayH = Math.max(0, Math.min(23, Number(Config.dayThemeHour) || 7));
-        const nightH = Math.max(0, Math.min(23, Number(Config.nightThemeHour) || 19));
+        const rawDay = (Config.dayThemeHour !== undefined && Config.dayThemeHour !== null && !isNaN(Number(Config.dayThemeHour)))
+            ? Number(Config.dayThemeHour) : 7;
+        const rawNight = (Config.nightThemeHour !== undefined && Config.nightThemeHour !== null && !isNaN(Number(Config.nightThemeHour)))
+            ? Number(Config.nightThemeHour) : 19;
+        const dayH = Math.max(0, Math.min(23, Math.round(rawDay)));
+        const nightH = Math.max(0, Math.min(23, Math.round(rawNight)));
 
         const isDay = (dayH < nightH)
             ? (hour >= dayH && hour < nightH)

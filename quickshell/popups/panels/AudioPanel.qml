@@ -187,7 +187,15 @@ ColumnLayout {
         glyph: "󰓃"
         label: "Open Audio Mixer (pulsemixer)"
         onClicked: {
-            Quickshell.execDetached([Config.terminalCmd || "ghostty", "--class", "floating", "-e", "pulsemixer"]);
+            const term = String(Config.terminalCmd || "ghostty").trim();
+            const base = term.split("/").pop().toLowerCase();
+            let cmd;
+            if (base === "ghostty") cmd = [term, "--class=floating", "-e", "pulsemixer"];
+            else if (base === "kitty" || base === "alacritty") cmd = [term, "--class", "floating", "-e", "pulsemixer"];
+            else if (base === "foot") cmd = [term, "--app-id=floating", "-e", "pulsemixer"];
+            else if (base === "wezterm") cmd = [term, "start", "--class", "floating", "--", "pulsemixer"];
+            else cmd = [term, "-e", "pulsemixer"];
+            Quickshell.execDetached(cmd);
             root.requestDismiss();
         }
     }

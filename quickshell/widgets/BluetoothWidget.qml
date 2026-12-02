@@ -12,16 +12,8 @@ WidgetFrame {
     minWidth: 220; minHeight: 140; maxWidth: 440; maxHeight: 340
     compactWidth: 276; compactHeight: 164; expandedWidth: 356; expandedHeight: 256
 
-    readonly property var adapter: Bluetooth.defaultAdapter
-    readonly property bool btOn: !!adapter && adapter.enabled
-    readonly property var devices: {
-        const src = (adapter && adapter.devices) ? adapter.devices.values : null;
-        if (!src) return [];
-        const out = [];
-        for (let i = 0; i < src.length; i++) if (src[i]) out.push(src[i]);
-        out.sort((a, b) => (a.connected === b.connected) ? 0 : (a.connected ? -1 : 1));
-        return out;
-    }
+    readonly property bool btOn: BluetoothPower.enabled
+    readonly property var devices: BluetoothPower.pairedDevices
 
     headerActions: [
         Rectangle {

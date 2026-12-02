@@ -46,7 +46,7 @@ WidgetFrame {
         }
     }
 
-    Timer { interval: 3000; running: root.visible; repeat: true; onTriggered: if (!memProc.running) memProc.running = true }
+    Timer { interval: 3000; running: root.visible && root.isStackTop; repeat: true; onTriggered: if (!memProc.running) memProc.running = true }
     Component.onCompleted: memProc.running = true
 
     RowLayout {

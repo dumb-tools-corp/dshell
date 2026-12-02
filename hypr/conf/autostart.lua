@@ -1,8 +1,9 @@
 hl.on("hyprland.start", function()
 	local autostart_apps = {
+		"dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE",
 		"wl-paste --type text --watch cliphist store",
 		"wl-paste --type image --watch cliphist store",
-		"exec env QSG_RENDER_LOOP=basic QT_LOGGING_RULES=qt.svg.draw.warning=false quickshell",
+		"systemctl --user restart quickshell.service || exec env QSG_RENDER_LOOP=basic QT_LOGGING_RULES=qt.svg.draw.warning=false quickshell",
 		"exec awww-daemon",
 		"exec udiskie --no-notify",
 		"ollama serve",
@@ -29,13 +30,13 @@ hl.env("NO_AT_BRIDGE", "1")
 hl.env("QT_ACCESSIBILITY", "0")
 
 -- Cursor environment variables
-hl.env("QT_QPA_PLATFORMTHEME", "qt5ct")
+hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
 hl.env("QT_QPA_PLATFORM", "wayland")
 hl.env("AQ_NO_ATOMIC", "1")
 hl.env("LIBVA_DRIVER_NAME", "iHD")
 -- Set Hyprcursor and XCursor fallback environment variables
 hl.env("XCURSOR_THEME", "Win11Concept-Light")
-hl.env("XCURSOR_SIZE", "31")
+hl.env("XCURSOR_SIZE", "32")
 hl.config({
 	cursor = {
 		enable_hyprcursor = false,

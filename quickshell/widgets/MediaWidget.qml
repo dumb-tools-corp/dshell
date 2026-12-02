@@ -59,10 +59,14 @@ WidgetFrame {
         displayPosition = activePlayer ? (Number(activePlayer.position) || 0) : 0;
     }
 
-    // Lightweight 1s progress ticker ONLY while playing and visible
+    onIsStackTopChanged: {
+        if (isStackTop && activePlayer) displayPosition = Number(activePlayer.position) || 0;
+    }
+
+    // Lightweight 1s progress ticker ONLY while playing, visible, and on top of stack
     Timer {
         interval: 1000
-        running: root.visible && !!root.activePlayer && root.activePlayer.isPlaying
+        running: root.visible && root.isStackTop && !!root.activePlayer && root.activePlayer.isPlaying
         repeat: true
         onTriggered: {
             if (root.activePlayer) {
@@ -158,6 +162,7 @@ WidgetFrame {
                 clip: true
 
                 Image {
+                    id: artImg
                     anchors.fill: parent
                     source: (root.activePlayer && root.activePlayer.trackArtUrl) ? root.activePlayer.trackArtUrl : ""
                     fillMode: Image.PreserveAspectCrop
@@ -178,7 +183,7 @@ WidgetFrame {
                     color: Theme.primary
                     font.family: Theme.fontFamily
                     font.pixelSize: Math.max(20, Math.round(root.artSize * 0.44))
-                    visible: !(root.activePlayer && root.activePlayer.trackArtUrl)
+                    visible: artImg.status !== Image.Ready
                 }
             }
 

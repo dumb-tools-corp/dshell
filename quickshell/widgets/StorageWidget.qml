@@ -22,20 +22,20 @@ WidgetFrame {
     property var mounts: []
 
     readonly property string dfCmd:
-        "df -h -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs --output=target,used,size,pcent 2>/dev/null | tail -n +2"
+        "df -h -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs --output=pcent,used,size,target 2>/dev/null | tail -n +2"
 
     Process {
         id: dfProc
         command: ["sh", "-c", root.dfCmd]
         stdout: StdioCollector {
             onStreamFinished: {
-                const lines = text.trim().split("\n");
+                const lines = text.trim().length > 0 ? text.trim().split("\n") : [];
                 const out = [];
                 for (let i = 0; i < lines.length; i++) {
-                    const p = lines[i].trim().split(/\s+/);
-                    if (p.length >= 4) {
-                        const pct = parseInt(p[3].replace("%", "")) || 0;
-                        out.push({ mount: p[0], used: p[1], total: p[2], pct: pct });
+                    const m = lines[i].trim().match(/^(\S+)\s+(\S+)\s+(\S+)\s+(.+)$/);
+                    if (m) {
+                        const pct = parseInt(m[1].replace("%", "")) || 0;
+                        out.push({ mount: m[4].trim(), used: m[2], total: m[3], pct: pct });
                     }
                 }
                 root.mounts = out.slice(0, 6);
@@ -45,7 +45,7 @@ WidgetFrame {
 
     Timer {
         interval: 30000
-        running: root.visible
+        running: root.visible && root.isStackTop
         repeat: true
         onTriggered: if (!dfProc.running) dfProc.running = true
     }

@@ -26,10 +26,11 @@ Scope {
     id: root
 
     // ---- Overlay state ----
+    readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
     property bool overlayOpen: false
     property string captureMode: "smart" // "smart" | "region" | "window" | "scroll" | "record"
     property string audioMode: "none"    // "none" | "system" | "mic"
-    property string freezePath: "/tmp/qs_capture_freeze.png"
+    property string freezePath: runtimeDir + "/qs_capture_freeze.png"
     property int freezeSeq: 0
 
     // Target monitor geometry (logical coords from hyprctl monitors -j)
@@ -45,7 +46,7 @@ Scope {
     // ---- Scroll capture state ----
     property bool scrollActive: false
     property string scrollOutPath: ""
-    property string scrollPreviewPath: "/tmp/qs_scroll_preview.png"
+    property string scrollPreviewPath: runtimeDir + "/qs_scroll_preview.png"
     property int scrollPreviewSeq: 0
     property int scrollFrames: 0
     property int scrollWidth: 0
@@ -54,15 +55,23 @@ Scope {
     property bool scrollHudRight: true
 
     // ---- Screen recording state ----
+    property bool recordModalOpen: false
+    property string recordTargetMonitor: ""
+    property var recordCustomRegion: null // null or { x, y, w, h, gx, gy, monName, monW, monH }
+    property string customAudioSource: ""
+    property string recordQuality: "high"  // "standard" | "high" | "lossless"
+    property int recordCountdownSecs: 3    // 0 | 3 | 5
+    property bool recordConstantFps: false
     property bool recordActive: false
     property string recordPath: ""
     property int recordSeconds: 0
     property int recordFps: 60             // 60 | 30 | 0 (Auto)
-    property string recordFormat: "mp4"    // "mp4" | "gif"
-    property bool recordCountdownEnabled: true
+    property string recordFormat: "mp4"    // "mp4" | "mkv" | "gif"
+    property bool recordCountdownEnabled: recordCountdownSecs > 0
     property bool countdownActive: false
     property int countdownRemaining: 0
     property string countdownGeometry: ""
+    property string countdownOutput: ""
 
     // ---- GIF export state ----
     property bool gifConverting: false
@@ -119,6 +128,35 @@ Scope {
         return Quickshell.screens.length > 0 ? Quickshell.screens[0] : null;
     }
 
+    function openRecordModal() {
+        root.overlayOpen = false;
+        root.toastVisible = false;
+        root.colorToastVisible = false;
+        root.targetScreen = resolveFocusedScreen();
+        if (!root.recordTargetMonitor && root.targetScreen && root.targetScreen.name) {
+            root.recordTargetMonitor = root.targetScreen.name;
+        }
+        root.recordModalOpen = true;
+    }
+
+    function launchRecordingFromModal() {
+        root.recordModalOpen = false;
+        let geom = "";
+        let outputName = "";
+        if (root.recordCustomRegion) {
+            const r = root.recordCustomRegion;
+            geom = r.gx + "," + r.gy + " " + r.w + "x" + r.h;
+        } else {
+            outputName = root.recordTargetMonitor || (root.targetScreen ? root.targetScreen.name : "");
+        }
+        const cd = Math.max(0, Math.round(Number(root.recordCountdownSecs) || 0));
+        if (cd > 0) {
+            startRecordCountdown(geom, outputName, cd);
+        } else {
+            startRecording(geom, outputName);
+        }
+    }
+
     // ---- Public entrypoints ----
     function startCapture(mode, toggleIfOpen) {
         const m = String(mode || "smart").trim().toLowerCase();
@@ -131,8 +169,11 @@ Scope {
             finishScrollCapture();
             return;
         }
-        if (m === "record" && root.recordActive) {
-            stopRecording();
+        if (m === "record") {
+            if (root.countdownActive) { cancelRecordCountdown(); Notify.status("Recording cancelled"); return; }
+            if (root.recordActive) { stopRecording(); return; }
+            if (toggleIfOpen && root.recordModalOpen) { root.recordModalOpen = false; return; }
+            openRecordModal();
             return;
         }
         if (toggleIfOpen && root.overlayOpen) {
@@ -149,8 +190,9 @@ Scope {
         }
 
         const normalized = (m === "colorpicker" || m === "eyedropper" || m === "picker") ? "color" : m;
-        root.captureMode = (normalized === "smart" || normalized === "region" || normalized === "window" || normalized === "scroll" || normalized === "record" || normalized === "color")
+        root.captureMode = (normalized === "smart" || normalized === "region" || normalized === "window" || normalized === "scroll" || normalized === "recordRegion" || normalized === "color")
             ? normalized : "smart";
+        root.recordModalOpen = false;
         root.targetScreen = resolveFocusedScreen();
         root.toastVisible = false;
         root.colorToastVisible = false;
@@ -210,8 +252,9 @@ Scope {
             "    })\n" +
             "# Floating windows on top for hit-testing\n" +
             "wins.sort(key=lambda w: 0 if w['floating'] else 1)\n" +
-            "subprocess.run(['grim', '-o', mon_name, '/tmp/qs_capture_freeze.png'], check=True)\n" +
-            "print(json.dumps({'name': mon_name, 'x': mx, 'y': my, 'w': lw, 'h': lh, 'scale': scale, 'windows': wins}))\n"
+            "subprocess.run(['grim', '-o', mon_name, sys.argv[1]], check=True)\n" +
+            "print(json.dumps({'name': mon_name, 'x': mx, 'y': my, 'w': lw, 'h': lh, 'scale': scale, 'windows': wins}))\n",
+            root.freezePath
         ]
         stdout: StdioCollector {
             onStreamFinished: {
@@ -272,15 +315,19 @@ Scope {
             return;
         }
 
-        if (root.captureMode === "record") {
+        if (root.captureMode === "recordRegion") {
             const gx = Math.round(root.monitorX + x);
             const gy = Math.round(root.monitorY + y);
-            const geom = gx + "," + gy + " " + w + "x" + h;
-            if (root.recordCountdownEnabled) {
-                startRecordCountdown(geom);
-            } else {
-                startRecording(geom);
-            }
+            root.recordTargetMonitor = root.monitorName;
+            root.recordCustomRegion = {
+                x: x, y: y, w: w, h: h,
+                gx: gx, gy: gy,
+                monName: root.monitorName,
+                monW: root.monitorW,
+                monH: root.monitorH
+            };
+            root.captureMode = "smart";
+            root.recordModalOpen = true;
             return;
         }
 
@@ -307,6 +354,7 @@ Scope {
         property string outPath: ""
         stdout: StdioCollector {
             onStreamFinished: {
+                Quickshell.execDetached(["rm", "-f", root.freezePath]);
                 try {
                     const info = JSON.parse(String(text || "{}"));
                     root.showToast(info.path || cropProc.outPath, "image",
@@ -383,6 +431,7 @@ Scope {
         id: colorSampleProc
         stdout: StdioCollector {
             onStreamFinished: {
+                Quickshell.execDetached(["rm", "-f", root.freezePath]);
                 try {
                     const c = JSON.parse(String(text || "{}"));
                     const r = Math.max(0, Math.min(255, Number(c.r) || 0));
@@ -417,10 +466,14 @@ Scope {
     // =========================================================================
     // 3-SECOND PRE-RECORD COUNTDOWN & GIF EXPORT
     // =========================================================================
-    function startRecordCountdown(geometry) {
-        root.countdownGeometry = geometry;
-        root.countdownRemaining = 3;
+    function startRecordCountdown(geometry, outputName, seconds) {
+        const secs = Math.max(1, Math.round(Number(seconds) || 3));
+        root.countdownGeometry = geometry || "";
+        root.countdownOutput = outputName || "";
+        root.countdownRemaining = secs;
         root.countdownActive = true;
+        ShellState.recordCountdownRemaining = secs;
+        ShellState.recordCountdownActive = true;
         recordCountdownTimer.restart();
     }
 
@@ -429,6 +482,9 @@ Scope {
         root.countdownActive = false;
         root.countdownRemaining = 0;
         root.countdownGeometry = "";
+        root.countdownOutput = "";
+        ShellState.recordCountdownActive = false;
+        ShellState.recordCountdownRemaining = 0;
     }
 
     Timer {
@@ -438,15 +494,17 @@ Scope {
         onTriggered: {
             if (root.countdownRemaining > 1) {
                 root.countdownRemaining--;
+                ShellState.recordCountdownRemaining = root.countdownRemaining;
             } else {
                 const geom = root.countdownGeometry;
+                const outMon = root.countdownOutput;
                 root.cancelRecordCountdown();
-                if (geom) root.startRecording(geom);
+                root.startRecording(geom, outMon);
             }
         }
     }
 
-    function convertVideoToGif(mp4Path) {
+    function convertVideoToGif(mp4Path, removeSource) {
         if (!mp4Path || root.gifConverting) return;
         const gifPath = String(mp4Path).replace(/\.[^.\/]+$/, "") + ".gif";
         root.gifConverting = true;
@@ -454,9 +512,10 @@ Scope {
         gifProc.outPath = gifPath;
         gifProc.command = [
             "sh", "-c",
+            "if [ ! -s \"$1\" ]; then echo FAIL; exit 0; fi; " +
             "ffmpeg -y -i \"$1\" -vf \"fps=15,scale='min(960,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer\" \"$2\" >/dev/null 2>&1 " +
-            "&& printf 'file://%s\\n' \"$2\" | wl-copy -t text/uri-list && echo OK || echo FAIL",
-            "sh", String(mp4Path), gifPath
+            "&& [ -s \"$2\" ] && wl-copy -t image/gif < \"$2\" && { [ \"$3\" = \"1\" ] && rm -f \"$1\" || true; } && echo OK || echo FAIL",
+            "sh", String(mp4Path), gifPath, removeSource ? "1" : "0"
         ];
         gifProc.running = true;
     }
@@ -468,7 +527,7 @@ Scope {
             onStreamFinished: {
                 root.gifConverting = false;
                 if (String(text || "").indexOf("OK") !== -1) {
-                    root.showToast(gifProc.outPath, "image", "GIF Exported · Copied");
+                    root.showToast(gifProc.outPath, "gif", "GIF Exported · Copied");
                 } else {
                     Notify.status("GIF conversion failed (ffmpeg error)");
                 }
@@ -557,21 +616,25 @@ Scope {
                     } else if (msg.type === "done") {
                         root.scrollActive = false;
                         ShellState.scrollCapturing = false;
+                        Quickshell.execDetached(["rm", "-f", root.scrollPreviewPath]);
                         root.showToast(msg.path || root.scrollOutPath, "scroll",
                             (msg.width || 0) + "×" + (msg.height || 0) + " (" + (msg.frames || 1) + " frames) · Copied");
                     } else if (msg.type === "cancelled") {
                         root.scrollActive = false;
                         ShellState.scrollCapturing = false;
+                        Quickshell.execDetached(["rm", "-f", root.scrollPreviewPath]);
                         Notify.status("Scrolling capture cancelled");
                     } else if (msg.type === "error") {
                         root.scrollActive = false;
                         ShellState.scrollCapturing = false;
+                        Quickshell.execDetached(["rm", "-f", root.scrollPreviewPath]);
                         Notify.status("Scroll capture error: " + String(msg.message || ""));
                     }
                 } catch (e) {}
             }
         }
         onExited: {
+            Quickshell.execDetached(["rm", "-f", root.scrollPreviewPath]);
             if (root.scrollActive) {
                 root.scrollActive = false;
                 ShellState.scrollCapturing = false;
@@ -582,19 +645,21 @@ Scope {
     // =========================================================================
     // SCREEN RECORDING ENGINE (detached wf-recorder MP4 — survives shell reloads)
     // =========================================================================
-    readonly property string recordStatePath: "/tmp/quickshell-recording.json"
+    readonly property string recordStatePath: runtimeDir + "/quickshell-recording.json"
     property int recordPid: 0
     property double recordStartMs: 0
     property bool _recordStopping: false
 
-    function startRecording(geometry) {
+    function startRecording(geometry, outputName) {
         root.recordSeconds = 0;
 
         const saveDir = Config.expandHome(Config.recordingSaveDir);
-        const outPath = nextRecordPath("mp4");
+        const ext = (root.recordFormat === "mkv") ? "mkv" : "mp4";
+        const outPath = nextRecordPath(ext);
         root.recordPath = outPath;
 
-        recordStartTimer.geometry = geometry;
+        recordStartTimer.geometry = geometry || "";
+        recordStartTimer.outputName = outputName || "";
         recordStartTimer.saveDir = saveDir;
         recordStartTimer.outPath = outPath;
         recordStartTimer.restart();
@@ -604,6 +669,8 @@ Scope {
         const wasActive = root.recordActive;
         const savedPath = root.recordPath;
         const elapsed = root.recordSeconds;
+        const fmt = root.recordFormat;
+        const fps = root.recordFps;
         root.recordActive = false;
         root._recordStopping = false;
         root.recordPid = 0;
@@ -612,24 +679,49 @@ Scope {
         Quickshell.execDetached(["rm", "-f", root.recordStatePath]);
         if (!wasActive || !savedPath) return;
 
-        if (root.recordFormat === "gif") {
-            root.convertVideoToGif(savedPath);
-            return;
-        }
-
-        Quickshell.execDetached([
+        recordVerifyProc.savedPath = savedPath;
+        recordVerifyProc.elapsed = elapsed;
+        recordVerifyProc.fmt = fmt;
+        recordVerifyProc.fps = fps;
+        recordVerifyProc.command = [
             "sh", "-c",
-            "printf 'file://%s\n' \"$1\" | wl-copy -t text/uri-list",
-            "sh", savedPath
-        ]);
-        const fpsTxt = root.recordFps > 0 ? (" · " + root.recordFps + "fps") : "";
-        root.showToast(savedPath, "video",
-            "MP4" + fpsTxt + " · " + ShellState.formatMMSS(elapsed) + " · Saved");
+            "if [ -s \"$1\" ]; then " +
+            "  if [ \"$2\" != \"gif\" ]; then printf 'file://%s\\n' \"$1\" | wl-copy -t text/uri-list; fi; " +
+            "  echo OK; " +
+            "else rm -f \"$1\"; echo EMPTY; fi",
+            "sh", savedPath, fmt
+        ];
+        recordVerifyProc.running = true;
+    }
+
+    Process {
+        id: recordVerifyProc
+        property string savedPath: ""
+        property int elapsed: 0
+        property string fmt: "mp4"
+        property int fps: 60
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (String(text || "").indexOf("OK") === -1) {
+                    Notify.status("Recording failed (no video saved)");
+                    return;
+                }
+                if (recordVerifyProc.fmt === "gif") {
+                    root.convertVideoToGif(recordVerifyProc.savedPath, true);
+                    return;
+                }
+                const fpsTxt = recordVerifyProc.fps > 0 ? (" · " + recordVerifyProc.fps + "fps") : "";
+                const fmtTxt = recordVerifyProc.fmt === "mkv" ? "MKV" : "MP4";
+                root.showToast(recordVerifyProc.savedPath, "video",
+                    fmtTxt + fpsTxt + " · " + ShellState.formatMMSS(recordVerifyProc.elapsed) + " · Saved");
+            }
+        }
     }
 
     Timer {
         id: recordStartTimer
         property string geometry: ""
+        property string outputName: ""
         property string saveDir: ""
         property string outPath: ""
         interval: 150
@@ -639,24 +731,33 @@ Scope {
             root.recordStartMs = startMs;
             root._recordStopping = false;
 
-            // Launch wf-recorder in its own detached session (setsid) so closing or reloading
-            // Quickshell never interrupts an active recording; persist PID + metadata to disk.
             const fpsFlag = root.recordFps > 0 ? (" -r " + String(root.recordFps)) : "";
-            let recCmd = "setsid wf-recorder" + fpsFlag + " -g \"$2\" -f \"$3\" </dev/null >/dev/null 2>&1 &";
+            const dmgFlag = root.recordConstantFps ? " -D" : "";
+            const targetFlag = geometry.length > 0 ? " -g \"$2\"" : (outputName.length > 0 ? " -o \"$6\"" : "");
+            let qualityFlags = "";
+            if (root.recordFormat !== "gif") {
+                if (root.recordQuality === "lossless") qualityFlags = " -c libx264 -p crf=0 -p preset=ultrafast";
+                else if (root.recordQuality === "high") qualityFlags = " -c libx264 -p crf=18 -p preset=veryfast";
+                else qualityFlags = " -c libx264 -p crf=24 -p preset=veryfast";
+            }
+
+            let recCmd = "setsid wf-recorder" + fpsFlag + dmgFlag + qualityFlags + targetFlag + " -f \"$3\" </dev/null >/dev/null 2>&1 &";
             if (root.recordFormat !== "gif" && root.audioMode === "system") {
-                recCmd = "MON=$(pactl get-default-sink 2>/dev/null).monitor; setsid wf-recorder" + fpsFlag + " -g \"$2\" --audio=\"$MON\" -f \"$3\" </dev/null >/dev/null 2>&1 &";
+                recCmd = "MON=$(pactl get-default-sink 2>/dev/null).monitor; setsid wf-recorder" + fpsFlag + dmgFlag + qualityFlags + targetFlag + " --audio=\"$MON\" -f \"$3\" </dev/null >/dev/null 2>&1 &";
             } else if (root.recordFormat !== "gif" && root.audioMode === "mic") {
-                recCmd = "setsid wf-recorder" + fpsFlag + " -g \"$2\" --audio -f \"$3\" </dev/null >/dev/null 2>&1 &";
+                recCmd = "setsid wf-recorder" + fpsFlag + dmgFlag + qualityFlags + targetFlag + " --audio -f \"$3\" </dev/null >/dev/null 2>&1 &";
+            } else if (root.recordFormat !== "gif" && root.audioMode === "custom" && root.customAudioSource.length > 0) {
+                recCmd = "setsid wf-recorder" + fpsFlag + dmgFlag + qualityFlags + targetFlag + " --audio=\"$7\" -f \"$3\" </dev/null >/dev/null 2>&1 &";
             }
             const script =
                 "mkdir -p \"$1\"; " + recCmd + " " +
                 "PID=$!; " +
-                "printf '{\"pid\":%s,\"path\":\"%s\",\"startMs\":%s}\\n' \"$PID\" \"$3\" \"$4\" > \"$5\"; " +
+                "python3 -c 'import json,sys; open(sys.argv[1],\"w\",encoding=\"utf-8\").write(json.dumps({\"pid\":int(sys.argv[2]),\"path\":sys.argv[3],\"startMs\":int(sys.argv[4])}))' \"$5\" \"$PID\" \"$3\" \"$4\"; " +
                 "echo \"$PID\"";
 
             recordLaunchProc.command = [
                 "sh", "-c", script, "sh",
-                saveDir, geometry, outPath, String(startMs), root.recordStatePath
+                saveDir, geometry, outPath, String(startMs), root.recordStatePath, outputName, root.customAudioSource
             ];
             root.recordActive = true;
             ShellState.recording = true;
@@ -804,8 +905,10 @@ Scope {
 
     function copyImageToClipboard(path) {
         if (!path) return;
-        Quickshell.execDetached(["sh", "-c", "wl-copy -t image/png < \"$1\"", "sh", path]);
-        Notify.status("Copied image to clipboard");
+        const isGif = String(path).toLowerCase().endsWith(".gif");
+        const mime = isGif ? "image/gif" : "image/png";
+        Quickshell.execDetached(["sh", "-c", "wl-copy -t \"$1\" < \"$2\"", "sh", mime, path]);
+        Notify.status(isGif ? "Copied GIF to clipboard" : "Copied image to clipboard");
     }
 
     function runOcr(path) {
@@ -846,10 +949,12 @@ Scope {
         if (!path) return;
         const list = root.pinnedImages.slice();
         const offset = (list.length % 5) * 28;
+        const scr = root.targetScreen || resolveFocusedScreen();
         list.push({
             id: root.pinIdCounter++,
             path: String(path),
             seq: Date.now(),
+            screenName: scr && scr.name ? String(scr.name) : "",
             x: 80 + offset,
             y: 80 + offset,
             w: 420,
@@ -873,7 +978,7 @@ Scope {
     }
 
     function openClipboardEditor() {
-        const tmp = "/tmp/qs_clip_edit_" + timestampStr() + ".png";
+        const tmp = root.runtimeDir + "/qs_clip_edit_" + timestampStr() + ".png";
         clipReadProc.outPath = tmp;
         clipReadProc.command = [
             "sh", "-c",
@@ -921,6 +1026,7 @@ Scope {
             if (root.scrollActive) root.cancelScrollCapture();
             else if (root.recordActive) root.stopRecording();
             root.overlayOpen = false;
+            root.recordModalOpen = false;
             root.editorOpen = false;
             root.colorToastVisible = false;
         }
@@ -992,7 +1098,7 @@ Scope {
                         root.captureMode = "scroll";
                         ev.accepted = true;
                     } else if (ev.key === Qt.Key_3 || ev.key === Qt.Key_R) {
-                        root.captureMode = "record";
+                        root.openRecordModal();
                         ev.accepted = true;
                     } else if (ev.key === Qt.Key_4 || ev.key === Qt.Key_C) {
                         root.captureMode = "color";
@@ -1138,16 +1244,16 @@ Scope {
                     }
                 }
 
-                // Floating mode & action HUD toolbar at top center
+                // Floating mode & action HUD toolbar flush at the very top on top of the bar
                 Rectangle {
                     id: hudBar
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.top: parent.top
-                    anchors.topMargin: 18
+                    anchors.topMargin: Math.max(0, Theme.barMargin)
                     width: hudRow.implicitWidth + 20
-                    height: 38
+                    height: Math.max(34, Theme.barHeight)
                     radius: Config.cornerRadius
-                    color: Theme.alpha(Theme.surface, 0.94)
+                    color: Theme.alpha(Theme.surface, 0.96)
                     border.width: 1
                     border.color: Theme.outline_variant
                     z: 20
@@ -1180,7 +1286,7 @@ Scope {
                             }
                         }
 
-                        // 2. Fullscreen capture (Ctrl+A) — before Record
+                        // 2. Fullscreen capture (shortcut shown in bottom hint island)
                         Rectangle {
                             implicitWidth: fullRow.implicitWidth + 14
                             height: 26
@@ -1192,7 +1298,6 @@ Scope {
                                 spacing: 5
                                 Text { text: "󰍹"; font.family: Theme.fontFamily; font.pixelSize: 12; color: Theme.foreground }
                                 Text { text: "Fullscreen"; font.family: Theme.fontFamily; font.pixelSize: 11; color: Theme.foreground }
-                                Text { text: "Ctrl+A"; font.family: Theme.fontFamily; font.pixelSize: 9; color: Theme.on_surface_variant; anchors.verticalCenter: parent.verticalCenter }
                             }
                             MouseArea {
                                 id: fullM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -1222,23 +1327,22 @@ Scope {
 
                         Rectangle { width: 1; height: 18; color: Theme.outline_variant }
 
-                        // 4. Record Screen (MP4)
+                        // 4. Record Screen -> ditches screenshot UI and opens dedicated 760x520 Recording Studio modal
                         Rectangle {
-                            readonly property bool sel: root.captureMode === "record"
                             implicitWidth: recRow.implicitWidth + 14
                             height: 26
                             radius: Config.cornerRadius
-                            color: sel ? Theme.error : (recM.containsMouse ? Theme.surface_variant : "transparent")
+                            color: recM.containsMouse ? Theme.alpha(Theme.error, 0.22) : "transparent"
                             Row {
                                 id: recRow
                                 anchors.centerIn: parent
                                 spacing: 5
-                                Text { text: "󰑋"; font.family: Theme.fontFamily; font.pixelSize: 12; color: parent.parent.sel ? Theme.on_primary : Theme.foreground }
-                                Text { text: "Record"; font.family: Theme.fontFamily; font.pixelSize: 11; font.bold: parent.parent.sel; color: parent.parent.sel ? Theme.on_primary : Theme.foreground }
+                                Text { text: "󰑋"; font.family: Theme.fontFamily; font.pixelSize: 12; color: Theme.error }
+                                Text { text: "Record"; font.family: Theme.fontFamily; font.pixelSize: 11; font.bold: recM.containsMouse; color: Theme.foreground }
                             }
                             MouseArea {
                                 id: recM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                onClicked: root.captureMode = "record"
+                                onClicked: root.openRecordModal()
                             }
                         }
 
@@ -1259,106 +1363,6 @@ Scope {
                             MouseArea {
                                 id: clrM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                 onClicked: root.captureMode = "color"
-                            }
-                        }
-
-                        // Audio mode toggle (shown in Record mode when MP4 is selected)
-                        Rectangle {
-                            visible: root.captureMode === "record"
-                            opacity: root.recordFormat === "gif" ? 0.45 : 1.0
-                            implicitWidth: audRow.implicitWidth + 12
-                            height: 26
-                            radius: Config.cornerRadius
-                            color: (root.recordFormat !== "gif" && root.audioMode !== "none") ? Theme.alpha(Theme.primary, 0.22) : Theme.surface_variant
-                            border.width: 1
-                            border.color: (root.recordFormat !== "gif" && root.audioMode !== "none") ? Theme.primary : Theme.outline_variant
-                            Row {
-                                id: audRow; anchors.centerIn: parent; spacing: 4
-                                Text {
-                                    text: root.recordFormat === "gif" || root.audioMode === "none" ? "󰖁" : (root.audioMode === "system" ? "󰕾" : "󰍬")
-                                    font.family: Theme.fontFamily; font.pixelSize: 11; color: Theme.foreground
-                                }
-                                Text {
-                                    text: root.recordFormat === "gif" ? "No Audio" : (root.audioMode === "none" ? "Muted" : (root.audioMode === "system" ? "System" : "Mic"))
-                                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: root.recordFormat !== "gif" && root.audioMode !== "none"; color: Theme.foreground
-                                }
-                            }
-                            MouseArea {
-                                anchors.fill: parent; enabled: root.recordFormat !== "gif"; cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (root.audioMode === "none") root.audioMode = "system";
-                                    else if (root.audioMode === "system") root.audioMode = "mic";
-                                    else root.audioMode = "none";
-                                }
-                            }
-                        }
-
-                        // Framerate toggle (60fps -> 30fps -> Auto)
-                        Rectangle {
-                            visible: root.captureMode === "record"
-                            implicitWidth: fpsRow.implicitWidth + 12
-                            height: 26
-                            radius: Config.cornerRadius
-                            color: root.recordFps === 60 ? Theme.alpha(Theme.primary, 0.22) : Theme.surface_variant
-                            border.width: 1
-                            border.color: root.recordFps === 60 ? Theme.primary : Theme.outline_variant
-                            Row {
-                                id: fpsRow; anchors.centerIn: parent; spacing: 4
-                                Text { text: "󰓅"; font.family: Theme.fontFamily; font.pixelSize: 11; color: Theme.foreground }
-                                Text {
-                                    text: root.recordFps > 0 ? (root.recordFps + "fps") : "Auto"
-                                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: root.recordFps === 60; color: Theme.foreground
-                                }
-                            }
-                            MouseArea {
-                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (root.recordFps === 60) root.recordFps = 30;
-                                    else if (root.recordFps === 30) root.recordFps = 0;
-                                    else root.recordFps = 60;
-                                }
-                            }
-                        }
-
-                        // Format toggle (MP4 vs auto-exported GIF)
-                        Rectangle {
-                            visible: root.captureMode === "record"
-                            implicitWidth: fmtRow.implicitWidth + 12
-                            height: 26
-                            radius: Config.cornerRadius
-                            color: root.recordFormat === "gif" ? Theme.alpha(Theme.primary, 0.22) : Theme.surface_variant
-                            border.width: 1
-                            border.color: root.recordFormat === "gif" ? Theme.primary : Theme.outline_variant
-                            Row {
-                                id: fmtRow; anchors.centerIn: parent; spacing: 4
-                                Text { text: root.recordFormat === "gif" ? "󰵸" : "󰕧"; font.family: Theme.fontFamily; font.pixelSize: 11; color: Theme.foreground }
-                                Text {
-                                    text: root.recordFormat.toUpperCase()
-                                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: root.recordFormat === "gif"; color: Theme.foreground
-                                }
-                            }
-                            MouseArea {
-                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                onClicked: root.recordFormat = (root.recordFormat === "mp4" ? "gif" : "mp4")
-                            }
-                        }
-
-                        // 3-second pre-record countdown toggle (shown in Record mode)
-                        Rectangle {
-                            visible: root.captureMode === "record"
-                            implicitWidth: cdRow.implicitWidth + 12
-                            height: 26
-                            radius: Config.cornerRadius
-                            color: root.recordCountdownEnabled ? Theme.alpha(Theme.primary, 0.22) : Theme.surface_variant
-                            border.width: 1; border.color: root.recordCountdownEnabled ? Theme.primary : Theme.outline_variant
-                            Row {
-                                id: cdRow; anchors.centerIn: parent; spacing: 4
-                                Text { text: "󰔟"; font.family: Theme.fontFamily; font.pixelSize: 11; color: Theme.foreground }
-                                Text { text: root.recordCountdownEnabled ? "3s" : "0s"; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: root.recordCountdownEnabled; color: Theme.foreground }
-                            }
-                            MouseArea {
-                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                onClicked: root.recordCountdownEnabled = !root.recordCountdownEnabled
                             }
                         }
 
@@ -1394,8 +1398,8 @@ Scope {
                             ? "Color Picker · Click any pixel to sample #HEX / rgb() / oklch() · Esc cancel"
                             : (root.captureMode === "scroll"
                                 ? "Scroll mode · Drag or click a scrollable area, scroll slowly downwards, then click Finish"
-                                : (root.captureMode === "record"
-                                    ? "Drag region or click window to start recording" + (root.recordCountdownEnabled ? " (3s countdown)" : "") + " · Ctrl+A Fullscreen · Esc cancel"
+                                : (root.captureMode === "recordRegion"
+                                    ? "Drag region or click a window to set recording area · Esc cancel"
                                     : "Drag for region · Click window · Ctrl+A Fullscreen · S Scroll · R Record · C Color · Esc cancel"))
                         color: Theme.on_surface_variant
                         font.family: Theme.fontFamily
@@ -1404,6 +1408,41 @@ Scope {
                 }
             }
         }
+    }
+
+    // =========================================================================
+    // UI 1B: DEDICATED 760x520 SCREEN RECORDER STUDIO MODAL
+    // =========================================================================
+    CaptureRecordModal {
+        id: recordModal
+        open: root.recordModalOpen
+        targetScreen: root.targetScreen
+        selectedMonitorName: root.recordTargetMonitor
+        customRegion: root.recordCustomRegion
+        audioMode: root.audioMode
+        customAudioSource: root.customAudioSource
+        recordFps: root.recordFps
+        recordFormat: root.recordFormat
+        recordQuality: root.recordQuality
+        countdownSecs: root.recordCountdownSecs
+        constantFps: root.recordConstantFps
+
+        onSelectedMonitorNameChanged: root.recordTargetMonitor = selectedMonitorName
+        onClearCustomRegionRequested: root.recordCustomRegion = null
+        onAudioModeChanged: root.audioMode = audioMode
+        onCustomAudioSourceChanged: root.customAudioSource = customAudioSource
+        onRecordFpsChanged: root.recordFps = recordFps
+        onRecordFormatChanged: root.recordFormat = recordFormat
+        onRecordQualityChanged: root.recordQuality = recordQuality
+        onCountdownSecsChanged: root.recordCountdownSecs = countdownSecs
+        onConstantFpsChanged: root.recordConstantFps = constantFps
+
+        onClosed: root.recordModalOpen = false
+        onPickRegionRequested: {
+            root.recordModalOpen = false;
+            root.startCapture("recordRegion", false);
+        }
+        onStartRequested: root.launchRecordingFromModal()
     }
 
     // =========================================================================
@@ -1588,7 +1627,8 @@ Scope {
                         spacing: 6
                         Text {
                             text: (root.toastKind === "video") ? "󰑋 Recording Saved"
-                                : (root.toastKind === "scroll" ? "󰹑 Scrolling Capture" : "󰄀 Screenshot Saved")
+                                : (root.toastKind === "gif" ? "󰵸 GIF Exported"
+                                : (root.toastKind === "scroll" ? "󰹑 Scrolling Capture" : "󰄀 Screenshot Saved"))
                             color: Theme.foreground
                             font.family: Theme.fontFamily; font.pixelSize: 11; font.bold: true
                             Layout.fillWidth: true
@@ -1619,7 +1659,7 @@ Scope {
                         Image {
                             anchors.fill: parent
                             anchors.margins: 4
-                            source: root.toastPath ? ("file://" + root.toastPath + "?s=" + root.toastSeq) : ""
+                            source: (root.toastKind !== "video" && root.toastPath) ? ("file://" + root.toastPath + "?s=" + root.toastSeq) : ""
                             cache: false
                             fillMode: Image.PreserveAspectFit
                             smooth: true
@@ -1652,12 +1692,19 @@ Scope {
                                     { id: "folder", glyph: "󰉋", label: "" },
                                     { id: "delete", glyph: "󰆴", label: "" }
                                   ]
+                                : (root.toastKind === "gif"
+                                ? [
+                                    { id: "open",   glyph: "󰐊", label: "View" },
+                                    { id: "copy",   glyph: "󰆏", label: "Copy" },
+                                    { id: "folder", glyph: "󰉋", label: "Folder" },
+                                    { id: "delete", glyph: "󰆴", label: "" }
+                                  ]
                                 : [
                                     { id: "open",   glyph: "󰐊", label: "Play" },
                                     { id: "gif",    glyph: "󰵸", label: root.gifConverting ? "GIF…" : "GIF" },
                                     { id: "folder", glyph: "󰉋", label: "Folder" },
                                     { id: "delete", glyph: "󰆴", label: "" }
-                                  ]
+                                  ])
                             delegate: Rectangle {
                                 id: actBtn
                                 required property var modelData
@@ -1718,60 +1765,14 @@ Scope {
     }
 
     // =========================================================================
-    // UI 3B: PRE-RECORD 3-2-1 COUNTDOWN OVERLAY
+    // UI 3B: PRE-RECORD 3-2-1 COUNTDOWN (rendered as a bar pill in ActivityPillModule)
     // =========================================================================
-    LazyLoader {
-        id: countdownLoader
-        active: root.countdownActive
-
-        PanelWindow {
-            screen: root.targetScreen || (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
-            anchors { top: true; bottom: true; left: true; right: true }
-            color: "transparent"
-            exclusionMode: ExclusionMode.Ignore
-            WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.namespace: "quickshell-capture-countdown"
-            WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-            mask: Region { item: cdPill }
-
-            Rectangle {
-                id: cdPill
-                anchors.centerIn: parent
-                width: 156
-                height: 156
-                radius: Config.cornerRadius > 0 ? Config.cornerRadius : 78
-                color: Theme.alpha(Theme.surface, 0.92)
-                border.width: 2
-                border.color: Theme.error
-
-                Column {
-                    anchors.centerIn: parent
-                    spacing: 4
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: String(root.countdownRemaining)
-                        color: Theme.error
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 64
-                        font.bold: true
-                    }
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: "Recording… (click to cancel)"
-                        color: Theme.on_surface_variant
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 9
-                    }
-                }
-
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        root.cancelRecordCountdown();
-                        Notify.status("Recording cancelled");
-                    }
-                }
+    Connections {
+        target: ShellState
+        function onCancelRecordCountdownRequested() {
+            if (root.countdownActive) {
+                root.cancelRecordCountdown();
+                Notify.status("Recording cancelled");
             }
         }
     }
@@ -1807,7 +1808,6 @@ Scope {
     Variants {
         model: root.pinnedImages
         CapturePinWindow {
-            targetScreen: root.targetScreen
             onCopyRequested: (p) => root.copyImageToClipboard(p)
             onEditRequested: (p) => root.openEditor(p)
             onCloseRequested: (id) => root.removePin(id)

@@ -49,8 +49,8 @@ PanelWindow {
                                   : (parentBar ? parentBar.margins.top + parentBar.height + Theme.popupGapTop
                                                : Theme.barMargin + Theme.barHeight + Theme.popupGapTop)
     margins.bottom: root.isBottomBar
-                    ? (parentBar ? parentBar.margins.bottom + parentBar.height + Theme.popupGapTop
-                                 : Theme.barMargin + Theme.barHeight + Theme.popupGapTop)
+                    ? (parentBar ? parentBar.margins.bottom + parentBar.height + Theme.popupGapBottom
+                                 : Theme.barMargin + Theme.barHeight + Theme.popupGapBottom)
                     : 0
     margins.left: 0
     color: "transparent"

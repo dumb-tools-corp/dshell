@@ -147,7 +147,10 @@ Scope {
     }
 
     function refreshForSection(sec) {
-        if (sec === "overview" || sec === "hyprland" || sec === "input") HyprSettings.refresh();
+        if (sec === "overview" || sec === "hyprland" || sec === "input" || sec === "rules") {
+            if (typeof HyprSettings.refreshAll === "function") HyprSettings.refreshAll();
+            else HyprSettings.refresh();
+        }
         if (sec === "keybinds") Keybinds.refresh();
         if (sec === "appearance") root.refreshAppearanceExtras();
         if (sec === "displays" || sec === "overview") {
@@ -345,8 +348,14 @@ Scope {
                                     TextInput {
                                         id: globalSearchIn
                                         Layout.fillWidth: true
-                                        text: root.searchQuery
-                                        onTextChanged: root.searchQuery = text
+                                        Component.onCompleted: { if (text !== root.searchQuery) text = root.searchQuery; }
+                                        Connections {
+                                            target: root
+                                            function onSearchQueryChanged() {
+                                                if (globalSearchIn.text !== root.searchQuery) globalSearchIn.text = root.searchQuery;
+                                            }
+                                        }
+                                        onTextEdited: root.searchQuery = text
                                         color: Theme.foreground
                                         selectionColor: Theme.primary
                                         selectedTextColor: Theme.on_primary
@@ -925,7 +934,7 @@ Scope {
                                     // ========================================
                                     Loader {
                                         id: hyprTabLoader
-                                        readonly property bool shouldShow: win.showCard("hyprland", "hyprland gaps in out border size rounding layout dwindle master windows opacity active inactive dim blur passes size animations")
+                                        readonly property bool shouldShow: win.showCard("hyprland", "hyprland gaps in out border size rounding layout dwindle master scrolling monocle floating windows snap split tiling windows 11 drag edge quarter halves thirds columns assist layouts unsnap direction opacity active inactive dim blur passes size animations")
                                         visible: shouldShow
                                         active: root.open && shouldShow
                                         Layout.fillWidth: true
@@ -1020,7 +1029,7 @@ Scope {
                                     // ========================================
                                     Loader {
                                         id: barTabLoader
-                                        readonly property bool shouldShow: win.showCard("bar", "bar height margin auto hide transparent smart contrast readability auto color text icons folder names opacity desktop widgets snap osd stack rotate focus preset modules workspaces media activity clock telemetry tray caffeine wifi bluetooth notifications battery")
+                                        readonly property bool shouldShow: win.showCard("bar", "bar editor height margin auto hide transparent smart contrast readability auto color text icons folder names opacity desktop widgets snap osd stack rotate focus preset modules left right order workspaces media activity clock tray caffeine wifi bluetooth notifications battery")
                                         visible: shouldShow
                                         active: root.open && shouldShow
                                         Layout.fillWidth: true

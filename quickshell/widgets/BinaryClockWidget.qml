@@ -18,7 +18,7 @@ WidgetFrame {
         Math.floor(now.getSeconds() / 10), now.getSeconds() % 10
     ]
 
-    Timer { interval: 1000; running: root.visible; repeat: true; onTriggered: root.now = new Date() }
+    Timer { interval: 1000; running: root.visible && !ShellState.screenLocked; repeat: true; onTriggered: root.now = new Date() }
 
     ColumnLayout {
         anchors.fill: parent

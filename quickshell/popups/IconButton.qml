@@ -11,9 +11,13 @@ Rectangle {
     implicitWidth: 26
     implicitHeight: 26
     radius: Config.cornerRadius
-    color: mouse.containsMouse ? Theme.surface_variant : "transparent"
-    border.color: Theme.outline_variant
-    border.width: 1
+    activeFocusOnTab: true
+    color: (mouse.containsMouse || activeFocus) ? Theme.surface_variant : "transparent"
+    border.color: activeFocus ? Theme.primary : Theme.outline_variant
+    border.width: activeFocus ? 2 : 1
+
+    Keys.onReturnPressed: root.clicked()
+    Keys.onSpacePressed: root.clicked()
 
     Text {
         anchors.centerIn: parent

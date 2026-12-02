@@ -68,6 +68,10 @@ Singleton {
 
     readonly property string micIcon: sourceMuted ? "󰍭" : "󰍬"
 
+    property bool overAmplification: false
+    property real maxVolume: overAmplification ? 1.5 : 1.0
+    readonly property real effectiveMaxVolume: Math.max(1.0, Math.min(1.5, Number(maxVolume) || 1.0))
+
     function nodeLabel(node, fallback) {
         if (!node) return fallback;
         const p = node.properties || ({});
@@ -76,7 +80,7 @@ Singleton {
 
     function setNodeVolume(node, v) {
         if (!node || !node.audio) return;
-        const clamped = Math.max(0.0, Math.min(1.0, Number(v)));
+        const clamped = Math.max(0.0, Math.min(root.effectiveMaxVolume, Number(v)));
         if (clamped > 0) node.audio.muted = false;
         node.audio.volume = clamped;
     }
@@ -88,7 +92,12 @@ Singleton {
 
     function stepSinkVolume(delta) {
         if (!sink || !sink.audio) return;
-        sink.audio.volume = Math.max(0.0, Math.min(1.0, sink.audio.volume + delta));
+        const d = Number(delta) || 0;
+        const next = Math.max(0.0, Math.min(root.effectiveMaxVolume, sink.audio.volume + d));
+        if (d > 0 && next > 0 && sink.audio.muted) {
+            sink.audio.muted = false;
+        }
+        sink.audio.volume = next;
     }
 
     function setDefaultOutput(node) {

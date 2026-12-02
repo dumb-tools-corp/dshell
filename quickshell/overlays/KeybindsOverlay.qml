@@ -118,8 +118,14 @@ Scope {
                                 verticalAlignment: Text.AlignVCenter
                                 color: Theme.foreground
                                 font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall
-                                text: root.query
-                                onTextChanged: root.query = text
+                                Component.onCompleted: { if (text !== root.query) text = root.query; }
+                                Connections {
+                                    target: root
+                                    function onQueryChanged() {
+                                        if (searchField.text !== root.query) searchField.text = root.query;
+                                    }
+                                }
+                                onTextEdited: root.query = text
                                 Keys.onEscapePressed: root.open = false
 
                                 Text {
@@ -134,7 +140,7 @@ Scope {
                     }
 
                     // Category Filter Chips
-                    RowLayout {
+                    Flow {
                         Layout.fillWidth: true
                         spacing: 6
 
@@ -164,8 +170,6 @@ Scope {
                                 }
                             }
                         }
-
-                        Item { Layout.fillWidth: true }
                     }
 
                     Divider {}

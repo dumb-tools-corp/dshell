@@ -22,7 +22,7 @@ WidgetFrame {
 
     Timer {
         interval: root.speedMs
-        running: root.visible && root.active
+        running: root.visible && root.isStackTop && root.active && !ShellState.screenLocked
         repeat: true
         onTriggered: rainCanvas.requestPaint()
     }

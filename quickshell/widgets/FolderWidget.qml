@@ -20,6 +20,7 @@ Item {
     property string folderLabel: "Desktop"
     property string folderIcon: "󰉋"
     property string folderColorKey: "#4A90E2"
+    property bool isFile: false
 
     property real boundsWidth: parent ? parent.width : 1920
     property real boundsHeight: parent ? parent.height : 1080
@@ -71,6 +72,17 @@ Item {
     }
 
     function toggleQuickPeek() {
+        if (root.isFile) {
+            const p = Config.expandHome(root.rootPath);
+            const idx = p.lastIndexOf("/");
+            const parentDir = idx > 0 ? p.slice(0, idx) : "/";
+            Quickshell.execDetached([
+                "sh", "-c",
+                "if command -v nautilus >/dev/null 2>&1; then exec nautilus \"$1\"; else exec xdg-open \"$1\"; fi",
+                "_", parentDir
+            ]);
+            return;
+        }
         if (root.peekOpen) {
             root.peekOpen = false;
             return;
@@ -211,7 +223,7 @@ Item {
         const p = Config.expandHome(root.rootPath);
         Quickshell.execDetached([
             "sh", "-c",
-            "if command -v nautilus >/dev/null 2>&1; then exec nautilus \"$1\"; else exec xdg-open \"$1\"; fi",
+            "if [ -d \"$1\" ] && command -v nautilus >/dev/null 2>&1; then exec nautilus \"$1\"; else exec xdg-open \"$1\"; fi",
             "_", p
         ]);
     }
@@ -232,90 +244,164 @@ Item {
             spacing: 5
             width: parent.width - 10
 
-            // OS-style layered folder silhouette with customizable emblem glyph & color
+            // OS-style layered folder silhouette (directories) or document page silhouette (files)
             Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: 60
                 height: 50
 
-                // Back folder tab
-                Rectangle {
-                    x: 2
-                    y: 2
-                    width: 24
-                    height: 11
-                    radius: Config.cornerRadius
-                    color: Qt.darker(root.accentColor, 1.32)
-                }
+                // Folder silhouette (when not a file)
+                Item {
+                    anchors.fill: parent
+                    visible: !root.isFile
 
-                // Back folder plate
-                Rectangle {
-                    x: 2
-                    y: 8
-                    width: 56
-                    height: 38
-                    radius: Config.cornerRadius
-                    color: Qt.darker(root.accentColor, 1.25)
-                }
-
-                // Subtle inner paper peek line
-                Rectangle {
-                    x: 7
-                    y: 11
-                    width: 46
-                    height: 4
-                    radius: Config.cornerRadius
-                    color: Qt.rgba(root.glyphOnFolder.r, root.glyphOnFolder.g, root.glyphOnFolder.b, 0.45)
-                }
-
-                // Front folder body
-                Rectangle {
-                    x: 2
-                    y: 14
-                    width: 56
-                    height: 34
-                    radius: Config.cornerRadius
-                    color: root.accentColor
-                    border.width: 1
-                    border.color: Qt.rgba(root.glyphOnFolder.r, root.glyphOnFolder.g, root.glyphOnFolder.b, 0.22)
-
-                    // Top sheen accent
+                    // Back folder tab
                     Rectangle {
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.margins: 1
-                        height: 2
+                        x: 2
+                        y: 2
+                        width: 24
+                        height: 11
                         radius: Config.cornerRadius
-                        color: Qt.rgba(root.glyphOnFolder.r, root.glyphOnFolder.g, root.glyphOnFolder.b, 0.25)
+                        color: Qt.darker(root.accentColor, 1.32)
                     }
 
-                    // Customizable icon glyph embedded on the folder face
-                    Text {
-                        anchors.centerIn: parent
-                        text: root.folderIcon
-                        color: root.glyphOnFolder
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 20
+                    // Back folder plate
+                    Rectangle {
+                        x: 2
+                        y: 8
+                        width: 56
+                        height: 38
+                        radius: Config.cornerRadius
+                        color: Qt.darker(root.accentColor, 1.25)
                     }
 
-                    // Subtle shortcut-link indicator in bottom-right corner (non-destructive reference)
+                    // Subtle inner paper peek line
                     Rectangle {
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        anchors.margins: 2
-                        width: 12
-                        height: 12
+                        x: 7
+                        y: 11
+                        width: 46
+                        height: 4
                         radius: Config.cornerRadius
-                        color: Qt.rgba(0, 0, 0, 0.35)
+                        color: Qt.rgba(root.glyphOnFolder.r, root.glyphOnFolder.g, root.glyphOnFolder.b, 0.45)
+                    }
 
+                    // Front folder body
+                    Rectangle {
+                        x: 2
+                        y: 14
+                        width: 56
+                        height: 34
+                        radius: Config.cornerRadius
+                        color: root.accentColor
+                        border.width: 1
+                        border.color: Qt.rgba(root.glyphOnFolder.r, root.glyphOnFolder.g, root.glyphOnFolder.b, 0.22)
+
+                        // Top sheen accent
+                        Rectangle {
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.margins: 1
+                            height: 2
+                            radius: Config.cornerRadius
+                            color: Qt.rgba(root.glyphOnFolder.r, root.glyphOnFolder.g, root.glyphOnFolder.b, 0.25)
+                        }
+
+                        // Customizable icon glyph embedded on the folder face
                         Text {
                             anchors.centerIn: parent
-                            text: "↗"
-                            color: "#FFFFFF"
+                            text: root.folderIcon
+                            color: root.glyphOnFolder
                             font.family: Theme.fontFamily
-                            font.pixelSize: 8
-                            font.bold: true
+                            font.pixelSize: 20
+                        }
+
+                        // Subtle shortcut-link indicator in bottom-right corner (non-destructive reference)
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 2
+                            width: 12
+                            height: 12
+                            radius: Config.cornerRadius
+                            color: Qt.rgba(0, 0, 0, 0.35)
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "↗"
+                                color: "#FFFFFF"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 8
+                                font.bold: true
+                            }
+                        }
+                    }
+                }
+
+                // File / document silhouette (when isFile is true)
+                Item {
+                    anchors.fill: parent
+                    visible: root.isFile
+
+                    Rectangle {
+                        x: 9
+                        y: 2
+                        width: 42
+                        height: 46
+                        radius: Config.cornerRadius
+                        color: root.accentColor
+                        border.width: 1
+                        border.color: Qt.rgba(root.glyphOnFolder.r, root.glyphOnFolder.g, root.glyphOnFolder.b, 0.25)
+
+                        // Folded top-right dog-ear corner accent
+                        Rectangle {
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            width: 11
+                            height: 11
+                            radius: Config.cornerRadius
+                            color: Qt.darker(root.accentColor, 1.32)
+                        }
+
+                        // Top sheen line
+                        Rectangle {
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.margins: 1
+                            anchors.rightMargin: 12
+                            height: 2
+                            radius: Config.cornerRadius
+                            color: Qt.rgba(root.glyphOnFolder.r, root.glyphOnFolder.g, root.glyphOnFolder.b, 0.28)
+                        }
+
+                        // File glyph
+                        Text {
+                            anchors.centerIn: parent
+                            text: root.folderIcon
+                            color: root.glyphOnFolder
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 21
+                        }
+
+                        // Shortcut-link indicator
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 2
+                            width: 12
+                            height: 12
+                            radius: Config.cornerRadius
+                            color: Qt.rgba(0, 0, 0, 0.35)
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "↗"
+                                color: "#FFFFFF"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 8
+                                font.bold: true
+                            }
                         }
                     }
                 }
@@ -490,6 +576,7 @@ Item {
                     }
                 }
                 Rectangle {
+                    visible: !root.isFile
                     width: 22; height: 22; radius: Config.cornerRadius
                     color: peekBtnM.containsMouse ? Theme.alpha(root.accentColor, 0.22) : "transparent"
                     border.width: 1

@@ -61,7 +61,7 @@ WidgetFrame {
         lifeCanvas.requestPaint();
     }
 
-    Timer { interval: root.speedMs; running: root.visible && root.playing; repeat: true; onTriggered: root.step() }
+    Timer { interval: root.speedMs; running: root.visible && root.isStackTop && root.playing && !ShellState.screenLocked; repeat: true; onTriggered: root.step() }
     Component.onCompleted: randomize()
 
     headerActions: [

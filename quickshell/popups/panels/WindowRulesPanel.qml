@@ -16,6 +16,23 @@ ColumnLayout {
     readonly property string qLower: String(searchQuery || "").trim().toLowerCase()
     readonly property bool filtering: qLower.length > 0
 
+    function matchCard(keywords) {
+        if (!filtering) return true;
+        return String(keywords || "").toLowerCase().indexOf(qLower) >= 0;
+    }
+
+    readonly property var filteredRules: {
+        const list = Array.isArray(Config.customWindowRules) ? Config.customWindowRules : [];
+        if (!filtering) return list;
+        const out = [];
+        for (let i = 0; i < list.length; i++) {
+            const r = list[i];
+            const hay = (String(r.matchClass || "") + " " + String(r.matchTitle || "") + " " + root.ruleSummary(r)).toLowerCase();
+            if (hay.indexOf(qLower) >= 0) out.push(r);
+        }
+        return out;
+    }
+
     property var openWindows: []
     property string draftClass: ""
     property string draftTitle: ""
@@ -118,6 +135,7 @@ ColumnLayout {
 
     // ---- Card 1: Create New Per-App Window Rule ----
     SettingCard {
+        visible: root.matchCard("window rules add float center pin blur workspace opacity size class title hyprland")
         heading: "ADD WINDOW RULE"
 
         // Quick-pick from currently open windows
@@ -205,8 +223,14 @@ ColumnLayout {
                         id: clsIn
                         anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
                         verticalAlignment: TextInput.AlignVCenter; clip: true; selectByMouse: true
-                        text: root.draftClass
+                        Component.onCompleted: text = root.draftClass
                         onTextEdited: root.draftClass = text
+                        Connections {
+                            target: root
+                            function onDraftClassChanged() {
+                                if (!clsIn.activeFocus && clsIn.text !== root.draftClass) clsIn.text = root.draftClass;
+                            }
+                        }
                         color: Theme.foreground; selectionColor: Theme.primary; selectedTextColor: Theme.on_primary
                         font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall
                         Text {
@@ -231,8 +255,14 @@ ColumnLayout {
                         id: titIn
                         anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
                         verticalAlignment: TextInput.AlignVCenter; clip: true; selectByMouse: true
-                        text: root.draftTitle
+                        Component.onCompleted: text = root.draftTitle
                         onTextEdited: root.draftTitle = text
+                        Connections {
+                            target: root
+                            function onDraftTitleChanged() {
+                                if (!titIn.activeFocus && titIn.text !== root.draftTitle) titIn.text = root.draftTitle;
+                            }
+                        }
                         color: Theme.foreground; selectionColor: Theme.primary; selectedTextColor: Theme.on_primary
                         font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall
                         Text {
@@ -296,7 +326,8 @@ ColumnLayout {
                 { label: "VI",  value: 6 },
                 { label: "VII", value: 7 },
                 { label: "VIII",value: 8 },
-                { label: "IX",  value: 9 }
+                { label: "IX",  value: 9 },
+                { label: "X",   value: 10 }
             ]
             onPicked: (v) => root.draftWorkspace = Number(v)
         }
@@ -325,10 +356,18 @@ ColumnLayout {
                 color: Theme.background; border.width: 1; border.color: wIn.activeFocus ? Theme.primary : Theme.outline_variant
                 TextInput {
                     id: wIn; anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 6
-                    verticalAlignment: TextInput.AlignVCenter; clip: true
-                    text: root.draftWidth > 0 ? String(root.draftWidth) : ""
+                    verticalAlignment: TextInput.AlignVCenter; clip: true; selectByMouse: true
+                    Component.onCompleted: text = root.draftWidth > 0 ? String(root.draftWidth) : ""
                     onTextEdited: root.draftWidth = parseInt(text, 10) || 0
-                    color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10
+                    Connections {
+                        target: root
+                        function onDraftWidthChanged() {
+                            const targetStr = root.draftWidth > 0 ? String(root.draftWidth) : "";
+                            if (!wIn.activeFocus && wIn.text !== targetStr) wIn.text = targetStr;
+                        }
+                    }
+                    color: Theme.foreground; selectionColor: Theme.primary; selectedTextColor: Theme.on_primary
+                    font.family: Theme.fontFamily; font.pixelSize: 10
                     Text { visible: wIn.text.length === 0; anchors.verticalCenter: parent.verticalCenter; text: "Width"; color: Theme.outline; font.family: Theme.fontFamily; font.pixelSize: 10 }
                 }
             }
@@ -338,10 +377,18 @@ ColumnLayout {
                 color: Theme.background; border.width: 1; border.color: hIn.activeFocus ? Theme.primary : Theme.outline_variant
                 TextInput {
                     id: hIn; anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 6
-                    verticalAlignment: TextInput.AlignVCenter; clip: true
-                    text: root.draftHeight > 0 ? String(root.draftHeight) : ""
+                    verticalAlignment: TextInput.AlignVCenter; clip: true; selectByMouse: true
+                    Component.onCompleted: text = root.draftHeight > 0 ? String(root.draftHeight) : ""
                     onTextEdited: root.draftHeight = parseInt(text, 10) || 0
-                    color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10
+                    Connections {
+                        target: root
+                        function onDraftHeightChanged() {
+                            const targetStr = root.draftHeight > 0 ? String(root.draftHeight) : "";
+                            if (!hIn.activeFocus && hIn.text !== targetStr) hIn.text = targetStr;
+                        }
+                    }
+                    color: Theme.foreground; selectionColor: Theme.primary; selectedTextColor: Theme.on_primary
+                    font.family: Theme.fontFamily; font.pixelSize: 10
                     Text { visible: hIn.text.length === 0; anchors.verticalCenter: parent.verticalCenter; text: "Height"; color: Theme.outline; font.family: Theme.fontFamily; font.pixelSize: 10 }
                 }
             }
@@ -366,11 +413,14 @@ ColumnLayout {
 
     // ---- Card 2: Managed Custom Window Rules ----
     SettingCard {
-        heading: "ACTIVE CUSTOM RULES (" + (Array.isArray(Config.customWindowRules) ? Config.customWindowRules.length : 0) + ")"
+        visible: !root.filtering || root.filteredRules.length > 0 || root.matchCard("window rules active custom")
+        heading: "ACTIVE CUSTOM RULES (" + root.filteredRules.length + ")"
 
         Text {
-            visible: !Array.isArray(Config.customWindowRules) || Config.customWindowRules.length === 0
-            text: "No custom rules yet. Pick an open app above to generate persistent rules in conf/dshell-windowrules.lua."
+            visible: root.filteredRules.length === 0
+            text: root.filtering
+                  ? "No window rules match \"" + root.searchQuery + "\"."
+                  : "No custom rules yet. Pick an open app above to generate persistent rules in conf/dshell-windowrules.lua."
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
             color: Theme.on_surface_variant
@@ -378,7 +428,7 @@ ColumnLayout {
         }
 
         Repeater {
-            model: Array.isArray(Config.customWindowRules) ? Config.customWindowRules : []
+            model: root.filteredRules
             delegate: Rectangle {
                 id: rCard
                 required property var modelData

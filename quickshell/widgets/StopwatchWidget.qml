@@ -22,6 +22,7 @@ WidgetFrame {
     property real elapsedMs: 0
     property double lastTick: 0
     property var laps: []
+    property int lapCount: 0
     property bool _restored: false
 
     function persistState(immediate) {
@@ -30,7 +31,8 @@ WidgetFrame {
             running: root.running,
             elapsedMs: root.elapsedMs,
             savedAtMs: Date.now(),
-            laps: root.laps
+            laps: root.laps,
+            lapCount: root.lapCount
         }, !!immediate);
     }
 
@@ -46,6 +48,7 @@ WidgetFrame {
             }
             root.elapsedMs = ms;
             root.laps = Array.isArray(saved.laps) ? saved.laps : [];
+            root.lapCount = Math.max(root.laps.length, Number(saved.lapCount) || 0);
             root.lastTick = Date.now();
             root.running = wasRunning;
         }
@@ -74,8 +77,9 @@ WidgetFrame {
 
     function lap() {
         if (elapsedMs <= 0) return;
+        lapCount++;
         const next = laps.slice();
-        next.unshift("#" + (laps.length + 1) + "   " + fmt(elapsedMs));
+        next.unshift("#" + lapCount + "   " + fmt(elapsedMs));
         laps = next.slice(0, 12);
         persistState(true);
     }
@@ -84,6 +88,7 @@ WidgetFrame {
         running = false;
         elapsedMs = 0;
         laps = [];
+        lapCount = 0;
         persistState(true);
     }
 

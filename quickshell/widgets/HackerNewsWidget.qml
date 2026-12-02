@@ -71,7 +71,7 @@ WidgetFrame {
         function onIsLoadedChanged() { if (RuntimeState.isLoaded && !root._hydrated) root.hydrateAndMaybeFetch(false); }
     }
 
-    Timer { interval: 60000; running: root.visible; repeat: true; onTriggered: root.hydrateAndMaybeFetch(false) }
+    Timer { interval: 60000; running: root.visible && !ShellState.screenLocked; repeat: true; onTriggered: root.hydrateAndMaybeFetch(false) }
     Component.onCompleted: hydrateAndMaybeFetch(false)
 
     headerActions: [

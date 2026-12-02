@@ -25,6 +25,10 @@ WidgetFrame {
     function releaseFocus() { keyScope.focus = false; }
 
     function startGame() {
+        roundDelay.stop();
+        playTimer.stop();
+        flashClear.stop();
+        activePad = -1;
         sequence = [];
         nextRound();
     }

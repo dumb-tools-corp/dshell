@@ -11,10 +11,14 @@ Rectangle {
     implicitWidth: 44
     implicitHeight: 22
     radius: Config.cornerRadius
+    activeFocusOnTab: root.interactive
     color: checked ? Theme.primary : Theme.outline_variant
-    border.color: checked ? Theme.primary : Theme.outline
-    border.width: 1
+    border.color: (checked || activeFocus) ? Theme.primary : Theme.outline
+    border.width: activeFocus ? 2 : 1
     opacity: interactive ? 1.0 : 0.45
+
+    Keys.onReturnPressed: if (root.interactive) root.toggled()
+    Keys.onSpacePressed: if (root.interactive) root.toggled()
 
     Behavior on color { ColorAnimation { duration: 120 } }
 

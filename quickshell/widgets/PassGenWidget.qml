@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import ".."
 
 WidgetFrame {
@@ -17,14 +18,53 @@ WidgetFrame {
     }
     readonly property int pwLen: Math.max(8, Math.min(48, parseInt(cfg.length) || 18))
     readonly property bool useSymbols: cfg.symbols !== false
+    readonly property real entropyBits: pwLen * Math.log2(useSymbols ? 70 : 57)
+    readonly property real strengthRatio: Math.max(0.15, Math.min(1.0, entropyBits / 128.0))
+    readonly property string strengthLabel: entropyBits >= 100 ? "Very Strong" : (entropyBits >= 72 ? "Strong" : (entropyBits >= 52 ? "Fair" : "Weak"))
+    readonly property color strengthColor: entropyBits >= 100 ? Theme.success : (entropyBits >= 72 ? Theme.primary : (entropyBits >= 52 ? Theme.warning : Theme.error))
 
     property string pw: ""
+    property bool _pendingForge: false
+
+    Process {
+        id: forgeProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const s = String(text || "");
+                if (s.length > 0) root.pw = s;
+                if (root._pendingForge) {
+                    root._pendingForge = false;
+                    root.forge();
+                }
+            }
+        }
+    }
+
+    Process {
+        id: copySecretProc
+        command: ["sh", "-c", "printf '%s' \"$QS_SECRET\" | wl-copy"]
+    }
 
     function forge() {
+        if (forgeProc.running) {
+            root._pendingForge = true;
+            return;
+        }
         const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789" + (useSymbols ? "!@#$%^&*-_=+?" : "");
-        let out = "";
-        for (let i = 0; i < pwLen; i++) out += chars[Math.floor(Math.random() * chars.length)];
-        pw = out;
+        forgeProc.command = [
+            "python3", "-c",
+            "import secrets, sys; alpha = sys.argv[1]; n = int(sys.argv[2]); print(''.join(secrets.choice(alpha) for _ in range(n)), end='')",
+            chars, String(pwLen)
+        ];
+        forgeProc.running = true;
+    }
+
+    function copyPassword() {
+        if (!root.pw) return;
+        if (copySecretProc.running) copySecretProc.running = false;
+        copySecretProc.environment = ({ QS_SECRET: root.pw });
+        copySecretProc.running = true;
+        Notify.status("Password copied");
     }
 
     onPwLenChanged: forge()
@@ -34,7 +74,7 @@ WidgetFrame {
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 12
-        spacing: 8
+        spacing: 7
 
         Rectangle {
             Layout.fillWidth: true
@@ -50,21 +90,38 @@ WidgetFrame {
             }
         }
 
+        // Real entropy strength meter bar
+        Rectangle {
+            Layout.fillWidth: true; height: 4; radius: 2
+            color: Theme.surface_variant
+            Rectangle {
+                width: parent.width * root.strengthRatio
+                height: parent.height; radius: 2
+                color: root.strengthColor
+                Behavior on width { NumberAnimation { duration: 180 } }
+            }
+        }
+
         RowLayout {
             Layout.fillWidth: true
-            Text { text: root.pwLen + " chars · " + (root.useSymbols ? "Strong+" : "Alphanum"); color: Theme.success; font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true }
-            Item { Layout.fillWidth: true }
+            spacing: 6
+            Text {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                text: root.pwLen + "ch · " + root.strengthLabel + " (" + Math.round(root.entropyBits) + "b)"
+                color: root.strengthColor; font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true
+            }
             Rectangle {
-                width: 72; height: 24; radius: 4; color: fM.containsMouse ? Theme.surface_variant : "transparent"; border.width: 1; border.color: Theme.outline_variant
+                width: 64; height: 24; radius: 4; color: fM.containsMouse ? Theme.surface_variant : "transparent"; border.width: 1; border.color: Theme.outline_variant
                 Text { anchors.centerIn: parent; text: "󰑐 New"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10 }
                 MouseArea { id: fM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.forge() }
             }
             Rectangle {
-                width: 68; height: 24; radius: 4; color: cM.containsMouse ? Theme.primary : Theme.alpha(Theme.primary, 0.2); border.width: 1; border.color: Theme.primary
+                width: 64; height: 24; radius: 4; color: cM.containsMouse ? Theme.primary : Theme.alpha(Theme.primary, 0.2); border.width: 1; border.color: Theme.primary
                 Text { anchors.centerIn: parent; text: "󰆏 Copy"; color: cM.containsMouse ? Theme.on_primary : Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
                 MouseArea {
                     id: cM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: { Quickshell.execDetached(["wl-copy", root.pw]); Notify.status("Password copied"); }
+                    onClicked: root.copyPassword()
                 }
             }
         }

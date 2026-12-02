@@ -17,6 +17,12 @@ WidgetFrame {
     }
     readonly property string bookTitle: String(cfg.title || "Current Book")
     readonly property int totalPages: Math.max(10, parseInt(cfg.pages) || 420)
+    onTotalPagesChanged: {
+        if (currentPage > totalPages) {
+            currentPage = totalPages;
+            Config.setWidgetData("reading_page", currentPage);
+        }
+    }
     property int currentPage: Math.max(0, Math.min(totalPages, parseInt(Config.getWidgetData("reading_page", 0)) || 0))
     readonly property real pct: Math.min(1, currentPage / totalPages)
 

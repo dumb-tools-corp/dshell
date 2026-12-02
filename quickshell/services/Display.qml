@@ -137,7 +137,7 @@ Singleton {
                     disabled: !!m.disabled,
                     focused: !!m.focused,
                     mirrorOf: String(m.mirrorOf || "none"),
-                    vrr: !!m.vrr,
+                    vrr: typeof m.vrr === "number" ? m.vrr : (m.vrr ? 1 : 0),
                     availableModes: uniqModes
                 });
             }
@@ -147,13 +147,18 @@ Singleton {
     }
 
     function escapeLua(s) {
-        return String(s || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+        return String(s || "")
+            .replace(/\\/g, "\\\\")
+            .replace(/'/g, "\\'")
+            .replace(/"/g, '\\"')
+            .replace(/\r/g, "\\r")
+            .replace(/\n/g, "\\n");
     }
 
-    function runHyprMonitor(luaExpr, kwFallback) {
+    function runHyprEval(luaExpr) {
+        if (!luaExpr || String(luaExpr).length === 0) return;
         root.busy = true;
-        const cmd = "hyprctl eval \"" + luaExpr + "\" >/dev/null 2>&1 || hyprctl keyword monitor \"" + kwFallback + "\" >/dev/null 2>&1 || true";
-        applyProc.command = ["sh", "-c", cmd];
+        applyProc.command = ["hyprctl", "eval", String(luaExpr)];
         applyProc.running = true;
     }
 
@@ -163,20 +168,38 @@ Singleton {
         const name = escapeLua(mon.name);
         if (o.disabled === true) {
             if (root.enabledCount <= 1 && !mon.disabled) return; // Never disable last active display
-            runHyprMonitor(
-                "hl.monitor({ output = '" + name + "', disabled = true })",
-                mon.name + ",disable"
-            );
+            runHyprEval("hl.monitor({ output = '" + name + "', disabled = true })");
             return;
         }
         const mode = o.mode ? String(o.mode).replace(/Hz$/i, "")
                             : (mon.width + "x" + mon.height + "@" + Math.round(mon.refreshRate));
         const scale = o.scale !== undefined ? Number(o.scale) : Number(mon.scale || 1);
         const transform = o.transform !== undefined ? Number(o.transform) : Number(mon.transform || 0);
+        const pos = o.position !== undefined
+            ? String(o.position)
+            : (mon.disabled ? "auto" : (Math.round(Number(mon.x) || 0) + "x" + Math.round(Number(mon.y) || 0)));
+        const vrrPart = (o.vrr !== undefined && o.vrr !== null)
+            ? (", vrr = " + Math.max(0, Math.min(2, Math.round(Number(o.vrr) || 0))))
+            : "";
         const luaExpr = "hl.monitor({ output = '" + name + "', mode = '" + escapeLua(mode)
-            + "', position = 'auto', scale = " + scale + ", transform = " + transform + " })";
-        const kw = mon.name + "," + mode + ",auto," + scale + ",transform," + transform;
-        runHyprMonitor(luaExpr, kw);
+            + "', position = '" + escapeLua(pos) + "', scale = " + scale + ", transform = " + transform + vrrPart + " })";
+        runHyprEval(luaExpr);
+    }
+
+    function setVrr(name, mode) {
+        const m = Math.max(0, Math.min(2, Math.round(Number(mode) || 0)));
+        const n = String(name || "").trim();
+        if (n.length > 0) {
+            for (let i = 0; i < root.monitors.length; i++) {
+                if (root.monitors[i] && root.monitors[i].name === n) {
+                    applyMonitor(root.monitors[i], { vrr: m });
+                    return;
+                }
+            }
+            runHyprEval("hl.monitor({ output = '" + escapeLua(n) + "', vrr = " + m + " })");
+            return;
+        }
+        runHyprEval("hl.config({ misc = { vrr = " + m + " } })");
     }
 
     function setPreset(preset) {
@@ -188,32 +211,26 @@ Singleton {
         const iScale = intr.scale > 0 ? intr.scale : 1.2;
         const eScale = ext.scale > 0 ? ext.scale : 1.0;
 
-        let script = "";
+        let lua = "";
         if (preset === "mirror") {
-            script =
-                "hyprctl eval \"hl.monitor({ output = '" + iName + "', mode = 'preferred', position = 'auto', scale = " + iScale + " })\" >/dev/null 2>&1 || true; " +
-                "hyprctl eval \"hl.monitor({ output = '" + eName + "', mode = 'preferred', position = 'auto', scale = " + eScale + ", mirror = '" + iName + "' })\" >/dev/null 2>&1 " +
-                "|| hyprctl keyword monitor \"" + ext.name + ",preferred,auto," + eScale + ",mirror," + intr.name + "\" >/dev/null 2>&1 || true";
+            lua =
+                "hl.monitor({ output = '" + iName + "', mode = 'preferred', position = 'auto', scale = " + iScale + " }); " +
+                "hl.monitor({ output = '" + eName + "', mode = 'preferred', position = 'auto', scale = " + eScale + ", mirror = '" + iName + "' })";
         } else if (preset === "external") {
-            script =
-                "hyprctl eval \"hl.monitor({ output = '" + eName + "', mode = 'preferred', position = 'auto', scale = " + eScale + " })\" >/dev/null 2>&1 || true; " +
-                "hyprctl eval \"hl.monitor({ output = '" + iName + "', disabled = true })\" >/dev/null 2>&1 " +
-                "|| hyprctl keyword monitor \"" + intr.name + ",disable\" >/dev/null 2>&1 || true";
+            lua =
+                "hl.monitor({ output = '" + eName + "', mode = 'preferred', position = 'auto', scale = " + eScale + " }); " +
+                "hl.monitor({ output = '" + iName + "', disabled = true })";
         } else if (preset === "internal") {
-            script =
-                "hyprctl eval \"hl.monitor({ output = '" + iName + "', mode = 'preferred', position = 'auto', scale = " + iScale + " })\" >/dev/null 2>&1 || true; " +
-                "hyprctl eval \"hl.monitor({ output = '" + eName + "', disabled = true })\" >/dev/null 2>&1 " +
-                "|| hyprctl keyword monitor \"" + ext.name + ",disable\" >/dev/null 2>&1 || true";
+            lua =
+                "hl.monitor({ output = '" + iName + "', mode = 'preferred', position = 'auto', scale = " + iScale + " }); " +
+                "hl.monitor({ output = '" + eName + "', disabled = true })";
         } else {
             // extend
-            script =
-                "hyprctl eval \"hl.monitor({ output = '" + iName + "', mode = 'preferred', position = 'auto', scale = " + iScale + " })\" >/dev/null 2>&1 || true; " +
-                "hyprctl eval \"hl.monitor({ output = '" + eName + "', mode = 'preferred', position = 'auto', scale = " + eScale + " })\" >/dev/null 2>&1 " +
-                "|| hyprctl keyword monitor \"" + ext.name + ",preferred,auto," + eScale + "\" >/dev/null 2>&1 || true";
+            lua =
+                "hl.monitor({ output = '" + iName + "', mode = 'preferred', position = 'auto', scale = " + iScale + " }); " +
+                "hl.monitor({ output = '" + eName + "', mode = 'preferred', position = 'auto', scale = " + eScale + " })";
         }
-        root.busy = true;
-        applyProc.command = ["sh", "-c", script];
-        applyProc.running = true;
+        runHyprEval(lua);
     }
 
     function setRelativePlacement(side) {
@@ -242,14 +259,10 @@ Singleton {
             ePos = "0x" + iH;
         }
         root.activePlacement = side;
-        const script =
-            "hyprctl eval \"hl.monitor({ output = '" + iName + "', mode = 'preferred', position = '" + iPos + "', scale = " + iScale + " })\" >/dev/null 2>&1 " +
-            "|| hyprctl keyword monitor \"" + intr.name + ",preferred," + iPos + "," + iScale + "\" >/dev/null 2>&1 || true; " +
-            "hyprctl eval \"hl.monitor({ output = '" + eName + "', mode = 'preferred', position = '" + ePos + "', scale = " + eScale + " })\" >/dev/null 2>&1 " +
-            "|| hyprctl keyword monitor \"" + ext.name + ",preferred," + ePos + "," + eScale + "\" >/dev/null 2>&1 || true";
-        root.busy = true;
-        applyProc.command = ["sh", "-c", script];
-        applyProc.running = true;
+        const lua =
+            "hl.monitor({ output = '" + iName + "', mode = 'preferred', position = '" + iPos + "', scale = " + iScale + " }); " +
+            "hl.monitor({ output = '" + eName + "', mode = 'preferred', position = '" + ePos + "', scale = " + eScale + " })";
+        runHyprEval(lua);
     }
 
     function saveLayout() {
@@ -269,6 +282,7 @@ Singleton {
                 const scale = Number(m.scale || 1).toFixed(2).replace(/\.?0+$/, "");
                 let extra = "";
                 if (m.transform) extra += ", transform = " + Number(m.transform);
+                if (m.vrr) extra += ", vrr = " + (typeof m.vrr === "number" ? m.vrr : 1);
                 if (m.mirrorOf && m.mirrorOf !== "none") extra += ", mirror = '" + escapeLua(m.mirrorOf) + "'";
                 lines.push("hl.monitor({ output = '" + name + "', mode = '" + mode + "', position = '" + pos + "', scale = " + scale + extra + " })");
             }
@@ -291,18 +305,49 @@ Singleton {
         printErrors: false
     }
 
+    property var _ddcPending: ({})
+
+    function _flushDdcQueue() {
+        if (ddcSetProc.running) return;
+        const keys = Object.keys(root._ddcPending || ({}));
+        if (keys.length === 0) return;
+        const bus = keys[0];
+        const p = root._ddcPending[bus];
+        const next = Object.assign({}, root._ddcPending);
+        delete next[bus];
+        root._ddcPending = next;
+        ddcSetProc.command = ["ddcutil", "--bus", String(bus), "--noverify", "setvcp", "10", String(p)];
+        ddcSetProc.running = true;
+    }
+
     function setExternalBrightness(bus, percent) {
-        if (!bus || !ddcAvailable) return;
+        const b = String(bus || "").trim();
+        if (!b || !ddcAvailable) return;
         const p = Math.max(0, Math.min(100, Math.round(percent)));
         // Optimistically update local map
         const next = Object.assign({}, root.ddcMap);
         for (const k in next) {
-            if (next[k] && next[k].bus === bus) {
-                next[k] = { bus: bus, percent: p };
+            if (next[k] && String(next[k].bus) === b) {
+                next[k] = { bus: next[k].bus, percent: p };
             }
         }
         root.ddcMap = next;
-        Quickshell.execDetached(["ddcutil", "--bus", String(bus), "--noverify", "setvcp", "10", String(p)]);
+        const q = Object.assign({}, root._ddcPending || ({}));
+        q[b] = p;
+        root._ddcPending = q;
+        ddcDebounceTimer.restart();
+    }
+
+    Timer {
+        id: ddcDebounceTimer
+        interval: 150
+        repeat: false
+        onTriggered: root._flushDdcQueue()
+    }
+
+    Process {
+        id: ddcSetProc
+        onExited: root._flushDdcQueue()
     }
 
     Timer {
@@ -314,7 +359,7 @@ Singleton {
 
     Process {
         id: monProc
-        command: ["sh", "-c", "hyprctl monitors all -j 2>/dev/null || echo '[]'"]
+        command: ["hyprctl", "monitors", "all", "-j"]
         stdout: StdioCollector {
             onStreamFinished: root.parseMonitors(text)
         }

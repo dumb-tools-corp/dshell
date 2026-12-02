@@ -1,3 +1,4 @@
+require("conf.floating_layout")
 require("conf.keymaps")
 require("conf.autostart")
 require("conf.devices")

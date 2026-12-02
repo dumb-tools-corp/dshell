@@ -29,7 +29,7 @@ WidgetFrame {
 
     Timer {
         interval: 40
-        running: root.visible && root.active
+        running: root.visible && root.isStackTop && root.active && !ShellState.screenLocked
         repeat: true
         onTriggered: {
             if (root.stars.length === 0) root.initStars();

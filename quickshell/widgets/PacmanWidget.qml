@@ -44,7 +44,7 @@ WidgetFrame {
 
     Process {
         id: chkProc
-        command: ["sh", "-c", "command -v checkupdates >/dev/null 2>&1 && checkupdates 2>/dev/null || pacman -Qu 2>/dev/null || true"]
+        command: ["sh", "-c", "if command -v checkupdates >/dev/null 2>&1; then checkupdates 2>/dev/null; rc=$?; [ $rc -eq 0 ] || [ $rc -eq 2 ] && exit 0; fi; pacman -Qu 2>/dev/null || true"]
         stdout: StdioCollector {
             onStreamFinished: {
                 root.checking = false;
@@ -54,6 +54,13 @@ WidgetFrame {
                 RuntimeState.setCache("pacman", { pendingList: lines, lastChecked: root.lastChecked });
             }
         }
+        onExited: root.checking = false
+    }
+
+    Process {
+        id: upgradeProc
+        command: [Config.terminalCmd || "ghostty", "-e", "sh", "-lc", "sudo pacman -Syu; echo; read -p 'Press Enter to close...'"]
+        onExited: root.refresh()
     }
 
     Connections {
@@ -61,7 +68,7 @@ WidgetFrame {
         function onIsLoadedChanged() { if (RuntimeState.isLoaded && !root._hydrated) root.hydrateAndMaybeFetch(false); }
     }
 
-    Timer { interval: 60000; running: root.visible; repeat: true; onTriggered: root.hydrateAndMaybeFetch(false) }
+    Timer { interval: 60000; running: root.visible && root.isStackTop; repeat: true; onTriggered: root.hydrateAndMaybeFetch(false) }
     Component.onCompleted: hydrateAndMaybeFetch(false)
 
     headerActions: [
@@ -96,10 +103,10 @@ WidgetFrame {
                 width: 70; height: 26; radius: 4
                 color: upM.containsMouse ? Theme.primary : Theme.alpha(Theme.primary, 0.18)
                 border.width: 1; border.color: Theme.primary
-                Text { anchors.centerIn: parent; text: "Upgrade"; color: upM.containsMouse ? Theme.on_primary : Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
+                Text { anchors.centerIn: parent; text: upgradeProc.running ? "Running" : "Upgrade"; color: upM.containsMouse ? Theme.on_primary : Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
                 MouseArea {
                     id: upM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: Quickshell.execDetached([Config.terminalCmd || "ghostty", "-e", "sh", "-lc", "sudo pacman -Syu; echo; read -p 'Press Enter to close...'"])
+                    onClicked: { if (!upgradeProc.running) upgradeProc.running = true; }
                 }
             }
         }

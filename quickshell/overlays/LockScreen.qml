@@ -46,8 +46,7 @@ Scope {
     property int focusNonce: 0
     property date now: new Date()
 
-    // Safe PAM self-test mode (never locks the screen)
-    property bool pamProbeActive: false
+    // Safe PAM status check (never submits credentials to PAM or triggers pam_faillock)
     property string lastPamProbeResult: ""
 
     readonly property var activePlayer: {
@@ -70,7 +69,6 @@ Scope {
 
     function lock() {
         if (sessionLock.locked) return;
-        root.pamProbeActive = false;
         if (pam.active) pam.abort();
         root.signInOpen = false;
         root.showPassword = false;
@@ -123,7 +121,7 @@ Scope {
         curtainIdleTimer.stop();
         root.pendingPassword = root.passwordText;
         root.authenticating = true;
-        root.statusMessage = "Welcome…";
+        root.statusMessage = "Authenticating…";
         root.statusIsError = false;
 
         if (pam.active) {
@@ -145,26 +143,15 @@ Scope {
     }
 
     function runPamProbe() {
-        if (sessionLock.locked || root.authenticating || pam.active) return "busy";
-        root.pamProbeActive = true;
-        root.lastPamProbeResult = "running";
-        root.pendingPassword = "__quickshell_pam_probe_invalid__";
-        if (!pam.start()) {
-            root.pamProbeActive = false;
-            root.pendingPassword = "";
-            root.lastPamProbeResult = "start_failed";
-            return "start_failed";
-        }
-        return "started";
+        const state = sessionLock.locked ? "locked"
+            : (root.authenticating ? "authenticating"
+            : (pam.active ? "pam_active" : "ready"));
+        const summary = "ok:" + state + ":config=" + pam.config + ":user=" + root.userName;
+        root.lastPamProbeResult = summary;
+        return summary;
     }
 
     function triggerPowerAction(action) {
-        if (action === "sleep") {
-            root.powerMenuOpen = false;
-            root.confirmPowerAction = "";
-            Quickshell.execDetached(["systemctl", "suspend"]);
-            return;
-        }
         if (root.confirmPowerAction !== action) {
             root.confirmPowerAction = action;
             powerConfirmReset.restart();
@@ -173,7 +160,8 @@ Scope {
         root.powerMenuOpen = false;
         root.confirmPowerAction = "";
         powerConfirmReset.stop();
-        if (action === "reboot") Quickshell.execDetached(["systemctl", "reboot"]);
+        if (action === "sleep") Quickshell.execDetached([Quickshell.shellPath("scripts/graceful_sleep.sh"), "--force"]);
+        else if (action === "reboot") Quickshell.execDetached(["systemctl", "reboot"]);
         else if (action === "poweroff") Quickshell.execDetached(["systemctl", "poweroff"]);
     }
 
@@ -258,7 +246,7 @@ Scope {
                 const pw = root.pendingPassword;
                 root.pendingPassword = "";
                 pam.respond(pw);
-            } else if (!root.pamProbeActive && pam.message && pam.message.length > 0 && pam.messageIsError) {
+            } else if (pam.message && pam.message.length > 0 && pam.messageIsError) {
                 root.statusMessage = pam.message;
                 root.statusIsError = true;
             }
@@ -273,19 +261,12 @@ Scope {
         }
 
         onCompleted: (result) => {
-            if (root.pamProbeActive) {
-                root.pamProbeActive = false;
-                root.pendingPassword = "";
-                root.lastPamProbeResult = PamResult.toString(result);
-                return;
-            }
-
             root.authenticating = false;
             root.pendingPassword = "";
 
             if (result === PamResult.Success) {
                 root.passwordText = "";
-                root.statusMessage = "";
+                root.statusMessage = "Welcome";
                 root.statusIsError = false;
                 root.signInOpen = false;
                 root.powerMenuOpen = false;
@@ -308,12 +289,6 @@ Scope {
         }
 
         onError: (err) => {
-            if (root.pamProbeActive) {
-                root.pamProbeActive = false;
-                root.pendingPassword = "";
-                root.lastPamProbeResult = "error:" + PamError.toString(err);
-                return;
-            }
             root.authenticating = false;
             root.pendingPassword = "";
             root.passwordText = "";
@@ -375,7 +350,7 @@ Scope {
                     anchors.fill: parent
                     source: root.wallpaperUrl
                     fillMode: Image.PreserveAspectCrop
-                    asynchronous: false
+                    asynchronous: true
                     smooth: true
                     visible: false
                 }
@@ -454,7 +429,7 @@ Scope {
                         property real pressY: 0
                         onPressed: (m) => { pressY = m.y; }
                         onReleased: (m) => {
-                            if (Math.abs(pressY - m.y) > 25 || Math.abs(pressY - m.y) < 12) {
+                            if ((pressY - m.y) > 24 || Math.abs(pressY - m.y) < 12) {
                                 root.openSignIn("");
                             }
                         }
@@ -492,12 +467,12 @@ Scope {
                         // At-a-glance curtain info (Next Calendar Event + Privacy-safe Unread Pill)
                         Row {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            visible: root.nextEventText.length > 0 || root.unreadNotifications > 0
+                            visible: !Config.lockScreenPrivacy && (root.nextEventText.length > 0 || root.unreadNotifications > 0)
                             spacing: 10
                             topPadding: 10
 
                             Rectangle {
-                                visible: root.nextEventText.length > 0
+                                visible: !Config.lockScreenPrivacy && root.nextEventText.length > 0
                                 height: 30
                                 width: Math.min(440, evRow.implicitWidth + 22)
                                 radius: Config.cornerRadius > 0 ? Config.cornerRadius : 15
@@ -527,7 +502,7 @@ Scope {
                             }
 
                             Rectangle {
-                                visible: root.unreadNotifications > 0
+                                visible: !Config.lockScreenPrivacy && root.unreadNotifications > 0
                                 height: 30
                                 width: unreadRow.implicitWidth + 20
                                 radius: Config.cornerRadius > 0 ? Config.cornerRadius : 15
@@ -730,7 +705,23 @@ Scope {
                                             font.family: Theme.fontFamily
                                             font.pixelSize: Theme.fontSize + 1
                                             clip: true
-                                            text: root.passwordText
+
+                                            Component.onCompleted: {
+                                                if (text !== root.passwordText) {
+                                                    text = root.passwordText;
+                                                    cursorPosition = text.length;
+                                                }
+                                            }
+
+                                            Connections {
+                                                target: root
+                                                function onPasswordTextChanged() {
+                                                    if (passInput.text !== root.passwordText) {
+                                                        passInput.text = root.passwordText;
+                                                        passInput.cursorPosition = passInput.text.length;
+                                                    }
+                                                }
+                                            }
 
                                             onTextEdited: {
                                                 root.passwordText = text;
@@ -863,7 +854,7 @@ Scope {
                 // SHARED BOTTOM-LEFT NOW PLAYING MEDIA CARD (Curtain + Sign-In)
                 // =============================================================
                 Rectangle {
-                    visible: root.hasMedia
+                    visible: !Config.lockScreenPrivacy && root.hasMedia
                     anchors.left: parent.left
                     anchors.bottom: parent.bottom
                     anchors.leftMargin: 28
@@ -1043,7 +1034,7 @@ Scope {
                                     color: "#ffffff"
                                 }
                                 Text {
-                                    visible: root.signInOpen && root.netConnected && root.netLabel.length > 0
+                                    visible: !Config.lockScreenPrivacy && root.signInOpen && root.netConnected && root.netLabel.length > 0
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: root.netLabel
                                     font.family: Theme.fontFamily; font.pixelSize: 11

@@ -80,7 +80,7 @@ System Services (UPower, PipeWire, NetworkManager, BlueZ, Hyprland, awww, dsearc
 │   ├── VolumeModule.qml        # Thin Volume icon pill -> VolumePopup (scroll, right-click mute, middle-click sink cycle)
 │   ├── CaffeineModule.qml      # Thin Caffeine icon pill (click toggles)
 │   ├── Workspaces.qml          # Hyprland workspace strip, live previews & scratchpad badge
-│   ├── LayoutModule.qml        # Standalone Hyprland 4-layout switcher pill & picker popover (Config.showLayout)
+│   ├── LayoutModule.qml        # Standalone Hyprland 5-layout switcher pill & picker popover (Config.showLayout)
 │   ├── MprisModule.qml         # Media playback bar module
 │   ├── ActivityPillModule.qml  # Active capture/focus/background activity indicator
 │   ├── ClockModule.qml         # Clock pill -> CalendarPopup / ClockFormatPopup

@@ -12,10 +12,11 @@ WidgetFrame {
     minWidth: 235; minHeight: 156; maxWidth: 480; maxHeight: 380
     compactWidth: 296; compactHeight: 186; expandedWidth: 388; expandedHeight: 286
 
-    property string sortMode: {
+    readonly property string sortMode: {
         const d = Config.desktopWidgetData && Config.desktopWidgetData["topprocs_cfg"];
         return (d && d.sortBy === "RAM") ? "RAM" : "CPU";
     }
+    onSortModeChanged: refresh()
     property var procs: []
 
     function refresh() {
@@ -29,18 +30,18 @@ WidgetFrame {
         id: psProc
         stdout: StdioCollector {
             onStreamFinished: {
-                const lines = text.trim().split("\n");
+                const lines = text.trim().length > 0 ? text.trim().split("\n") : [];
                 const out = [];
                 for (let i = 0; i < lines.length; i++) {
-                    const p = lines[i].trim().split(/\s+/);
-                    if (p.length >= 3) out.push({ name: p[0], cpu: p[1], mem: p[2] });
+                    const m = lines[i].trim().match(/^(.+?)\s+([0-9.]+)\s+([0-9.]+)$/);
+                    if (m) out.push({ name: m[1].trim(), cpu: m[2], mem: m[3] });
                 }
                 root.procs = out;
             }
         }
     }
 
-    Timer { interval: 3500; running: root.visible; repeat: true; onTriggered: root.refresh() }
+    Timer { interval: 3500; running: root.visible && root.isStackTop; repeat: true; onTriggered: root.refresh() }
     Component.onCompleted: refresh()
 
     headerActions: [
@@ -50,7 +51,10 @@ WidgetFrame {
             Text { anchors.centerIn: parent; text: root.sortMode; color: Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true }
             MouseArea {
                 anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                onClicked: { root.sortMode = (root.sortMode === "CPU" ? "RAM" : "CPU"); root.refresh(); }
+                onClicked: {
+                    const next = root.sortMode === "CPU" ? "RAM" : "CPU";
+                    Config.setWidgetData("topprocs_cfg", { sortBy: next });
+                }
             }
         }
     ]

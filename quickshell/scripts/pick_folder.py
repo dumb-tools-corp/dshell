@@ -50,8 +50,21 @@ def pick_via_portal(title: str, accept_label: str, multiple: bool, current_dir: 
         token = f"quickshell_folder_{os.getpid()}"
         sender = bus.get_unique_name().lstrip(":").replace(".", "_")
         req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
+        timeout_id = 0
+
+        def on_timeout():
+            if loop.is_running():
+                loop.quit()
+            return False
 
         def on_response(response_code, results):
+            nonlocal timeout_id
+            if timeout_id:
+                try:
+                    GLib.source_remove(timeout_id)
+                except Exception:
+                    pass
+                timeout_id = 0
             if int(response_code) == 0 and "uris" in results:
                 out = []
                 for u in results["uris"]:
@@ -82,6 +95,7 @@ def pick_via_portal(title: str, accept_label: str, multiple: bool, current_dir: 
 
         options = dbus.Dictionary(opts_map, signature="sv")
         chooser.OpenFile("", title, options)
+        timeout_id = GLib.timeout_add_seconds(120, on_timeout)
         loop.run()
         paths = list(result["paths"])  # type: ignore[arg-type]
         return paths[:1] if (not multiple and paths) else paths

@@ -63,10 +63,12 @@ Singleton {
     property bool limitBusy: false
     property int chargeLimitPercent: 80
     property bool topUpOnce: false
+    property bool _pendingRestoreAfterUnlock: false
 
     // Centralized power-profiles-daemon state (shared across BatteryPanel, SettingsPopup, BatteryWidget)
     property string powerProfile: "balanced"
     property bool powerProfileLoaded: false
+    property string _queuedPowerProfile: ""
 
     readonly property string powerProfileLabel: {
         if (powerProfile === "performance") return "Performance";
@@ -89,6 +91,11 @@ Singleton {
         if (!p) return;
         root.powerProfile = p;
         root.powerProfileLoaded = true;
+        if (setProfileProc.running) {
+            root._queuedPowerProfile = p;
+            return;
+        }
+        root._queuedPowerProfile = "";
         setProfileProc.command = ["powerprofilesctl", "set", p];
         setProfileProc.running = true;
     }
@@ -172,11 +179,31 @@ Singleton {
     }
 
     property string _pendingLimitAction: ""
+    property bool _prevTopUpOnce: false
+
+    function _persistTopUpOnce(v) {
+        root.topUpOnce = !!v;
+        RuntimeState.set("battery_top_up_once", root.topUpOnce ? true : null, true);
+    }
+
+    function _syncTopUpFromRuntime() {
+        if (!RuntimeState.isLoaded) return;
+        const saved = !!RuntimeState.get("battery_top_up_once", false);
+        if (saved && root.healthModeEnabled) {
+            // Hardware limit is already back on; clear stale top-up flag
+            root._persistTopUpOnce(false);
+        } else {
+            root.topUpOnce = saved;
+        }
+    }
 
     function setHealthMode(enabled) {
         if (!healthModeSupported || limitBusy) return;
         const target = !!enabled;
-        if (!target) root.topUpOnce = false;
+        root._prevTopUpOnce = root.topUpOnce;
+        // Mutually exclusive: enabling or disabling 80% limit always clears one-shot top-up
+        if (root.topUpOnce) root._persistTopUpOnce(false);
+        root._pendingRestoreAfterUnlock = false;
         root.limitBusy = true;
         root._pendingLimitAction = target ? "on" : "off";
         limitProc.command = ["/bin/bash", Quickshell.shellPath("scripts/battery_limit.sh"), target ? "on" : "off"];
@@ -186,16 +213,19 @@ Singleton {
     function setTopUpOnce(enabled) {
         if (!healthModeSupported || limitBusy) return;
         const target = !!enabled;
+        root._prevTopUpOnce = root.topUpOnce;
+        root._pendingRestoreAfterUnlock = false;
         if (target) {
-            // Temporarily lift the 80% hardware limit until battery hits 100%
-            root.topUpOnce = true;
+            // Mutually exclusive: disable 80% hardware limit and enable one-shot 100% top-up
+            root._persistTopUpOnce(true);
+            root.healthModeEnabled = false;
             root.limitBusy = true;
             root._pendingLimitAction = "topup-on";
             limitProc.command = ["/bin/bash", Quickshell.shellPath("scripts/battery_limit.sh"), "off"];
             limitProc.running = true;
         } else {
             // Cancel one-shot top-up and restore the 80% hardware limit
-            root.topUpOnce = false;
+            root._persistTopUpOnce(false);
             root.limitBusy = true;
             root._pendingLimitAction = "topup-off";
             limitProc.command = ["/bin/bash", Quickshell.shellPath("scripts/battery_limit.sh"), "on"];
@@ -205,7 +235,14 @@ Singleton {
 
     function completeTopUpOnce() {
         if (!root.topUpOnce) return;
-        root.topUpOnce = false;
+        if (ShellState.screenLocked && !root.healthModeWritable) {
+            // Avoid spawning an unreachable pkexec prompt behind LockScreen; defer until unlock
+            root._pendingRestoreAfterUnlock = true;
+            return;
+        }
+        root._pendingRestoreAfterUnlock = false;
+        root._prevTopUpOnce = true;
+        root._persistTopUpOnce(false);
         if (root.healthModeSupported && !root.limitBusy) {
             root.limitBusy = true;
             root._pendingLimitAction = "topup-done";
@@ -235,6 +272,9 @@ Singleton {
                         root.healthModeEnabled = !!data.limit.enabled;
                         root.healthModeWritable = !!data.limit.writable;
                         if (data.limit.limit > 0) root.chargeLimitPercent = data.limit.limit;
+                        if (root.healthModeEnabled && root.topUpOnce) {
+                            root._persistTopUpOnce(false);
+                        }
                     }
                     if (Array.isArray(data.history)) root.historyBars = data.history;
                     root.screenOnSeconds = data.screenOnSeconds || 0;
@@ -261,7 +301,7 @@ Singleton {
             const act = root._pendingLimitAction;
             root._pendingLimitAction = "";
             if (exitCode !== 0) {
-                if (act === "topup-on") root.topUpOnce = false;
+                root._persistTopUpOnce(root._prevTopUpOnce);
                 Notify.status("Battery charge limit change cancelled");
             } else {
                 if (act === "on") Notify.status("Battery charge limit set to 80%");
@@ -291,6 +331,13 @@ Singleton {
     Process {
         id: setProfileProc
         onExited: {
+            if (root._queuedPowerProfile.length > 0) {
+                const next = root._queuedPowerProfile;
+                root._queuedPowerProfile = "";
+                setProfileProc.command = ["powerprofilesctl", "set", next];
+                setProfileProc.running = true;
+                return;
+            }
             root.refreshPowerProfile();
             if (!Config.nativeOsdEnabled) {
                 Notify.status("Power profile: " + root.powerProfileLabel);
@@ -298,14 +345,29 @@ Singleton {
         }
     }
 
+    Connections {
+        target: RuntimeState
+        function onIsLoadedChanged() { root._syncTopUpFromRuntime(); }
+    }
+
+    Connections {
+        target: ShellState
+        function onScreenLockedChanged() {
+            if (!ShellState.screenLocked && root._pendingRestoreAfterUnlock && root.topUpOnce) {
+                root.completeTopUpOnce();
+            }
+        }
+    }
+
     Timer {
         interval: 120000
         repeat: true
-        running: root.hasBattery
+        running: root.hasBattery && !ShellState.screenLocked
         onTriggered: root.refreshDetails()
     }
 
     Component.onCompleted: {
+        root._syncTopUpFromRuntime();
         root.refreshPowerProfile();
         if (root.hasBattery) root.refreshDetails();
     }

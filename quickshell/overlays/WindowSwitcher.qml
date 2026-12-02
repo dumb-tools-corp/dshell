@@ -22,13 +22,27 @@ Scope {
     property string filterQuery: ""
     property int pendingStep: 0
     property bool pendingOpen: false
+    property bool pendingCommit: false
+
+    function monitorNameForId(monId) {
+        if (monId === undefined || monId === null) return "";
+        const idNum = Number(monId);
+        if (Hyprland.monitors && Hyprland.monitors.values) {
+            const vals = Hyprland.monitors.values;
+            for (let i = 0; i < vals.length; i++) {
+                if (vals[i] && Number(vals[i].id) === idNum) return String(vals[i].name || "");
+            }
+        }
+        return idNum >= 0 ? ("M" + idNum) : "";
+    }
 
     readonly property var romanNumerals: ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 
     function romanWs(wsId, wsName) {
+        const s = String(wsName || "").trim();
+        if (s === "special:minimized") return "MIN";
         const id = Number(wsId) || 0;
         if (id >= 1 && id <= 10) return romanNumerals[id];
-        const s = String(wsName || "").trim();
         if (s.indexOf("special:") === 0) return "S";
         return s.length > 0 ? s : (id > 0 ? String(id) : "");
     }
@@ -154,10 +168,12 @@ Scope {
                     if (Array.isArray(arr)) {
                         for (let i = 0; i < arr.length; i++) {
                             const c = arr[i];
-                            if (!c || !c.mapped || c.hidden) continue;
+                            if (!c || !c.mapped) continue;
                             if (!c.address || c.address === "0x0") continue;
                             const wsId = c.workspace ? Number(c.workspace.id) : 0;
                             const wsName = c.workspace ? String(c.workspace.name || c.workspace.id || "") : "";
+                            const isMinimized = (wsName === "special:minimized");
+                            if (c.hidden && !isMinimized) continue;
                             out.push({
                                 address: String(c.address),
                                 title: String(c.title || c.initialTitle || c.class || "Window"),
@@ -165,6 +181,8 @@ Scope {
                                 initialClass: String(c.initialClass || ""),
                                 wsId: wsId,
                                 wsName: wsName,
+                                monitorName: root.monitorNameForId(c.monitor),
+                                minimized: isMinimized,
                                 focusHistoryID: (c.focusHistoryID !== undefined && c.focusHistoryID !== null) ? Number(c.focusHistoryID) : 999,
                                 floating: !!c.floating,
                                 icon: root.iconFor(c.class, c.initialClass)
@@ -177,14 +195,21 @@ Scope {
 
                     if (root.pendingOpen) {
                         const step = root.pendingStep;
+                        const commitNow = root.pendingCommit;
                         root.pendingOpen = false;
                         root.pendingStep = 0;
+                        root.pendingCommit = false;
                         if (out.length === 0) {
                             Notify.status("No open windows");
                             root.open = false;
+                            if (root.windowLoaded) teardownTimer.restart();
                         } else {
                             root.selectedIndex = ((step % out.length) + out.length) % out.length;
-                            root.open = true;
+                            if (commitNow) {
+                                root.activateIndex(root.selectedIndex);
+                            } else {
+                                root.open = true;
+                            }
                         }
                     } else if (root.open) {
                         if (out.length === 0) {
@@ -195,6 +220,7 @@ Scope {
                     }
                 } catch (e) {
                     root.pendingOpen = false;
+                    root.pendingCommit = false;
                 }
             }
         }
@@ -210,30 +236,27 @@ Scope {
     Connections {
         target: Hyprland
         function onRawEvent(event) {
+            if (!root.open) return;
             const name = event ? String(event.name || "") : "";
             if (name === "openwindow" || name === "closewindow" || name === "activewindow"
-                    || name === "activewindowv2" || name === "movewindow"
-                    || name === "windowtitle" || name === "workspace") {
-                if (!root.open) eventDebounce.restart();
+                    || name === "activewindowv2" || name === "movewindow" || name === "movewindowv2"
+                    || name === "windowtitle" || name === "workspace" || name === "activespecial") {
+                eventDebounce.restart();
             }
         }
     }
-
-    Component.onCompleted: refreshClients()
 
     function openWithStep(step, isCycle) {
         root.cycleMode = !!isCycle;
         if (!root.open) {
             root.filterQuery = "";
-            if (root.windows.length > 0) {
-                const n = root.windows.length;
-                root.selectedIndex = ((step % n) + n) % n;
-                root.open = true;
-                // Also sync fresh list in background (if still same windows, keeps selection)
-                root.pendingOpen = false;
-                root.refreshClients();
+            teardownTimer.stop();
+            root.windowLoaded = true;
+            if (root.pendingOpen) {
+                root.pendingStep += step;
             } else {
                 root.pendingOpen = true;
+                root.pendingCommit = false;
                 root.pendingStep = step;
                 root.refreshClients();
             }
@@ -256,8 +279,15 @@ Scope {
         root.open = false;
         root.cycleMode = false;
         if (win && win.address) {
-            const addr = String(win.address).replace(/'/g, "");
-            Hyprland.dispatch("hl.dsp.focus({ window = 'address:" + addr + "' })");
+            const addr = String(win.address).replace(/[^0-9a-fxA-FX]/g, "");
+            if (win.minimized) {
+                Quickshell.execDetached([
+                    "hyprctl", "eval",
+                    "if hypr_floating_layout and hypr_floating_layout.restore_minimized then hypr_floating_layout.restore_minimized('" + addr + "') end"
+                ]);
+            } else {
+                Hyprland.dispatch("hl.dsp.focus({ window = 'address:" + addr + "' })");
+            }
         }
     }
 
@@ -268,7 +298,8 @@ Scope {
     function closeByAddress(address) {
         if (!address) return;
         const key = root.normAddr(address);
-        const addr = String(address).replace(/'/g, "");
+        const addr = String(address).replace(/[^0-9a-fxA-FX]/g, "");
+        if (!addr) return;
         Hyprland.dispatch("hl.dsp.window.close({ window = 'address:" + addr + "' })");
         const next = [];
         for (let i = 0; i < root.windows.length; i++) {
@@ -320,7 +351,7 @@ Scope {
 
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "quickshell-switcher"
-            WlrLayershell.keyboardFocus: root.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+            WlrLayershell.keyboardFocus: (root.open || root.pendingOpen) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
             mask: Region {
                 item: root.open ? keyArea : null
@@ -329,8 +360,8 @@ Scope {
             FocusScope {
                 id: keyArea
                 anchors.fill: parent
-                focus: root.open
-                Component.onCompleted: if (root.open) Qt.callLater(() => forceActiveFocus())
+                focus: root.open || root.pendingOpen
+                Component.onCompleted: if (root.open || root.pendingOpen) Qt.callLater(() => forceActiveFocus())
 
                 Connections {
                     target: root
@@ -391,8 +422,12 @@ Scope {
 
                 Keys.onReleased: (ev) => {
                     if (root.cycleMode && (ev.key === Qt.Key_Super_L || ev.key === Qt.Key_Super_R
-                            || ev.key === Qt.Key_Meta || ev.key === Qt.Key_Alt)) {
-                        root.activateSelected();
+                            || ev.key === Qt.Key_Meta || ev.key === Qt.Key_Alt || ev.key === Qt.Key_AltGr)) {
+                        if (root.pendingOpen) {
+                            root.pendingCommit = true;
+                        } else if (root.open) {
+                            root.activateSelected();
+                        }
                         ev.accepted = true;
                     }
                 }
@@ -625,17 +660,39 @@ Scope {
                                         }
 
                                         Rectangle {
+                                            readonly property string monBadge: String(tile.modelData.monitorName || "")
+                                            visible: Quickshell.screens.length > 1 && monBadge.length > 0
+                                            Layout.preferredWidth: Math.max(18, monLbl.implicitWidth + 8)
+                                            Layout.preferredHeight: 14
+                                            radius: Config.cornerRadius
+                                            color: Theme.alpha(Theme.surface_variant, 0.95)
+                                            border.width: 1
+                                            border.color: Theme.alpha(Theme.outline_variant, 0.7)
+                                            Text {
+                                                id: monLbl
+                                                anchors.centerIn: parent
+                                                text: parent.monBadge
+                                                color: Theme.on_surface_variant
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 8
+                                                font.bold: true
+                                            }
+                                        }
+
+                                        Rectangle {
                                             readonly property string wsBadge: root.romanWs(tile.modelData.wsId, tile.modelData.wsName)
                                             visible: wsBadge.length > 0
                                             Layout.preferredWidth: Math.max(16, wsLbl.implicitWidth + 8)
                                             Layout.preferredHeight: 14
                                             radius: Config.cornerRadius
-                                            color: tile.sel ? Theme.primary : Theme.alpha(Theme.surface_variant, 0.95)
+                                            color: tile.modelData.minimized
+                                                ? Theme.warning
+                                                : (tile.sel ? Theme.primary : Theme.alpha(Theme.surface_variant, 0.95))
                                             Text {
                                                 id: wsLbl
                                                 anchors.centerIn: parent
                                                 text: parent.wsBadge
-                                                color: tile.sel ? Theme.on_primary : Theme.on_surface_variant
+                                                color: (tile.modelData.minimized || tile.sel) ? Theme.on_primary : Theme.on_surface_variant
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: 8
                                                 font.bold: true
@@ -707,7 +764,7 @@ Scope {
                                 horizontalAlignment: Text.AlignHCenter
                                 elide: Text.ElideRight
                                 text: parent.curWin
-                                      ? (parent.curWin.title + "  ·  WS " + root.romanWs(parent.curWin.wsId, parent.curWin.wsName))
+                                      ? (parent.curWin.title + "  ·  " + (parent.curWin.minimized ? "Minimized (restore here)" : ("WS " + root.romanWs(parent.curWin.wsId, parent.curWin.wsName))))
                                       : (root.filterQuery.length > 0 ? "Esc to clear filter" : "")
                                 color: Theme.foreground
                                 font.family: Theme.fontFamily

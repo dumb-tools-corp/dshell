@@ -158,11 +158,20 @@ ColumnLayout {
                     border.color: dev && dev.connected ? Theme.alpha(Theme.primary, 0.4) : Theme.outline_variant
                     border.width: 1
 
+                    MouseArea {
+                        id: devMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        acceptedButtons: Qt.NoButton
+                        z: 0
+                    }
+
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10
                         anchors.rightMargin: 8
                         spacing: 8
+                        z: 1
 
                         Text {
                             Layout.preferredWidth: 20
@@ -282,13 +291,6 @@ ColumnLayout {
                             }
                         }
                     }
-
-                    MouseArea {
-                        id: devMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        acceptedButtons: Qt.NoButton
-                    }
                 }
             }
         }
@@ -321,11 +323,20 @@ ColumnLayout {
                     border.width: 1
                     border.color: Theme.outline_variant
 
+                    MouseArea {
+                        id: nearMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        acceptedButtons: Qt.NoButton
+                        z: 0
+                    }
+
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10
                         anchors.rightMargin: 8
                         spacing: 8
+                        z: 1
 
                         Text {
                             Layout.preferredWidth: 20
@@ -370,8 +381,6 @@ ColumnLayout {
                             }
                         }
                     }
-
-                    MouseArea { id: nearMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
                 }
             }
         }

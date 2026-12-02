@@ -16,6 +16,8 @@ WidgetFrame {
     property var food: ({ x: 8, y: 6 })
     property int dirX: 1
     property int dirY: 0
+    property int lastDirX: 1
+    property int lastDirY: 0
     property bool playing: false
     property bool gameOver: false
     property int score: 0
@@ -26,29 +28,36 @@ WidgetFrame {
 
     function resetGame() {
         snake = [{ x: 5, y: 6 }, { x: 4, y: 6 }, { x: 3, y: 6 }];
-        dirX = 1; dirY = 0;
+        dirX = 1; dirY = 0; lastDirX = 1; lastDirY = 0;
         score = 0; gameOver = false; playing = true;
         spawnFood();
         board.requestPaint();
     }
 
     function spawnFood() {
-        for (let tries = 0; tries < 50; tries++) {
-            const fx = Math.floor(Math.random() * gridN);
-            const fy = Math.floor(Math.random() * gridN);
-            let hit = false;
-            for (let i = 0; i < snake.length; i++) if (snake[i].x === fx && snake[i].y === fy) hit = true;
-            if (!hit) { food = { x: fx, y: fy }; return; }
+        const free = [];
+        for (let y = 0; y < gridN; y++) {
+            for (let x = 0; x < gridN; x++) {
+                let hit = false;
+                for (let i = 0; i < snake.length; i++) {
+                    if (snake[i].x === x && snake[i].y === y) { hit = true; break; }
+                }
+                if (!hit) free.push({ x: x, y: y });
+            }
         }
+        if (free.length === 0) { playing = false; gameOver = true; return; }
+        food = free[Math.floor(Math.random() * free.length)];
     }
 
     function setDir(dx, dy) {
-        if (dx === -dirX && dy === -dirY) return;
+        if (dx === -lastDirX && dy === -lastDirY) return;
         dirX = dx; dirY = dy;
         if (!playing && !gameOver) playing = true;
     }
 
     function tick() {
+        lastDirX = dirX;
+        lastDirY = dirY;
         const head = { x: (snake[0].x + dirX + gridN) % gridN, y: (snake[0].y + dirY + gridN) % gridN };
         for (let i = 0; i < snake.length; i++) {
             if (snake[i].x === head.x && snake[i].y === head.y) {
@@ -59,15 +68,16 @@ WidgetFrame {
         if (head.x === food.x && head.y === food.y) {
             score++;
             if (score > best) { best = score; Config.setWidgetData("snake_best", best); }
+            snake = next;
             spawnFood();
         } else {
             next.pop();
+            snake = next;
         }
-        snake = next;
         board.requestPaint();
     }
 
-    Timer { interval: 185; running: root.visible && root.playing; repeat: true; onTriggered: root.tick() }
+    Timer { interval: 185; running: root.visible && root.isStackTop && root.playing; repeat: true; onTriggered: root.tick() }
 
     headerActions: [
         Text {
@@ -136,6 +146,21 @@ WidgetFrame {
                         }
                     }
                     Component.onCompleted: requestPaint()
+                }
+
+                Rectangle {
+                    visible: root.gameOver
+                    anchors.centerIn: parent
+                    width: goCol.implicitWidth + 24
+                    height: goCol.implicitHeight + 16
+                    radius: Config.cornerRadius
+                    color: Theme.alpha(Theme.surface, 0.92)
+                    border.width: 1; border.color: Theme.error
+                    Column {
+                        id: goCol; anchors.centerIn: parent; spacing: 2
+                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: "GAME OVER"; color: Theme.error; font.family: Theme.fontFamily; font.pixelSize: 12; font.bold: true }
+                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Score " + root.score + " · Click to retry"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 9 }
+                    }
                 }
 
                 MouseArea {

@@ -87,15 +87,25 @@ RowLayout {
             verticalAlignment: TextInput.AlignVCenter
             clip: true
             selectByMouse: true
-            text: root.value
+            activeFocusOnTab: true
             color: Theme.foreground
             selectionColor: Theme.primary
             selectedTextColor: Theme.on_primary
             font.family: Theme.fontFamily
             font.pixelSize: 11
+            Component.onCompleted: text = root.value
             onEditingFinished: {
                 const trimmed = text.trim();
                 if (trimmed.length > 0 && trimmed !== root.value) root.committed(trimmed);
+            }
+
+            Connections {
+                target: root
+                function onValueChanged() {
+                    if (!fieldIn.activeFocus && fieldIn.text !== root.value) {
+                        fieldIn.text = root.value;
+                    }
+                }
             }
 
             Text {

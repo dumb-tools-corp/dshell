@@ -23,14 +23,14 @@ WidgetFrame {
                 const out = [];
                 for (let i = 0; i < lines.length; i++) {
                     const p = lines[i].split("|");
-                    if (p[0]) out.push({ name: p[0], wins: p[1] || "1", attached: p[2] === "1" });
+                    if (p[0]) out.push({ name: p[0], wins: p[1] || "1", attached: (parseInt(p[2]) || 0) > 0 });
                 }
                 root.sessions = out;
             }
         }
     }
 
-    Timer { interval: 6000; running: root.visible; repeat: true; onTriggered: if (!tmProc.running) tmProc.running = true }
+    Timer { interval: 6000; running: root.visible && root.isStackTop; repeat: true; onTriggered: if (!tmProc.running) tmProc.running = true }
     Component.onCompleted: tmProc.running = true
 
     ColumnLayout {

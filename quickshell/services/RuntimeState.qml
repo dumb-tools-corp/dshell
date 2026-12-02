@@ -15,6 +15,7 @@ Singleton {
     property bool isLoaded: false
     property var data: ({})
     property bool _dirty: false
+    property bool _dirEnsured: false
 
     function get(key, fallback) {
         if (root.data && typeof root.data === "object" && root.data.hasOwnProperty(key)) {
@@ -70,7 +71,10 @@ Singleton {
         if (!root.isLoaded) return;
         saveTimer.stop();
         root._dirty = false;
-        Quickshell.execDetached(["mkdir", "-p", root.stateDir]);
+        if (!root._dirEnsured) {
+            root._dirEnsured = true;
+            Quickshell.execDetached(["mkdir", "-p", root.stateDir]);
+        }
         stateFile.setText(JSON.stringify(root.data || ({}), null, 2));
     }
 
@@ -94,6 +98,7 @@ Singleton {
             } catch (e) {
                 root.data = ({});
             }
+            root._dirEnsured = true;
             root.isLoaded = true;
         }
         onLoadFailed: {

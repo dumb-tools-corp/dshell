@@ -121,9 +121,35 @@ ColumnLayout {
         dsProc.running = true;
     }
 
-    function setDsearchKey(dottedKey, val) {
-        dsSetProc.command = ["python3", root.scriptPath, "set", String(dottedKey), String(val)];
+    property var _dsSetQueue: []
+
+    function _flushDsearchQueue() {
+        if (dsSetProc.running || root._dsSetQueue.length === 0) return;
+        const q = root._dsSetQueue.slice();
+        const next = q.shift();
+        root._dsSetQueue = q;
+        dsSetProc.command = ["python3", root.scriptPath, "set", next.key, next.val];
         dsSetProc.running = true;
+    }
+
+    function setDsearchKey(dottedKey, val) {
+        const k = String(dottedKey);
+        const v = String(val);
+        // Optimistic local state update so rapid consecutive toggles reflect immediately.
+        if (k === "search.include_hidden") root.dsIncludeHidden = !!val;
+        else if (k === "indexing.embeddings_enabled") root.dsEmbeddings = !!val;
+        else if (k === "indexing.images.ocr") root.dsImagesOcr = !!val;
+        else if (k === "indexing.images.captions") root.dsImagesCaptions = !!val;
+        else if (k === "indexing.pdf.enabled") root.dsPdfEnabled = !!val;
+        else if (k === "resources.pause_on_battery") root.dsPauseBattery = !!val;
+        else if (k === "search.default_limit") root.dsDefaultLimit = Number(val) || root.dsDefaultLimit;
+        else if (k === "search.scan_max_depth") root.dsScanDepth = Number(val) || root.dsScanDepth;
+
+        // Coalesce duplicate pending keys so the latest user value always wins.
+        const q = root._dsSetQueue.filter(item => item.key !== k);
+        q.push({ key: k, val: v });
+        root._dsSetQueue = q;
+        root._flushDsearchQueue();
     }
 
     onActiveChanged: if (active) refreshDsearch()
@@ -136,7 +162,12 @@ ColumnLayout {
 
     Process {
         id: dsSetProc
-        stdout: StdioCollector { onStreamFinished: root.applyDsearchPayload(text) }
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (root._dsSetQueue.length === 0) root.applyDsearchPayload(text);
+            }
+        }
+        onExited: root._flushDsearchQueue()
     }
 
     // ---- LAUNCHER QUICK ACTIONS (Apps & Directories live in General Settings) ----

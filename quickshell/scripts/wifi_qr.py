@@ -14,16 +14,28 @@ import subprocess
 import sys
 import urllib.parse
 
-# ---- Minimal ISO 18004 QR Code Encoder (Byte Mode, ECC Level L, Versions 1..6) ----
+# ---- Minimal ISO 18004 QR Code Encoder (Byte Mode, ECC Level L, Versions 1..9) ----
 # (version, total_codewords, data_codewords, ec_codewords_per_block, blocks, align_coords)
 QR_VERSIONS = [
-    (1, 26,  19, 7,  1, []),
-    (2, 44,  34, 10, 1, [6, 18]),
-    (3, 70,  55, 15, 1, [6, 22]),
-    (4, 100, 80, 20, 1, [6, 26]),
+    (1, 26,  19,  7,  1, []),
+    (2, 44,  34,  10, 1, [6, 18]),
+    (3, 70,  55,  15, 1, [6, 22]),
+    (4, 100, 80,  20, 1, [6, 26]),
     (5, 134, 108, 26, 1, [6, 30]),
     (6, 172, 136, 18, 2, [6, 34]),
+    (7, 196, 156, 20, 2, [6, 22, 38]),
+    (8, 242, 194, 24, 2, [6, 24, 42]),
+    (9, 292, 232, 30, 2, [6, 26, 46]),
 ]
+
+
+def version_info_bits(ver: int) -> int:
+    """Compute 18-bit BCH(18, 6) version information string for QR versions >= 7."""
+    rem = ver << 12
+    for bit in range(17, 11, -1):
+        if rem & (1 << bit):
+            rem ^= 0x1F25 << (bit - 12)
+    return (ver << 12) | rem
 
 GF_EXP = [0] * 512
 GF_LOG = [0] * 256
@@ -76,8 +88,7 @@ def encode_qr_matrix(payload: str):
             spec = s
             break
     if spec is None:
-        raw = raw[:132]
-        spec = QR_VERSIONS[-1]
+        raise ValueError(f"Wi-Fi QR payload too long ({len(raw)} bytes; max {QR_VERSIONS[-1][2] - 2} bytes)")
 
     ver, _total_cw, data_cw, ec_cw, blocks, align = spec
     size = 17 + 4 * ver
@@ -173,6 +184,16 @@ def encode_qr_matrix(payload: str):
         set_func(size - 1 - i, 8, False)
     set_func(size - 8, 8, True)
 
+    # Version information blocks for QR Versions >= 7
+    if ver >= 7:
+        vbits = version_info_bits(ver)
+        for i in range(18):
+            bit = (vbits >> i) & 1
+            r = i // 3
+            c_off = size - 11 + (i % 3)
+            set_func(r, c_off, bool(bit))
+            set_func(c_off, r, bool(bit))
+
     # Place data bits in zigzag
     data_bits = []
     for cw in final_cw:
@@ -221,7 +242,7 @@ def encode_qr_matrix(payload: str):
 
 def matrix_to_svg_uri(mat) -> str:
     n = len(mat)
-    q = 2  # quiet zone modules
+    q = 4  # ISO/IEC 18004 compliant 4-module quiet zone
     dim = n + 2 * q
     rects = []
     for r, row in enumerate(mat):
@@ -246,6 +267,28 @@ def escape_wifi(s: str) -> str:
     return re.sub(r'([\\;,:"])', r'\\\1', s)
 
 
+def split_nmcli_terse(line: str) -> list[str]:
+    """Split an `nmcli -t` line on unescaped colons and unescape `\\:` / `\\\\`."""
+    parts: list[str] = []
+    buf: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "\\" and i + 1 < n:
+            buf.append(line[i + 1])
+            i += 2
+        elif ch == ":":
+            parts.append("".join(buf))
+            buf = []
+            i += 1
+        else:
+            buf.append(ch)
+            i += 1
+    parts.append("".join(buf))
+    return parts
+
+
 def query_nmcli(conn_name: str):
     target = conn_name.strip()
     if not target:
@@ -255,7 +298,7 @@ def query_nmcli(conn_name: str):
                 stderr=subprocess.DEVNULL, text=True,
             )
             for line in raw.splitlines():
-                parts = line.split(":")
+                parts = split_nmcli_terse(line)
                 if len(parts) >= 3 and parts[1] == "802-11-wireless" and parts[2] == "yes":
                     target = parts[0]
                     break
@@ -267,7 +310,7 @@ def query_nmcli(conn_name: str):
         try:
             raw = subprocess.check_output(
                 ["nmcli", "-s", "-g", "802-11-wireless.ssid,802-11-wireless-security.key-mgmt,802-11-wireless-security.psk",
-                 "connection", "show", target],
+                 "connection", "show", "--", target],
                 stderr=subprocess.DEVNULL, text=True,
             )
             lines = raw.splitlines()
@@ -309,7 +352,11 @@ def main():
         return
     ssid, sec, psk = creds
     payload = f"WIFI:T:{sec};S:{escape_wifi(ssid)};P:{escape_wifi(psk)};;"
-    mat = encode_qr_matrix(payload)
+    try:
+        mat = encode_qr_matrix(payload)
+    except ValueError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return
     print(json.dumps({
         "ok": True,
         "ssid": ssid,

@@ -22,7 +22,7 @@ WidgetFrame {
 
     Timer {
         interval: root.showSeconds ? 1000 : 15000
-        running: root.visible
+        running: root.visible && !ShellState.screenLocked
         repeat: true
         onTriggered: { root.now = new Date(); clockCanvas.requestPaint(); }
     }

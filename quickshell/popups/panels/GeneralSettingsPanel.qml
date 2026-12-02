@@ -11,21 +11,6 @@ ColumnLayout {
     property bool showBack: true
     signal backClicked()
 
-    readonly property var barWidgets: [
-        { label: "Workspaces",    key: "showWorkspaces" },
-        { label: "Layout Mode",   key: "showLayout" },
-        { label: "Media",         key: "showMpris" },
-        { label: "Activity Pill",    key: "showActivityPill" },
-        { label: "System Telemetry", key: "showSystemTelemetry" },
-        { label: "Clock",            key: "showClock" },
-        { label: "System Tray",   key: "showTray" },
-        { label: "Caffeine",      key: "showCaffeine" },
-        { label: "Wi-Fi",         key: "showNetwork" },
-        { label: "Bluetooth",     key: "showBluetooth" },
-        { label: "Notifications", key: "showNotificationsBell" },
-        { label: "Battery",       key: "showBattery" }
-    ]
-
     spacing: 12
 
     PanelHeader {
@@ -86,33 +71,6 @@ ColumnLayout {
 
         RowLayout {
             Layout.fillWidth: true
-            Text { Layout.fillWidth: true; text: "Bottom bar position"; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; color: Theme.foreground }
-            ToggleSwitch {
-                checked: Config.barPosition === "bottom"
-                onToggled: Config.set("barPosition", Config.barPosition === "bottom" ? "top" : "bottom")
-            }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            Text { Layout.fillWidth: true; text: "Desktop widgets"; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; color: Theme.foreground }
-            ToggleSwitch {
-                checked: Config.desktopWidgetsEnabled
-                onToggled: Config.set("desktopWidgetsEnabled", !Config.desktopWidgetsEnabled)
-            }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            Text { Layout.fillWidth: true; text: "Clock weekday format"; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; color: Theme.foreground }
-            ToggleSwitch {
-                checked: Config.clockFormat === "weekday"
-                onToggled: Config.set("clockFormat", Config.clockFormat === "weekday" ? "time" : "weekday")
-            }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
             Text { Layout.fillWidth: true; text: "Collapsible system tray"; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; color: Theme.foreground }
             ToggleSwitch {
                 checked: Config.trayCollapsible
@@ -123,33 +81,9 @@ ColumnLayout {
 
     Divider {}
 
-    ColumnLayout {
+    BarLayoutEditor {
         Layout.fillWidth: true
-        spacing: 8
-
-        SectionLabel { title: "BAR WIDGETS" }
-
-        Repeater {
-            model: root.barWidgets
-            delegate: RowLayout {
-                id: bwRow
-                required property var modelData
-                Layout.fillWidth: true
-
-                Text {
-                    Layout.fillWidth: true
-                    text: bwRow.modelData.label
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSizeSmall
-                    color: Theme.foreground
-                }
-
-                ToggleSwitch {
-                    checked: !!Config[bwRow.modelData.key]
-                    onToggled: Config.set(bwRow.modelData.key, !Config[bwRow.modelData.key])
-                }
-            }
-        }
+        showHeader: true
     }
 
     ColumnLayout {

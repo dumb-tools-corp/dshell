@@ -12,6 +12,8 @@ Singleton {
     property bool recording: false
     property int recordingSeconds: 0
     property string recordingPath: ""
+    property bool recordCountdownActive: false
+    property int recordCountdownRemaining: 0
 
     // ---- Scroll capture state (driven by CaptureStudio) ----
     property bool scrollCapturing: false
@@ -46,6 +48,7 @@ Singleton {
 
     // ---- Signals for bar pill click actions ----
     signal stopRecordingRequested()
+    signal cancelRecordCountdownRequested()
     signal finishScrollRequested()
     signal cancelScrollRequested()
     signal toggleTimerRequested()
@@ -54,20 +57,55 @@ Singleton {
 
     // ---- Live Privacy: active microphone recording streams via PipeWire ----
     readonly property var allPwNodes: (Pipewire.nodes && Pipewire.nodes.values) ? Pipewire.nodes.values : []
-    readonly property var micStreams: {
+    readonly property var allPwLinkGroups: (Pipewire.linkGroups && Pipewire.linkGroups.values) ? Pipewire.linkGroups.values : []
+    readonly property var audioInputStreamNodes: {
         const out = [];
         for (let i = 0; i < allPwNodes.length; i++) {
             const n = allPwNodes[i];
-            if (!n || !n.isStream || n.isSink) continue;
-            // Recording streams are PipeWire streams that are not sinks (Stream/Input/Audio)
+            if (n && n.audio && n.isStream && !n.isSink && n.type === PwNodeType.AudioInStream) {
+                out.push(n);
+            }
+        }
+        return out;
+    }
+
+    // Bind audio input stream nodes so n.properties (media.class, stream.capture.sink,
+    // application.name) are populated rather than empty.
+    PwObjectTracker {
+        objects: root.audioInputStreamNodes
+    }
+
+    readonly property var micStreams: {
+        const out = [];
+        const lgs = allPwLinkGroups;
+        for (let i = 0; i < audioInputStreamNodes.length; i++) {
+            const n = audioInputStreamNodes[i];
+            if (!n || !n.ready) continue;
             const props = n.properties || ({});
             const mediaClass = String(props["media.class"] || "");
-            if (mediaClass.indexOf("Stream/Input/Audio") === 0 || (n.audio && !n.isSink)) {
-                // Ignore PipeWire's own loopback / monitor probes
-                const appName = String(props["application.name"] || n.name || "");
-                if (appName.toLowerCase().indexOf("quickshell") !== -1) continue;
-                out.push(appName || "Microphone");
+            if (mediaClass.length > 0 && mediaClass.indexOf("Stream/Input/Audio") !== 0) continue;
+
+            // Ignore sink monitor / desktop-audio capture streams (e.g. wf-recorder system audio, cava, pavucontrol)
+            if (String(props["stream.capture.sink"] || "").toLowerCase() === "true") continue;
+
+            // If PipeWire links are present, ignore streams only capturing from sinks or playback streams
+            let linkedToSource = false;
+            let linkedToSinkOnly = false;
+            for (let j = 0; j < lgs.length; j++) {
+                const lg = lgs[j];
+                if (!lg || !lg.target || lg.target.id !== n.id || !lg.source) continue;
+                if (lg.source.isSink) {
+                    linkedToSinkOnly = true;
+                } else {
+                    linkedToSource = true;
+                }
             }
+            if (linkedToSinkOnly && !linkedToSource) continue;
+
+            const appName = String(props["application.name"] || n.nickname || n.description || n.name || "");
+            if (appName.toLowerCase().indexOf("quickshell") !== -1) continue;
+            const label = appName || "Microphone";
+            if (out.indexOf(label) === -1) out.push(label);
         }
         return out;
     }
@@ -170,5 +208,5 @@ Singleton {
         return String(m).padStart(2, "0") + ":" + String(r).padStart(2, "0");
     }
 
-    readonly property bool hasActivity: recording || scrollCapturing || timerRunning || activeMode.length > 0 || micInUse
+    readonly property bool hasActivity: recording || recordCountdownActive || scrollCapturing || timerRunning || activeMode.length > 0 || micInUse
 }

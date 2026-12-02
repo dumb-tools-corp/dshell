@@ -38,6 +38,11 @@ WidgetFrame {
 
     readonly property bool showSparkline: expanded || isTall || isWide
     readonly property bool showDetails: expanded || height >= 250
+    onShowDetailsChanged: {
+        if (showDetails && root.visible && root.isStackTop && !ShellState.screenLocked && !statsProc.running) {
+            statsProc.running = true;
+        }
+    }
 
     function formatBytes(bytes) {
         const b = Number(bytes) || 0;
@@ -197,9 +202,8 @@ WidgetFrame {
         "grep -E '^(MemTotal|MemAvailable):' /proc/meminfo; printf '\\n===SEP===\\n'; " +
         "df -B1 / | tail -n 1; printf '\\n===SEP===\\n'; " +
         "cut -d' ' -f1-3 /proc/loadavg; cut -d' ' -f1 /proc/uptime; " +
-        cpuTempSnippet + "; " +
-        "printf '\\n===SEP===\\n'; " +
-        "ps -eo comm,%cpu,%mem --no-headers --sort=-%cpu | head -n 4"
+        cpuTempSnippet +
+        (root.showDetails ? "; printf '\\n===SEP===\\n'; ps -eo comm,%cpu,%mem --no-headers --sort=-%cpu | head -n 4" : "")
 
     Process {
         id: statsProc
@@ -211,7 +215,7 @@ WidgetFrame {
 
     Timer {
         interval: 2500
-        running: root.visible
+        running: root.visible && root.isStackTop && !ShellState.screenLocked
         repeat: true
         onTriggered: if (!statsProc.running) statsProc.running = true
     }

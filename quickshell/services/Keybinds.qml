@@ -179,7 +179,9 @@ Singleton {
             "    cmd = cmd_m.group(2) if cmd_m else ''\n" +
             "    if not cmd and rest.startswith('function()'):\n" +
             "      block = ' '.join(lines[idx:min(len(lines), idx+10)])\n" +
-            "      if 'scrolling' in block and 'master' in block: desc, cat = 'Toggle Master / Scrolling Layout', 'Windows'\n" +
+            "      if 'cycle_workspace_layout(1)' in block: desc, cat = 'Next Workspace Layout', 'Windows'\n" +
+            "      elif 'cycle_workspace_layout(-1)' in block: desc, cat = 'Previous Workspace Layout', 'Windows'\n" +
+            "      elif 'scrolling' in block and 'master' in block: desc, cat = 'Toggle Master / Scrolling Layout', 'Windows'\n" +
             "      elif 'colresize 1.0' in block and '0.5' in block: desc, cat = 'Toggle Full Width / Maximize', 'Windows'\n" +
             "      elif 'set_active_column_width(1.0)' in block: desc, cat = 'Expand Column / Maximize', 'Windows'\n" +
             "      elif 'set_active_column_width(0.5)' in block: desc, cat = 'Restore Column Width / Unmaximize', 'Windows'\n" +
@@ -226,6 +228,4 @@ Singleton {
             }
         }
     }
-
-    Component.onCompleted: root.refresh()
 }

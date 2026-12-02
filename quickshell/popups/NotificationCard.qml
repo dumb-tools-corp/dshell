@@ -29,9 +29,8 @@ Rectangle {
     signal activated()
     signal actionInvoked(string identifier)
 
-    // Same face as the swaync CSS (JetBrains Mono, 13px, summary weight 600).
-    readonly property string fontFamily: "JetBrainsMono Nerd Font"
-    readonly property int fontPx: 13
+    readonly property string fontFamily: Theme.fontFamily
+    readonly property int fontPx: Theme.fontSize
 
     readonly property string keyLower: String(key || "").toLowerCase()
     readonly property string summaryLower: String(summary || "").toLowerCase()
@@ -81,7 +80,7 @@ Rectangle {
                     ? petiteHeight
                     : (contentTop + rowHeight
                        + (hasValue ? barGap + barHeight : 0)
-                       + (hasActions ? 10 + 28 : 0)
+                       + (hasActions ? 10 + Math.max(28, actionsFlow.implicitHeight) : 0)
                        + pad + borderPx)
     height: implicitHeight
 
@@ -296,11 +295,13 @@ Rectangle {
         }
     }
 
-    // Action buttons (swaync: .action-button).
-    Row {
+    // Action buttons (swaync: .action-button). Flow wraps 3+ or long buttons cleanly.
+    Flow {
+        id: actionsFlow
         visible: !card.isPetiteOsd && card.hasActions
         x: card.accentPx + card.pad
         y: card.contentTop + card.rowHeight + (card.hasValue ? card.barGap + card.barHeight : 0) + 10
+        width: card.width - card.borderPx - card.pad - x
         spacing: 6
 
         Repeater {
@@ -309,7 +310,7 @@ Rectangle {
                 id: btn
                 required property var modelData
                 height: 28
-                width: btnText.implicitWidth + 20
+                width: Math.min(actionsFlow.width, btnText.implicitWidth + 20)
                 radius: Config.cornerRadius
                 color: Theme.alpha(Theme.primary, btnArea.containsMouse ? 0.3 : 0.15)
                 border.width: 1
@@ -318,6 +319,8 @@ Rectangle {
                 Text {
                     id: btnText
                     anchors.centerIn: parent
+                    width: Math.min(implicitWidth, parent.width - 12)
+                    elide: Text.ElideRight
                     text: btn.modelData.text
                     textFormat: Text.PlainText
                     font.family: card.fontFamily

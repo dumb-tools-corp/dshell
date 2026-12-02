@@ -61,7 +61,7 @@ WidgetFrame {
 
     Timer {
         interval: 3500
-        running: root.visible
+        running: root.visible && root.isStackTop
         repeat: true
         onTriggered: if (!sensorProc.running) sensorProc.running = true
     }

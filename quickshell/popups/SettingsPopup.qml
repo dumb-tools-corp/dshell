@@ -80,8 +80,13 @@ PopupBase {
         root.activeView = name;
         viewScroll.contentY = 0;
         viewTransitionAnim.restart();
-        if (name === "main" && root.open) {
-            Qt.callLater(() => { if (root.open && root.activeView === "main") tileNetwork.forceActiveFocus(); });
+        if (root.open) {
+            if (name === "main") {
+                Qt.callLater(() => { if (root.open && root.activeView === "main") tileNetwork.forceActiveFocus(); });
+            } else {
+                // Move focus off hidden main-view tiles so stray Return/Space cannot trigger them.
+                Qt.callLater(() => { if (root.open && root.activeView !== "main") viewStage.forceActiveFocus(); });
+            }
         }
     }
 
@@ -104,13 +109,16 @@ PopupBase {
         root.confirmPowerAction = "";
         confirmResetTimer.stop();
         root.dismiss();
-        if (action === "reboot") Quickshell.execDetached(["systemctl", "reboot"]);
+        if (action === "logout") Quickshell.execDetached(["hyprctl", "dispatch", "exit"]);
+        else if (action === "reboot") Quickshell.execDetached(["systemctl", "reboot"]);
         else if (action === "poweroff") Quickshell.execDetached(["systemctl", "poweroff"]);
     }
 
     function ejectDrive(d) {
-        const cmd = "udisksctl unmount -b '" + d.dev + "' && udisksctl power-off -b '" + d.parentDev + "'";
-        Quickshell.execDetached(["sh", "-c", cmd]);
+        if (!d || !d.dev) return;
+        const dev = String(d.dev);
+        const parentDev = String(d.parentDev || d.dev);
+        Quickshell.execDetached(["sh", "-c", "udisksctl unmount -b \"$1\" && udisksctl power-off -b \"$2\"", "_", dev, parentDev]);
         Notify.status("Ejecting " + d.label + "…");
         usbRescanDelay.restart();
     }
@@ -206,9 +214,9 @@ PopupBase {
         animProgress: root.animProgress
         slideOffset: 0
         minScale: 0.975
-        origin: Item.TopRight
+        origin: root.isBottomBar ? Item.BottomRight : Item.TopRight
         surfaceHeight: Math.min(650, Math.max(180, root.activeColHeight + (root.activeView === "battery" ? 32 : 28)))
-        animateHeight: root.open && root._animShown
+        animateHeight: root.open && root._animShown && !(root.activeView === "wifi" && wifiLoader.item && wifiLoader.item.qrAnimating)
         clip: true
 
         // Clear keyboard focus ring when using the mouse; reveal it on Tab / arrow keys.
@@ -252,17 +260,18 @@ PopupBase {
                     visible: root.activeView === "main"
                     spacing: 12
 
-                    // Header: Battery pill + Power action buttons
+                    // Header: Battery pill + All Settings button + Power action buttons
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 6
+                        spacing: 4
 
                         Rectangle {
                             id: batPill
                             readonly property bool focusRing: activeFocus && root.keyboardNavActive
                             activeFocusOnTab: true
                             Layout.fillWidth: true
-                            height: 30
+                            Layout.minimumWidth: 110
+                            height: 28
                             radius: Config.cornerRadius
                             color: (batPillMouse.containsMouse || focusRing) ? Theme.surface_variant : "transparent"
                             border.width: focusRing ? 2 : 1
@@ -274,9 +283,9 @@ PopupBase {
 
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                spacing: 6
+                                anchors.leftMargin: 7
+                                anchors.rightMargin: 7
+                                spacing: 5
 
                                 Text { text: Battery.icon; font.family: Theme.fontFamily; font.pixelSize: 13; color: Battery.color }
                                 Text { text: Battery.hasBattery ? (Battery.percentage + "%") : "AC"; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true; color: Theme.foreground }
@@ -293,10 +302,48 @@ PopupBase {
                             }
                         }
 
+                        // Quick "All Settings" launch button
+                        Rectangle {
+                            id: allSettingsBtn
+                            readonly property bool focusRing: activeFocus && root.keyboardNavActive
+                            activeFocusOnTab: true
+                            width: 28
+                            height: 28
+                            radius: Config.cornerRadius
+                            color: (allSetMouse.containsMouse || focusRing) ? Theme.surface_variant : "transparent"
+                            border.width: focusRing ? 2 : 1
+                            border.color: focusRing ? Theme.primary : Theme.outline_variant
+
+                            Keys.onReturnPressed: { root.dismiss(); Quickshell.execDetached(["quickshell", "ipc", "call", "settings", "open"]); }
+                            Keys.onSpacePressed: { root.dismiss(); Quickshell.execDetached(["quickshell", "ipc", "call", "settings", "open"]); }
+                            KeyNavigation.down: tileBt
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰒓"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 14
+                                color: allSetMouse.containsMouse ? Theme.primary : Theme.foreground
+                            }
+
+                            MouseArea {
+                                id: allSetMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    root.keyboardNavActive = false;
+                                    root.dismiss();
+                                    Quickshell.execDetached(["quickshell", "ipc", "call", "settings", "open"]);
+                                }
+                            }
+                        }
+
                         Repeater {
                             model: [
                                 { id: "lock",     glyph: "󰌾", danger: false },
                                 { id: "sleep",    glyph: "󰤄", danger: false },
+                                { id: "logout",   glyph: "󰍃", danger: true  },
                                 { id: "reboot",   glyph: "󰑐", danger: true  },
                                 { id: "poweroff", glyph: "󰐥", danger: true  }
                             ]
@@ -307,8 +354,8 @@ PopupBase {
                                 readonly property bool focusRing: activeFocus && root.keyboardNavActive
 
                                 activeFocusOnTab: true
-                                width: 30
-                                height: 30
+                                width: 28
+                                height: 28
                                 radius: Config.cornerRadius
                                 color: armed ? Theme.error
                                      : ((pMouse.containsMouse || focusRing)
@@ -341,7 +388,7 @@ PopupBase {
                         }
                     }
 
-                    // Inline confirmation strip for Reboot / Power Off
+                    // Inline confirmation strip for Log Out / Reboot / Power Off
                     Rectangle {
                         visible: root.confirmPowerAction.length > 0
                         Layout.fillWidth: true
@@ -355,7 +402,9 @@ PopupBase {
                             anchors.centerIn: parent
                             text: root.confirmPowerAction === "reboot"
                                   ? "Click Reboot again to confirm"
-                                  : "Click Power Off again to confirm"
+                                  : (root.confirmPowerAction === "logout"
+                                     ? "Click Log Out again to confirm"
+                                     : "Click Power Off again to confirm")
                             font.family: Theme.fontFamily
                             font.pixelSize: 10
                             font.bold: true

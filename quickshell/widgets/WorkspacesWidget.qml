@@ -76,12 +76,18 @@ WidgetFrame {
 
         RowLayout {
             Layout.fillWidth: true
+            spacing: 8
             Text {
-                text: "Active: Workspace " + root.focusedId
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                text: {
+                    const top = Hyprland.activeToplevel;
+                    const t = top && top.title ? String(top.title).trim() : "";
+                    return t.length > 0 ? ("WS " + root.focusedId + " · " + t) : ("Active: Workspace " + root.focusedId);
+                }
                 color: Theme.on_surface_variant
                 font.family: Theme.fontFamily; font.pixelSize: 10
             }
-            Item { Layout.fillWidth: true }
             Text {
                 text: Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : ""
                 color: Theme.outline

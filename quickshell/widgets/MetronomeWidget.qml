@@ -15,16 +15,23 @@ WidgetFrame {
         const d = Config.desktopWidgetData && Config.desktopWidgetData["metronome_cfg"];
         return (d && typeof d === "object") ? d : ({ bpm: 100, beats: "4" });
     }
-    property int bpm: Math.max(40, Math.min(220, parseInt(cfg.bpm) || 100))
+    readonly property int bpm: Math.max(40, Math.min(220, parseInt(cfg.bpm) || 100))
     readonly property int beatsPerBar: Math.max(2, Math.min(8, parseInt(cfg.beats) || 4))
     property bool active: false
     property int beat: 0
     property double lastTapMs: 0
 
+    function setBpm(next) {
+        const clamped = Math.max(40, Math.min(220, Math.round(next)));
+        const cur = Object.assign({ bpm: 100, beats: "4" }, cfg);
+        cur.bpm = clamped;
+        Config.setWidgetData("metronome_cfg", cur);
+    }
+
     function tapTempo() {
         const now = Date.now();
         if (lastTapMs > 0 && (now - lastTapMs) < 2000 && (now - lastTapMs) > 220) {
-            bpm = Math.max(40, Math.min(220, Math.round(60000 / (now - lastTapMs))));
+            setBpm(60000 / (now - lastTapMs));
         }
         lastTapMs = now;
     }
@@ -48,12 +55,12 @@ WidgetFrame {
             Rectangle {
                 width: 24; height: 24; radius: 4; color: mM.containsMouse ? Theme.surface_variant : "transparent"; border.width: 1; border.color: Theme.outline_variant
                 Text { anchors.centerIn: parent; text: "-"; color: Theme.foreground; font.bold: true }
-                MouseArea { id: mM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.bpm = Math.max(40, root.bpm - 5) }
+                MouseArea { id: mM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.setBpm(root.bpm - 5) }
             }
             Rectangle {
                 width: 24; height: 24; radius: 4; color: pM.containsMouse ? Theme.surface_variant : "transparent"; border.width: 1; border.color: Theme.outline_variant
                 Text { anchors.centerIn: parent; text: "+"; color: Theme.foreground; font.bold: true }
-                MouseArea { id: pM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.bpm = Math.min(220, root.bpm + 5) }
+                MouseArea { id: pM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.setBpm(root.bpm + 5) }
             }
         }
 

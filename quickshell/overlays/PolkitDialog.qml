@@ -12,6 +12,7 @@ Scope {
 
     property bool showPw: false
     property int shakeNonce: 0
+    property bool busy: false
 
     readonly property var targetScreen: {
         const fm = Hyprland.focusedMonitor;
@@ -22,10 +23,31 @@ Scope {
         return Quickshell.screens.length > 0 ? Quickshell.screens[0] : null;
     }
 
+    function identityLabel(flow) {
+        if (!flow) return Quickshell.env("USER") || "";
+        const pick = (item) => {
+            if (!item) return "";
+            if (typeof item === "string") return item;
+            return String(item.displayName || item.userName || item.name || item.user || "");
+        };
+        const direct = pick(flow.selectedIdentity || flow.identity);
+        if (direct.length > 0) return direct;
+        const ids = flow.identities;
+        if (ids) {
+            const list = ids.values ? ids.values : ids;
+            if (list && list.length > 0) {
+                const first = pick(list[0]);
+                if (first.length > 0) return first;
+            }
+        }
+        return Quickshell.env("USER") || "";
+    }
+
     PolkitAgent {
         id: agent
         onAuthenticationRequestStarted: {
             root.showPw = false;
+            root.busy = false;
         }
     }
 
@@ -33,7 +55,11 @@ Scope {
         target: agent.flow
         ignoreUnknownSignals: true
         function onAuthenticationFailed() {
+            root.busy = false;
             root.shakeNonce++;
+        }
+        function onIsResponseRequiredChanged() {
+            if (agent.flow && agent.flow.isResponseRequired) root.busy = false;
         }
     }
 
@@ -52,27 +78,39 @@ Scope {
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
             readonly property var flow: agent.flow
+            readonly property string authUser: root.identityLabel(win.flow)
 
             function submit() {
-                if (!win.flow || !win.flow.isResponseRequired) return;
+                if (root.busy || !win.flow || !win.flow.isResponseRequired) return;
                 const val = pwIn.text;
                 pwIn.text = "";
+                root.busy = true;
                 win.flow.submit(val);
             }
 
             function cancel() {
+                root.busy = false;
                 pwIn.text = "";
                 if (win.flow) win.flow.cancelAuthenticationRequest();
             }
 
-            Rectangle {
+            FocusScope {
+                id: keyRoot
                 anchors.fill: parent
-                color: Qt.rgba(0, 0, 0, 0.56)
-
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: pwIn.forceActiveFocus()
+                focus: true
+                Keys.onEscapePressed: (ev) => {
+                    win.cancel();
+                    ev.accepted = true;
                 }
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: Qt.rgba(0, 0, 0, 0.56)
+
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: pwIn.forceActiveFocus()
+                    }
 
                 Rectangle {
                     id: card
@@ -145,7 +183,12 @@ Scope {
                                 Text {
                                     Layout.fillWidth: true
                                     visible: text.length > 0
-                                    text: win.flow ? String(win.flow.actionId || "") : ""
+                                    text: {
+                                        const parts = [];
+                                        if (win.authUser.length > 0) parts.push("User: " + win.authUser);
+                                        if (win.flow && win.flow.actionId) parts.push(String(win.flow.actionId));
+                                        return parts.join("  ·  ");
+                                    }
                                     elide: Text.ElideMiddle
                                     font.family: Theme.fontFamily
                                     font.pixelSize: 9
@@ -192,6 +235,10 @@ Scope {
                                     Layout.fillHeight: true
                                     verticalAlignment: Text.AlignVCenter
                                     focus: true
+                                    activeFocusOnTab: true
+                                    enabled: !root.busy
+                                    KeyNavigation.tab: cancelBtn
+                                    KeyNavigation.backtab: authBtn
                                     echoMode: (root.showPw || (win.flow && win.flow.responseVisible)) ? TextInput.Normal : TextInput.Password
                                     passwordCharacter: "•"
                                     color: Theme.foreground
@@ -201,14 +248,13 @@ Scope {
                                     font.pixelSize: Theme.fontSize
                                     clip: true
                                     onAccepted: win.submit()
-                                    Keys.onEscapePressed: win.cancel()
 
                                     Component.onCompleted: Qt.callLater(() => forceActiveFocus())
 
                                     Text {
                                         anchors.verticalCenter: parent.verticalCenter
                                         visible: pwIn.text.length === 0
-                                        text: (win.flow && win.flow.inputPrompt) ? win.flow.inputPrompt : "Password"
+                                        text: root.busy ? "Authenticating…" : ((win.flow && win.flow.inputPrompt) ? win.flow.inputPrompt : "Password")
                                         color: Theme.on_surface_variant
                                         font: pwIn.font
                                     }
@@ -229,10 +275,21 @@ Scope {
                         }
 
                         Text {
+                            visible: ShellState.capsLockOn
+                            Layout.fillWidth: true
+                            text: "󰪛  Caps Lock is on"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.bold: true
+                            color: Theme.warning
+                        }
+
+                        Text {
                             visible: text.length > 0
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             text: {
+                                if (root.busy) return "Authenticating…";
                                 if (!win.flow) return "";
                                 if (win.flow.supplementaryMessage && win.flow.supplementaryMessage.length > 0)
                                     return win.flow.supplementaryMessage;
@@ -242,7 +299,7 @@ Scope {
                             font.family: Theme.fontFamily
                             font.pixelSize: 10
                             font.bold: true
-                            color: (win.flow && (win.flow.failed || win.flow.supplementaryIsError)) ? Theme.error : Theme.on_surface_variant
+                            color: (!root.busy && win.flow && (win.flow.failed || win.flow.supplementaryIsError)) ? Theme.error : Theme.on_surface_variant
                         }
 
                         RowLayout {
@@ -252,21 +309,47 @@ Scope {
                             Item { Layout.fillWidth: true }
 
                             Rectangle {
+                                id: cancelBtn
                                 width: 92; height: 32; radius: Config.cornerRadius
-                                color: cM.containsMouse ? Theme.surface_variant : "transparent"
-                                border.width: 1; border.color: Theme.outline_variant
+                                activeFocusOnTab: true
+                                KeyNavigation.tab: authBtn
+                                KeyNavigation.backtab: pwIn
+                                color: (cM.containsMouse || activeFocus) ? Theme.surface_variant : "transparent"
+                                border.width: activeFocus ? 1.5 : 1
+                                border.color: activeFocus ? Theme.primary : Theme.outline_variant
+                                Keys.onReturnPressed: win.cancel()
+                                Keys.onEnterPressed: win.cancel()
+                                Keys.onSpacePressed: win.cancel()
                                 Text { anchors.centerIn: parent; text: "Cancel"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall }
                                 MouseArea { id: cM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.cancel() }
                             }
 
                             Rectangle {
-                                width: 118; height: 32; radius: Config.cornerRadius
-                                color: aM.containsMouse ? Qt.lighter(Theme.primary, 1.1) : Theme.primary
-                                Text { anchors.centerIn: parent; text: "Authenticate"; color: Theme.on_primary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true }
-                                MouseArea { id: aM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.submit() }
+                                id: authBtn
+                                width: 128; height: 32; radius: Config.cornerRadius
+                                activeFocusOnTab: true
+                                KeyNavigation.tab: pwIn
+                                KeyNavigation.backtab: cancelBtn
+                                opacity: root.busy ? 0.72 : 1.0
+                                color: (aM.containsMouse || activeFocus) ? Qt.lighter(Theme.primary, 1.1) : Theme.primary
+                                border.width: activeFocus ? 1.5 : 0
+                                border.color: Theme.foreground
+                                Keys.onReturnPressed: win.submit()
+                                Keys.onEnterPressed: win.submit()
+                                Keys.onSpacePressed: win.submit()
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: root.busy ? "Authenticating…" : "Authenticate"
+                                    color: Theme.on_primary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.fontSizeSmall
+                                    font.bold: true
+                                }
+                                MouseArea { id: aM; anchors.fill: parent; enabled: !root.busy; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.submit() }
                             }
                         }
                     }
+                }
                 }
             }
         }

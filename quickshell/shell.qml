@@ -34,11 +34,15 @@ ShellRoot {
         if (action === "toggle") target.toggle(args[0]);
         else if (action === "present") target.present(args[0]);
         else if (action === "dmenu") target.presentDmenu(args[0], args[1], args[2]);
-        else if (action === "reindex") target.rebuildFileCache(true);
-        else if (action === "reloadConfig") {
+        else if (action === "reindex") {
+            target.rebuildFileCache(true);
+            if (!target.open) launcherUnloadTimer.restart();
+        } else if (action === "reloadConfig") {
             target.loadBangConfig();
+            if (!target.open) launcherUnloadTimer.restart();
         } else if (action === "randomWallpaper") {
             target.applyRandomWallpaper(true);
+            if (!target.open) launcherUnloadTimer.restart();
         }
     }
 
@@ -55,11 +59,16 @@ ShellRoot {
 
     Timer {
         id: launcherUnloadTimer
-        interval: 2200
+        interval: 15000
         repeat: false
         onTriggered: {
-            if (launcherLoader.item && !launcherLoader.item.open)
-                launcherLoader.active = false;
+            const item = launcherLoader.item;
+            if (!item || item.open) return;
+            if (item.busy || (item.runningJobs && item.runningJobs > 0)) {
+                launcherUnloadTimer.restart();
+                return;
+            }
+            launcherLoader.active = false;
         }
     }
 
@@ -92,6 +101,15 @@ ShellRoot {
             if (next && Config.barOpacity >= 0.85) Config.set("barOpacity", 0.0);
             else if (!next && Config.barOpacity < 0.5) Config.set("barOpacity", 1.0);
         }
+        function addModule(id: string, zone: string): void { Config.barAddModule(id, zone); }
+        function removeModule(id: string): void { Config.barRemoveModule(id); }
+        function insertAt(zone: string, id: string, idx: int): void { Config.barInsertAt(zone, id, idx); }
+        function reorderInZone(zone: string, fromIdx: int, toIdx: int): void { Config.barReorderInZone(zone, fromIdx, toIdx); }
+        function removeAt(zone: string, idx: int): void { Config.barRemoveAt(zone, idx); }
+        function moveModule(id: string, dir: int): void { Config.barMoveModule(id, dir); }
+        function jumpModule(id: string, zone: string): void { Config.barJumpModule(id, zone); }
+        function resetLayout(): void { Config.resetBarLayout(); }
+        function getLayout(): string { return JSON.stringify(Config.bar); }
     }
 
     IpcHandler {
@@ -175,6 +193,7 @@ ShellRoot {
     SettingsCenter {}
     PowerMenu {}
     OsdOverlay {}
+    SnapOverlay {}
 
     // Desktop layer: widgets sit above the wallpaper and below normal windows.
     Variants {

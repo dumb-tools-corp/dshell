@@ -13,6 +13,7 @@ WidgetFrame {
     compactWidth: 292; compactHeight: 176; expandedWidth: 388; expandedHeight: 286
 
     property string runtime: ""
+    property string statusMessage: "Docker / Podman not found"
     property var containers: []
 
     function refresh() {
@@ -21,12 +22,19 @@ WidgetFrame {
 
     Process {
         id: dProc
-        command: ["sh", "-c", "if command -v docker >/dev/null 2>&1; then rt=docker; elif command -v podman >/dev/null 2>&1; then rt=podman; else echo 'NONE'; exit 0; fi; echo \"RT|$rt\"; $rt ps -a --format '{{.ID}}|{{.Names}}|{{.State}}|{{.Status}}' 2>/dev/null | head -n 10"]
+        command: ["sh", "-c", "if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then rt=docker; elif command -v podman >/dev/null 2>&1; then rt=podman; elif command -v docker >/dev/null 2>&1; then echo 'DAEMON_DOWN'; exit 0; else echo 'NONE'; exit 0; fi; echo \"RT|$rt\"; $rt ps -a --format '{{.ID}}|{{.Names}}|{{.State}}|{{.Status}}' 2>/dev/null | head -n 12"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const lines = text.trim().length > 0 ? text.trim().split("\n") : [];
                 if (lines.length === 0 || lines[0] === "NONE") {
                     root.runtime = "";
+                    root.statusMessage = "Docker / Podman not found";
+                    root.containers = [];
+                    return;
+                }
+                if (lines[0] === "DAEMON_DOWN") {
+                    root.runtime = "";
+                    root.statusMessage = "Docker daemon not running";
                     root.containers = [];
                     return;
                 }
@@ -34,6 +42,7 @@ WidgetFrame {
                 for (let i = 0; i < lines.length; i++) {
                     if (lines[i].indexOf("RT|") === 0) {
                         root.runtime = lines[i].slice(3).trim();
+                        root.statusMessage = "No " + root.runtime + " containers";
                         continue;
                     }
                     const p = lines[i].split("|");
@@ -44,8 +53,18 @@ WidgetFrame {
         }
     }
 
-    Timer { interval: 10000; running: root.visible; repeat: true; onTriggered: root.refresh() }
+    Timer { id: refreshSoon; interval: 1400; repeat: false; onTriggered: root.refresh() }
+    Timer { interval: 10000; running: root.visible && root.isStackTop; repeat: true; onTriggered: root.refresh() }
     Component.onCompleted: refresh()
+
+    headerActions: [
+        Rectangle {
+            width: 20; height: 20; radius: 3; anchors.verticalCenter: parent.verticalCenter
+            color: drM.containsMouse ? Theme.surface_variant : "transparent"
+            Text { anchors.centerIn: parent; text: "󰑐"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 11 }
+            MouseArea { id: drM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.refresh() }
+        }
+    ]
 
     ColumnLayout {
         anchors.fill: parent
@@ -56,7 +75,7 @@ WidgetFrame {
             visible: root.containers.length === 0
             Layout.fillWidth: true; Layout.fillHeight: true
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-            text: root.runtime.length > 0 ? ("No " + root.runtime + " containers") : "Docker / Podman not found"
+            text: root.statusMessage
             color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall
         }
 
@@ -92,6 +111,7 @@ WidgetFrame {
                                 if (!root.runtime) return;
                                 Quickshell.execDetached([root.runtime, cRow.up ? "stop" : "start", cRow.modelData.id]);
                                 Notify.status((cRow.up ? "Stopping " : "Starting ") + cRow.modelData.name);
+                                refreshSoon.restart();
                             }
                         }
                     }

@@ -15,8 +15,14 @@ WidgetFrame {
         const d = Config.desktopWidgetData && Config.desktopWidgetData["timeblock_cfg"];
         return (d && typeof d === "object") ? d : ({ startHour: 8, endHour: 20 });
     }
-    readonly property int startH: Math.max(0, Math.min(18, parseInt(cfg.startHour) || 8))
-    readonly property int endH: Math.max(startH + 2, Math.min(23, parseInt(cfg.endHour) || 20))
+    readonly property int startH: {
+        const v = (cfg.startHour !== undefined && cfg.startHour !== null && cfg.startHour !== "") ? parseInt(cfg.startHour) : 8;
+        return Math.max(0, Math.min(18, isNaN(v) ? 8 : v));
+    }
+    readonly property int endH: {
+        const v = (cfg.endHour !== undefined && cfg.endHour !== null && cfg.endHour !== "") ? parseInt(cfg.endHour) : 20;
+        return Math.max(startH + 2, Math.min(23, isNaN(v) ? 20 : v));
+    }
 
     property date now: new Date()
     property var blocks: {
@@ -44,7 +50,7 @@ WidgetFrame {
         return Number(blocks[key]) || 0;
     }
 
-    Timer { interval: 30000; running: root.visible; repeat: true; onTriggered: root.now = new Date() }
+    Timer { interval: 30000; running: root.visible && root.isStackTop; repeat: true; onTriggered: root.now = new Date() }
 
     ColumnLayout {
         anchors.fill: parent
@@ -59,11 +65,16 @@ WidgetFrame {
         }
 
         ListView {
+            id: slotList
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             spacing: 4
             model: root.hours
+            Component.onCompleted: {
+                const idx = root.hours.indexOf(root.now.getHours());
+                if (idx >= 0) positionViewAtIndex(idx, ListView.Center);
+            }
             delegate: Rectangle {
                 id: hRow
                 required property int modelData
@@ -77,6 +88,17 @@ WidgetFrame {
                      : (st === 2 ? Theme.alpha(Theme.secondary, 0.22) : Theme.alpha(Theme.surface_variant, 0.45))
                 border.width: 1
                 border.color: isNow ? Theme.primary : (st > 0 ? Theme.outline : Theme.outline_variant)
+
+                // Live minute progress strip inside the active hour
+                Rectangle {
+                    visible: hRow.isNow
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    height: 2
+                    radius: 1
+                    width: parent.width * Math.max(0.04, Math.min(1, root.now.getMinutes() / 60.0))
+                    color: Theme.primary
+                }
 
                 RowLayout {
                     anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 8

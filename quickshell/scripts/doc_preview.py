@@ -76,6 +76,24 @@ def which(cmd: str) -> str | None:
     return None
 
 
+MAX_ZIP_ENTRY_BYTES = 16 * 1024 * 1024  # 16 MiB cap against zip-bomb OOM
+
+
+def safe_zip_read(zf: zipfile.ZipFile, name: str, max_bytes: int = MAX_ZIP_ENTRY_BYTES) -> bytes:
+    """Safely read a zip member with an uncompressed size cap."""
+    try:
+        info = zf.getinfo(name)
+        if info.file_size > max_bytes:
+            return b""
+        with zf.open(info, "r") as fp:
+            data = fp.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            return b""
+        return data
+    except Exception:
+        return b""
+
+
 def render_pdf_thumb(path: str, st: os.stat_result, page: int = 1, scale: int = 360) -> str:
     pdftoppm = which("pdftoppm")
     if not pdftoppm:
@@ -89,7 +107,7 @@ def render_pdf_thumb(path: str, st: os.stat_result, page: int = 1, scale: int = 
     try:
         subprocess.run(
             [pdftoppm, "-singlefile", "-png", "-f", str(page), "-l", str(page),
-             "-scale-to", str(scale), path, str(out_base)],
+             "-scale-to", str(scale), "--", path, str(out_base)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=6,
@@ -113,7 +131,7 @@ def render_ps_thumb(path: str, st: os.stat_result, scale: int = 360) -> str:
     try:
         subprocess.run(
             [gs, "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m",
-             "-r96", "-dFirstPage=1", "-dLastPage=1", f"-sOutputFile={out_png}", path],
+             "-r96", "-dFirstPage=1", "-dLastPage=1", f"-sOutputFile={out_png}", "--", path],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=6,
@@ -132,7 +150,7 @@ def pdf_info_and_text(path: str, page: int = 1, want_text: bool = True) -> tuple
     if pdfinfo:
         try:
             res = subprocess.run(
-                [pdfinfo, path],
+                [pdfinfo, "--", path],
                 capture_output=True,
                 text=True,
                 timeout=3,
@@ -151,7 +169,7 @@ def pdf_info_and_text(path: str, page: int = 1, want_text: bool = True) -> tuple
             try:
                 p = max(1, page)
                 res = subprocess.run(
-                    [pdftotext, "-q", "-f", str(p), "-l", str(min(p + 1, max(p, pages or p))), path, "-"],
+                    [pdftotext, "-q", "-f", str(p), "-l", str(min(p + 1, max(p, pages or p))), "--", path, "-"],
                     capture_output=True,
                     text=True,
                     timeout=3,
@@ -198,7 +216,7 @@ def extract_zip_thumbnail(zf: zipfile.ZipFile, path: str, st: os.stat_result) ->
             out_path = thumb_cache_dir() / f"doc-{key}{ext}"
             if not (out_path.is_file() and out_path.stat().st_size > 0):
                 try:
-                    data = zf.read(cand)
+                    data = safe_zip_read(zf, cand)
                     if len(data) > 64:
                         out_path.write_bytes(data)
                 except Exception:
@@ -248,16 +266,16 @@ def extract_office_preview(path: str, ext: str, st: os.stat_result, max_chars: i
             names = zf.namelist()
             if ext == ".docx":
                 if "word/document.xml" in names:
-                    excerpt = clean_excerpt(xml_paragraph_text(zf.read("word/document.xml"), ("p",)), max_chars)
+                    excerpt = clean_excerpt(xml_paragraph_text(safe_zip_read(zf, "word/document.xml"), ("p",)), max_chars)
                 if "docProps/app.xml" in names:
-                    m = re.search(rb"<Pages>(\d+)</Pages>", zf.read("docProps/app.xml"))
+                    m = re.search(rb"<Pages>(\d+)</Pages>", safe_zip_read(zf, "docProps/app.xml"))
                     if m:
                         count = int(m.group(1))
             elif ext in (".odt", ".odp", ".ods"):
                 if "content.xml" in names:
-                    excerpt = clean_excerpt(xml_paragraph_text(zf.read("content.xml"), ("p", "h", "table-row")), max_chars)
+                    excerpt = clean_excerpt(xml_paragraph_text(safe_zip_read(zf, "content.xml"), ("p", "h", "table-row")), max_chars)
                 if "meta.xml" in names:
-                    m = re.search(rb'meta:page-count="(\d+)"', zf.read("meta.xml"))
+                    m = re.search(rb'meta:page-count="(\d+)"', safe_zip_read(zf, "meta.xml"))
                     if m:
                         count = int(m.group(1))
             elif ext == ".pptx":
@@ -268,7 +286,7 @@ def extract_office_preview(path: str, ext: str, st: os.stat_result, max_chars: i
                 count = len(slides)
                 chunks: list[str] = []
                 for idx, sl in enumerate(slides[:6], 1):
-                    txt = xml_paragraph_text(zf.read(sl), ("p",))
+                    txt = xml_paragraph_text(safe_zip_read(zf, sl), ("p",))
                     if txt:
                         chunks.append(f"Slide {idx}\n{txt}")
                 excerpt = clean_excerpt("\n\n".join(chunks), max_chars)
@@ -276,16 +294,18 @@ def extract_office_preview(path: str, ext: str, st: os.stat_result, max_chars: i
                 sheets = [n for n in names if re.match(r"^xl/worksheets/sheet\d+\.xml$", n)]
                 count = len(sheets)
                 if "xl/sharedStrings.xml" in names:
-                    root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
-                    vals = ["".join(si.itertext()).strip() for si in root.iter() if si.tag.rsplit("}", 1)[-1] == "si"]
-                    vals = [v for v in vals if v][:80]
-                    excerpt = clean_excerpt(" · ".join(vals), max_chars)
+                    raw_ss = safe_zip_read(zf, "xl/sharedStrings.xml")
+                    if raw_ss:
+                        root = ET.fromstring(raw_ss)
+                        vals = ["".join(si.itertext()).strip() for si in root.iter() if si.tag.rsplit("}", 1)[-1] == "si"]
+                        vals = [v for v in vals if v][:80]
+                        excerpt = clean_excerpt(" · ".join(vals), max_chars)
             elif ext == ".epub":
                 htmls = [n for n in names if n.lower().endswith((".xhtml", ".html", ".htm"))][:6]
                 count = len([n for n in names if n.lower().endswith((".xhtml", ".html", ".htm"))])
                 chunks = []
                 for h in htmls:
-                    raw = zf.read(h).decode("utf-8", "ignore")
+                    raw = safe_zip_read(zf, h).decode("utf-8", "ignore")
                     stripped = html.unescape(re.sub(r"<[^>]+>", " ", raw))
                     if stripped.strip():
                         chunks.append(stripped)

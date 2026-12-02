@@ -219,20 +219,65 @@ def find_vertical_shift(
     return best_full_dy, top_px, bot_px
 
 
-def write_preview(canvas: np.ndarray, preview_path: str) -> None:
-    """Write a compact preview PNG atomically for the Quickshell floating HUD."""
-    if not preview_path:
+def trim_tail_rows(chunks: list[np.ndarray], n_rows: int) -> np.ndarray:
+    """Remove and return the bottom `n_rows` rows from `chunks` in O(tail) time."""
+    if n_rows <= 0 or not chunks:
+        return np.empty((0, 0, 3), dtype=np.uint8)
+    taken: list[np.ndarray] = []
+    rem = n_rows
+    while rem > 0 and chunks:
+        last = chunks[-1]
+        lh = last.shape[0]
+        if lh <= rem:
+            taken.append(chunks.pop())
+            rem -= lh
+        else:
+            chunks[-1] = last[:-rem]
+            taken.append(last[-rem:])
+            rem = 0
+    taken.reverse()
+    return taken[0] if len(taken) == 1 else np.concatenate(taken, axis=0)
+
+
+def peek_tail_rows(chunks: list[np.ndarray], n_rows: int) -> np.ndarray:
+    """Return the bottom `n_rows` rows from `chunks` without modifying `chunks`."""
+    if n_rows <= 0 or not chunks:
+        return np.empty((0, 0, 3), dtype=np.uint8)
+    taken: list[np.ndarray] = []
+    rem = n_rows
+    for chunk in reversed(chunks):
+        lh = chunk.shape[0]
+        if lh <= rem:
+            taken.append(chunk)
+            rem -= lh
+        else:
+            taken.append(chunk[-rem:])
+            rem = 0
+        if rem == 0:
+            break
+    taken.reverse()
+    return taken[0] if len(taken) == 1 else np.concatenate(taken, axis=0)
+
+
+def write_preview(chunks: list[np.ndarray], total_height: int, width: int, preview_path: str) -> None:
+    """Write a compact preview PNG atomically for the Quickshell floating HUD.
+
+    Crops only the bottom strip BEFORE resizing so cost stays O(1) even on tall captures.
+    """
+    if not preview_path or not chunks or total_height <= 0 or width <= 0:
         return
     try:
-        img = Image.fromarray(canvas)
         max_w = 240
+        max_h = 480
+        ratio = min(1.0, max_w / float(width))
+        src_rows = min(total_height, int(np.ceil(max_h / max(1e-6, ratio))) + 2)
+        strip = peek_tail_rows(chunks, src_rows)
+        img = Image.fromarray(strip)
         if img.width > max_w:
-            ratio = max_w / float(img.width)
-            nh = max(1, int(img.height * ratio))
+            nh = max(1, int(round(img.height * ratio)))
             img = img.resize((max_w, nh), Image.Resampling.BILINEAR)
-        # Keep tail if very tall so the HUD shows the latest scrolled area cleanly
-        if img.height > 480:
-            img = img.crop((0, img.height - 480, img.width, img.height))
+        if img.height > max_h:
+            img = img.crop((0, img.height - max_h, img.width, img.height))
         tmp = preview_path + ".tmp.png"
         img.save(tmp, format="PNG", compress_level=1)
         os.replace(tmp, preview_path)
@@ -282,22 +327,22 @@ def main() -> int:
         return 1
 
     # Maintain:
-    # - body_chunks: list of RGB arrays (we keep the top sticky header only once from frame 0,
-    #   append newly revealed non-footer rows on each scroll, and hold the latest sticky footer
-    #   to attach cleanly when finalizing).
+    # - body_chunks: list of RGB arrays (O(N) concatenation once at save instead of O(N^2) per frame).
     sticky_bot_px = 0
-    canvas_body = first.copy()  # initially the full first frame
+    body_chunks: list[np.ndarray] = [first.copy()]
+    canvas_width = int(first.shape[1])
+    total_height = int(first.shape[0])
     last_frame = first
     frames = 1
     no_overlap_streak = 0
 
-    write_preview(canvas_body, args.preview)
+    write_preview(body_chunks, total_height, canvas_width, args.preview)
     emit(
         {
             "type": "progress",
             "frames": frames,
-            "width": int(canvas_body.shape[1]),
-            "height": int(canvas_body.shape[0]),
+            "width": canvas_width,
+            "height": total_height,
             "delta": 0,
             "status": "ready",
             "preview": args.preview,
@@ -348,8 +393,8 @@ def main() -> int:
                         "status": "too_fast",
                         "message": "Scroll slightly slower for overlap",
                         "frames": frames,
-                        "width": int(canvas_body.shape[1]),
-                        "height": int(canvas_body.shape[0]),
+                        "width": canvas_width,
+                        "height": total_height,
                     }
                 )
             continue
@@ -360,52 +405,57 @@ def main() -> int:
         if bot_px > sticky_bot_px:
             sticky_bot_px = bot_px
 
-        # Strip previous sticky footer from canvas_body before appending newly revealed rows
-        if sticky_bot_px > 0 and canvas_body.shape[0] > sticky_bot_px + dy:
-            base = canvas_body[:-sticky_bot_px]
-            new_slice = curr[h - sticky_bot_px - dy : h]
-        else:
-            base = canvas_body
-            new_slice = curr[h - dy : h]
+        # Compute resulting height before mutating body_chunks
+        strip_footer = sticky_bot_px > 0 and total_height > sticky_bot_px + dy
+        base_height = (total_height - sticky_bot_px) if strip_footer else total_height
+        new_slice = curr[h - sticky_bot_px - dy : h] if strip_footer else curr[h - dy : h]
 
-        if base.shape[0] + new_slice.shape[0] > MAX_CANVAS_HEIGHT:
+        if base_height + new_slice.shape[0] > MAX_CANVAS_HEIGHT:
             emit(
                 {
                     "type": "status",
                     "status": "limit",
                     "message": "Max height reached",
                     "frames": frames,
-                    "width": int(canvas_body.shape[1]),
-                    "height": int(canvas_body.shape[0]),
+                    "width": canvas_width,
+                    "height": total_height,
                 }
             )
             stop_requested = True
             break
 
+        # Strip previous sticky footer from tail before appending newly revealed rows
+        if strip_footer:
+            trim_tail_rows(body_chunks, sticky_bot_px)
+            total_height -= sticky_bot_px
+
         # Subtle 4px seam feathering for ultra-clean transitions
-        seam = min(4, base.shape[0], new_slice.shape[0])
+        seam = min(4, total_height, int(new_slice.shape[0]))
         if seam >= 2 and sticky_bot_px == 0:
-            # Blend overlap edge using last frame's corresponding pixels
             overlap_ref = curr[h - dy - seam : h - dy]
-            if overlap_ref.shape == base[-seam:].shape:
+            tail = trim_tail_rows(body_chunks, seam)
+            if overlap_ref.shape == tail.shape:
                 alpha = np.linspace(0.2, 0.8, seam, dtype=np.float32)[:, None, None]
                 blended = (
-                    base[-seam:].astype(np.float32) * (1.0 - alpha)
+                    tail.astype(np.float32) * (1.0 - alpha)
                     + overlap_ref.astype(np.float32) * alpha
                 ).astype(np.uint8)
-                base = np.concatenate([base[:-seam], blended], axis=0)
+                body_chunks.append(blended)
+            else:
+                body_chunks.append(tail)
 
-        canvas_body = np.concatenate([base, new_slice], axis=0)
+        body_chunks.append(new_slice.copy())
+        total_height += int(new_slice.shape[0])
         last_frame = curr
         frames += 1
 
-        write_preview(canvas_body, args.preview)
+        write_preview(body_chunks, total_height, canvas_width, args.preview)
         emit(
             {
                 "type": "progress",
                 "frames": frames,
-                "width": int(canvas_body.shape[1]),
-                "height": int(canvas_body.shape[0]),
+                "width": canvas_width,
+                "height": total_height,
                 "delta": int(dy),
                 "status": "ok",
                 "preview": args.preview,
@@ -417,6 +467,7 @@ def main() -> int:
         return 0
 
     try:
+        canvas_body = body_chunks[0] if len(body_chunks) == 1 else np.concatenate(body_chunks, axis=0)
         out_img = Image.fromarray(canvas_body)
         out_img.save(args.out, format="PNG")
         copy_to_clipboard(args.out)

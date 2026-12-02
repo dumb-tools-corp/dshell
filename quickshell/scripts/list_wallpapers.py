@@ -43,7 +43,7 @@ def build_one_thumb(args: tuple[str, str]) -> bool:
     real_path, out_path = args
     if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
         return True
-    tmp_path = f"{out_path}.{os.getpid()}.tmp.jpg"
+    tmp_path = f"{out_path}.{os.getpid()}.tmp"
     magick = shutil.which("magick")
     ffmpeg = shutil.which("ffmpeg")
     try:
@@ -58,7 +58,7 @@ def build_one_thumb(args: tuple[str, str]) -> bool:
                     "-extent", "320x180",
                     "-strip",
                     "-quality", "84",
-                    tmp_path,
+                    "jpeg:" + tmp_path,
                 ],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -70,7 +70,7 @@ def build_one_thumb(args: tuple[str, str]) -> bool:
                 [
                     ffmpeg, "-y", "-v", "error", "-i", real_path,
                     "-vf", "scale=320:180:force_original_aspect_ratio=increase,crop=320:180",
-                    "-frames:v", "1", "-q:v", "4", tmp_path,
+                    "-frames:v", "1", "-q:v", "4", "-f", "image2", "-vcodec", "mjpeg", tmp_path,
                 ],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

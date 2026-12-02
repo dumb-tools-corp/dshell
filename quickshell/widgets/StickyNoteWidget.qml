@@ -34,6 +34,25 @@ WidgetFrame {
         onTriggered: Config.setWidgetData("sticky_text", edit.text)
     }
 
+    Component.onDestruction: {
+        if (saveTimer.running) {
+            saveTimer.stop();
+            Config.setWidgetData("sticky_text", edit.text);
+        }
+    }
+
+    headerActions: [
+        Rectangle {
+            width: 20; height: 20; radius: 3; anchors.verticalCenter: parent.verticalCenter
+            color: scM.containsMouse ? Theme.alpha(root.tintColor, 0.22) : "transparent"
+            Text { anchors.centerIn: parent; text: "󰆏"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 11 }
+            MouseArea {
+                id: scM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                onClicked: { Quickshell.execDetached(["wl-copy", "--", edit.text]); Notify.status("Sticky note copied"); }
+            }
+        }
+    ]
+
     Rectangle {
         anchors.fill: parent
         anchors.margins: 8

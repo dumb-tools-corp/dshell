@@ -42,10 +42,15 @@ PanelWindow {
     property bool suppressKeyboardFocus: false
     property int topZ: 10
     readonly property string screenName: root.screen ? String(root.screen.name || "") : ""
+    readonly property bool isPrimaryScreen: Quickshell.screens.length === 0
+        || (root.screen && root.screen.name === Quickshell.screens[0].name)
+    readonly property bool screenLocked: ShellState.screenLocked
 
-    // Pending folder placement coordinates (used by portal picker, drag-and-drop & clipboard paste)
+    // Pending placement coordinates (used by portal picker, drag-and-drop & clipboard paste)
     property real pendingDropX: 200
     property real pendingDropY: 160
+    property real lastPointerX: 260
+    property real lastPointerY: 180
 
     // ---- Per-Folder Wallpaper Readability Contrast (computed ONCE per wallpaper / move) ----
     property var folderContrast: ({})
@@ -209,6 +214,14 @@ PanelWindow {
     property var _prevHasData: ({})
     property var desktopUndoStack: []
     property var desktopRedoStack: []
+    property bool undoMenuVisible: false
+
+    Timer {
+        id: undoMenuHideTimer
+        interval: 5 * 60 * 1000
+        repeat: false
+        onTriggered: root.undoMenuVisible = false
+    }
 
     function pushDesktopUndo(label) {
         const snap = Config.captureDesktopSnapshot();
@@ -216,6 +229,8 @@ PanelWindow {
         next.push({ label: String(label || "Layout change"), snap: snap });
         desktopUndoStack = next;
         desktopRedoStack = [];
+        root.undoMenuVisible = true;
+        undoMenuHideTimer.restart();
     }
 
     function undoDesktopLayout() {
@@ -227,6 +242,13 @@ PanelWindow {
         const nextRedo = desktopRedoStack.slice(-11);
         nextRedo.push({ label: entry.label, snap: curSnap });
         desktopRedoStack = nextRedo;
+        if (desktopUndoStack.length === 0) {
+            root.undoMenuVisible = false;
+            undoMenuHideTimer.stop();
+        } else {
+            root.undoMenuVisible = true;
+            undoMenuHideTimer.restart();
+        }
         clearSelection();
         Config.restoreDesktopSnapshot(entry.snap);
         Qt.callLater(root.syncStackVisuals);
@@ -265,7 +287,8 @@ PanelWindow {
         id: stackAutoRotateTimer
         interval: Math.max(10, Number(Config.stackAutoRotateSeconds) || 30) * 1000
         repeat: true
-        running: Config.desktopWidgetsEnabled && (Number(Config.stackAutoRotateSeconds) || 0) > 0
+        running: root.isPrimaryScreen && !ShellState.screenLocked
+                 && Config.desktopWidgetsEnabled && (Number(Config.stackAutoRotateSeconds) || 0) > 0
                  && Array.isArray(Config.desktopWidgetStacks) && Config.desktopWidgetStacks.length > 0
         onTriggered: {
             const stacks = Array.isArray(Config.desktopWidgetStacks) ? Config.desktopWidgetStacks : [];
@@ -783,23 +806,33 @@ PanelWindow {
         commitEntries(sel);
     }
 
-    function pinFoldersAt(paths, baseX, baseY) {
-        if (!Array.isArray(paths) || paths.length === 0) return;
+    function pinFoldersAt(entries, baseX, baseY) {
+        if (!Array.isArray(entries) || entries.length === 0) return;
         if (!Config.desktopWidgetsEnabled) Config.set("desktopWidgetsEnabled", true);
         let added = 0;
-        for (let i = 0; i < paths.length; i++) {
-            const p = String(paths[i] || "").trim();
+        let lastPath = "";
+        let lastIsFile = false;
+        for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
+            const isObj = (entry && typeof entry === "object");
+            const p = String(isObj ? (entry.path || "") : (entry || "")).trim();
+            const isFile = isObj ? !!entry.isFile : false;
             if (!p) continue;
-            const tx = Math.max(Theme.popupGapLeft, Math.min(root.width - 108, baseX + i * 108));
-            const ty = Math.max(Config.barHeight + Config.barMargin + Theme.popupGapTop, Math.min(root.height - 114, baseY));
-            Config.addDesktopFolder(p, "", "", "", tx, ty);
+            const col = i % 5;
+            const row = Math.floor(i / 5);
+            const tx = Math.max(Theme.popupGapLeft, Math.min(root.width - 108, baseX + col * 108));
+            const ty = Math.max(Config.barHeight + Config.barMargin + Theme.popupGapTop, Math.min(root.height - 114, baseY + row * 112));
+            Config.addDesktopFolder(p, "", "", "", tx, ty, isFile);
+            lastPath = p;
+            lastIsFile = isFile;
             added++;
         }
         if (added === 1) {
-            const parts = String(paths[0]).split("/").filter(s => s.length > 0);
-            Notify.status("Pinned folder: " + (parts.length > 0 ? parts[parts.length - 1] : paths[0]));
+            const parts = String(lastPath).split("/").filter(s => s.length > 0);
+            const name = parts.length > 0 ? parts[parts.length - 1] : lastPath;
+            Notify.status((lastIsFile ? "Pinned file: " : "Pinned folder: ") + name);
         } else if (added > 1) {
-            Notify.status("Pinned " + added + " folders to desktop");
+            Notify.status("Pinned " + added + " items to desktop");
         }
     }
 
@@ -854,13 +887,14 @@ PanelWindow {
             onStreamFinished: {
                 try {
                     const obj = JSON.parse(String(text || "{}"));
-                    if (Array.isArray(obj.paths) && obj.paths.length > 0) {
-                        root.pinFoldersAt(obj.paths, root.pendingDropX, root.pendingDropY);
+                    const list = (Array.isArray(obj.items) && obj.items.length > 0) ? obj.items : obj.paths;
+                    if (Array.isArray(list) && list.length > 0) {
+                        root.pinFoldersAt(list, root.pendingDropX, root.pendingDropY);
                     } else {
-                        Notify.status("No folder in clipboard to paste");
+                        Notify.status("No folder or file in clipboard to paste");
                     }
                 } catch (e) {
-                    Notify.status("No folder in clipboard to paste");
+                    Notify.status("No folder or file in clipboard to paste");
                 }
             }
         }
@@ -872,10 +906,11 @@ PanelWindow {
             onStreamFinished: {
                 try {
                     const obj = JSON.parse(String(text || "{}"));
-                    if (Array.isArray(obj.paths) && obj.paths.length > 0) {
-                        root.pinFoldersAt(obj.paths, root.pendingDropX, root.pendingDropY);
+                    const list = (Array.isArray(obj.items) && obj.items.length > 0) ? obj.items : obj.paths;
+                    if (Array.isArray(list) && list.length > 0) {
+                        root.pinFoldersAt(list, root.pendingDropX, root.pendingDropY);
                     } else {
-                        Notify.status("Drop a folder to pin it as a desktop reference");
+                        Notify.status("Drop a folder or file to pin it to the desktop");
                     }
                 } catch (e) {}
             }
@@ -1049,10 +1084,10 @@ PanelWindow {
         if (!item || !cfg || item.dragging || item.resizing || root.groupDragging) return;
         const rawX = Math.round(Number(cfg.x) || 0);
         const rawY = Math.round(Number(cfg.y) || 0);
-        const effMinW = item.generalMinWidth ? item.generalMinWidth : item.minWidth;
-        const effMinH = item.generalMinHeight ? item.generalMinHeight : item.minHeight;
-        const effMaxW = item.generalExpandedWidth ? Math.max(item.maxWidth, item.generalExpandedWidth) : item.maxWidth;
-        const effMaxH = item.generalExpandedHeight ? Math.max(item.maxHeight, item.generalExpandedHeight) : item.maxHeight;
+        const effMinW = Math.max(96, Number(item.minWidth) || 215);
+        const effMinH = Math.max(96, Number(item.minHeight) || 112);
+        const effMaxW = Math.max(effMinW, Number(item.maxWidth) || 600);
+        const effMaxH = Math.max(effMinH, Number(item.maxHeight) || 500);
         const targetW = Math.max(effMinW, Math.min(effMaxW, Number(cfg.width) || item.width));
         const targetH = Math.max(effMinH, Math.min(effMaxH, Number(cfg.height) || item.height));
         item.width = targetW;
@@ -1124,15 +1159,23 @@ PanelWindow {
             anchors.centerIn: parent
             spacing: 8
             Text { text: "󰉋"; color: Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 14 }
-            Text { text: "Drop to pin folder reference"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true }
+            Text { text: "Drop to pin to desktop"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true }
         }
     }
 
-    // Tracks pointer over desktop so OnDemand keyboard focus is armed before a marquee drag begins.
+    // Tracks pointer over desktop so OnDemand keyboard focus is armed before a marquee drag or Ctrl+V paste.
     Item {
         anchors.fill: parent
         z: -1
-        HoverHandler { id: desktopHover }
+        HoverHandler {
+            id: desktopHover
+            onPointChanged: {
+                if (hovered) {
+                    root.lastPointerX = point.position.x;
+                    root.lastPointerY = point.position.y;
+                }
+            }
+        }
     }
 
     // Desktop background interaction:
@@ -1147,6 +1190,8 @@ PanelWindow {
         property bool dragged: false
 
         onPressed: (mouse) => {
+            root.lastPointerX = mouse.x;
+            root.lastPointerY = mouse.y;
             if (mouse.button === Qt.RightButton) {
                 root.lastContextX = mouse.x;
                 root.lastContextY = mouse.y;
@@ -1202,7 +1247,7 @@ PanelWindow {
     Item {
         id: widgetsLayer
         anchors.fill: parent
-        visible: Config.desktopWidgetsEnabled
+        visible: Config.desktopWidgetsEnabled && !ShellState.screenLocked
         z: 1
 
         // Dynamically lazy-load ONLY enabled widgets from the 34-widget catalog (zero RAM when disabled)
@@ -1311,7 +1356,13 @@ PanelWindow {
             id: folderRepeater
             model: {
                 const _rev = Config.desktopLayoutRevision;
-                return Array.isArray(Config.desktopFolders) ? Config.desktopFolders : [];
+                const all = Array.isArray(Config.desktopFolders) ? Config.desktopFolders : [];
+                return all.filter(f => {
+                    if (!f) return false;
+                    const sc = String(f.screen || "");
+                    if (sc.length > 0) return sc === root.screenName;
+                    return root.isPrimaryScreen;
+                });
             }
 
             delegate: FolderWidget {
@@ -1321,8 +1372,9 @@ PanelWindow {
                 folderId: String(modelData.id || "folder")
                 folderLabel: String(modelData.label || "Folder")
                 rootPath: String(modelData.path || (Config.homeDir + "/Desktop"))
-                folderIcon: String(modelData.icon || "󰉋")
+                folderIcon: String(modelData.icon || (modelData.isFile ? "󰈔" : "󰉋"))
                 folderColorKey: String(modelData.colorKey || "#4A90E2")
+                isFile: !!modelData.isFile
                 boundsWidth: root.width
                 boundsHeight: root.height
                 selected: root.selectedKeys.indexOf("f:" + folderId) >= 0
@@ -1467,7 +1519,7 @@ PanelWindow {
     DesktopContextMenu {
         id: contextMenu
         visible: root.menuOpen
-        undoCount: root.desktopUndoStack.length
+        undoCount: root.undoMenuVisible ? root.desktopUndoStack.length : 0
         hasStacks: Array.isArray(Config.desktopWidgetStacks) && Config.desktopWidgetStacks.length > 0
 
         onAddFolderRequested: {
@@ -1475,12 +1527,6 @@ PanelWindow {
             const py = Math.round(root.lastContextY - 51);
             root.releaseDesktopFocus();
             root.openFolderPortal(px, py);
-        }
-        onPasteFolderRequested: {
-            const px = Math.round(root.lastContextX - 48);
-            const py = Math.round(root.lastContextY - 51);
-            root.releaseDesktopFocus();
-            root.pasteFolderFromClipboard(px, py);
         }
         onUndoRequested: {
             root.menuOpen = false;
@@ -1524,11 +1570,13 @@ PanelWindow {
 
     Shortcut {
         sequence: "Ctrl+V"
-        enabled: root.menuOpen
+        enabled: !root.anyWidgetWantsKeyboard
         onActivated: {
-            const px = Math.round(root.lastContextX - 48);
-            const py = Math.round(root.lastContextY - 51);
-            root.releaseDesktopFocus();
+            const bx = root.menuOpen ? root.lastContextX : (desktopHover.hovered ? desktopHover.point.position.x : root.lastPointerX);
+            const by = root.menuOpen ? root.lastContextY : (desktopHover.hovered ? desktopHover.point.position.y : root.lastPointerY);
+            const px = Math.round(bx - 48);
+            const py = Math.round(by - 51);
+            if (root.menuOpen) root.releaseDesktopFocus();
             root.pasteFolderFromClipboard(px, py);
         }
     }

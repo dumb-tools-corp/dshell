@@ -13,10 +13,26 @@ WidgetFrame {
 
     property var board: [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0]
     property int score: 0
+    property bool gameOver: false
+    property bool won2048: false
     property int best: parseInt(Config.getWidgetData("mini2048_best", 0)) || 0
 
     wantsKeyboardFocus: keyScope.activeFocus || boardHover.hovered
     function releaseFocus() { keyScope.focus = false; }
+
+    function canMove(b) {
+        for (let i = 0; i < 16; i++) {
+            if (b[i] === 0) return true;
+            const r = Math.floor(i / 4), c = i % 4;
+            if (c < 3 && b[i] === b[i + 1]) return true;
+            if (r < 3 && b[i] === b[i + 4]) return true;
+        }
+        return false;
+    }
+
+    function persistBoard() {
+        Config.setWidgetData("mini2048_state", { board: root.board, score: root.score });
+    }
 
     function addTile(b) {
         const empty = [];
@@ -31,6 +47,9 @@ WidgetFrame {
         addTile(b); addTile(b);
         board = b;
         score = 0;
+        gameOver = false;
+        won2048 = false;
+        persistBoard();
     }
 
     function slideLine(line) {
@@ -76,6 +95,11 @@ WidgetFrame {
             if (score > best) { best = score; Config.setWidgetData("mini2048_best", best); }
             addTile(b);
             board = b;
+            for (let i = 0; i < 16; i++) if (b[i] >= 2048) { won2048 = true; break; }
+            gameOver = !canMove(b);
+            persistBoard();
+        } else {
+            gameOver = !canMove(b);
         }
     }
 
@@ -88,7 +112,16 @@ WidgetFrame {
         return Theme.primary;
     }
 
-    Component.onCompleted: newGame()
+    Component.onCompleted: {
+        const saved = Config.getWidgetData("mini2048_state", null);
+        if (saved && Array.isArray(saved.board) && saved.board.length === 16) {
+            board = saved.board.slice();
+            score = Math.max(0, Number(saved.score) || 0);
+            gameOver = !canMove(board);
+        } else {
+            newGame();
+        }
+    }
 
     headerActions: [
         Text {
@@ -164,6 +197,22 @@ WidgetFrame {
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: keyScope.forceActiveFocus() }
                         }
                     }
+                }
+
+                Rectangle {
+                    visible: root.gameOver
+                    anchors.centerIn: parent
+                    width: g2048Col.implicitWidth + 24
+                    height: g2048Col.implicitHeight + 16
+                    radius: Config.cornerRadius
+                    color: Theme.alpha(Theme.surface, 0.94)
+                    border.width: 1; border.color: root.won2048 ? Theme.success : Theme.error
+                    Column {
+                        id: g2048Col; anchors.centerIn: parent; spacing: 2
+                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: root.won2048 ? "2048! NO MOVES" : "GAME OVER"; color: root.won2048 ? Theme.success : Theme.error; font.family: Theme.fontFamily; font.pixelSize: 11; font.bold: true }
+                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Click to start new game"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 9 }
+                    }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { keyScope.forceActiveFocus(); root.newGame(); } }
                 }
             }
 

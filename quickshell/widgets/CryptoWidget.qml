@@ -68,6 +68,7 @@ WidgetFrame {
                 } catch (e) {}
             }
         }
+        onExited: root.loading = false
     }
 
     Connections {
@@ -76,7 +77,7 @@ WidgetFrame {
     }
 
     onCoinIdsChanged: hydrateAndMaybeFetch(true)
-    Timer { interval: 30000; running: root.visible; repeat: true; onTriggered: root.hydrateAndMaybeFetch(false) }
+    Timer { interval: 30000; running: root.visible && root.isStackTop; repeat: true; onTriggered: root.hydrateAndMaybeFetch(false) }
     Component.onCompleted: hydrateAndMaybeFetch(false)
 
     headerActions: [
@@ -118,7 +119,8 @@ WidgetFrame {
                     anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 8
                     Text { Layout.fillWidth: true; text: cRow.modelData.name; elide: Text.ElideRight; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
                     Text {
-                        text: "$" + (cRow.modelData.price >= 100 ? cRow.modelData.price.toFixed(0) : cRow.modelData.price.toFixed(2))
+                        readonly property real p: Number(cRow.modelData.price) || 0
+                        text: "$" + (p >= 100 ? p.toFixed(0) : (p >= 1 ? p.toFixed(2) : (p >= 0.01 ? p.toFixed(4) : p.toFixed(6))))
                         color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 11; font.bold: true
                     }
                     Text {

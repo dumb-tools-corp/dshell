@@ -20,6 +20,11 @@ ColumnLayout {
         { val: 2, label: "180°" },
         { val: 3, label: "270°" }
     ]
+    readonly property var vrrChoices: [
+        { val: 0, label: "Off" },
+        { val: 1, label: "On" },
+        { val: 2, label: "Fullscreen" }
+    ]
 
     spacing: 12
 
@@ -357,6 +362,7 @@ ColumnLayout {
                             color: Theme.on_surface_variant
                         }
                         Text {
+                            visible: monCard.modelData.availableModes.length > 4
                             text: monCard.modesExpanded ? "Hide" : ("All (" + monCard.modelData.availableModes.length + ")")
                             font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true
                             color: Theme.primary
@@ -374,7 +380,7 @@ ColumnLayout {
 
                         Repeater {
                             model: monCard.modesExpanded
-                                   ? monCard.modelData.availableModes.slice(0, 12)
+                                   ? monCard.modelData.availableModes
                                    : monCard.modelData.availableModes.slice(0, 4)
                             delegate: Rectangle {
                                 id: mChip
@@ -403,6 +409,58 @@ ColumnLayout {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: Display.applyMonitor(monCard.modelData, { mode: mChip.modelData })
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Variable Refresh Rate (Adaptive Sync / VRR) selector
+                ColumnLayout {
+                    visible: !monCard.modelData.disabled
+                    Layout.fillWidth: true
+                    spacing: 4
+
+                    Text {
+                        text: "ADAPTIVE SYNC (VRR)"
+                        font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true; font.letterSpacing: 0.6
+                        color: Theme.on_surface_variant
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        Repeater {
+                            model: root.vrrChoices
+                            delegate: Rectangle {
+                                id: vrrChip
+                                required property var modelData
+                                readonly property int curVrr: typeof monCard.modelData.vrr === "number"
+                                    ? monCard.modelData.vrr
+                                    : (monCard.modelData.vrr ? 1 : 0)
+                                readonly property bool active: curVrr === modelData.val
+
+                                Layout.fillWidth: true
+                                implicitHeight: 24
+                                radius: Config.cornerRadius
+                                color: active ? Theme.primary : (vrrM.containsMouse ? Theme.surface : "transparent")
+                                border.width: 1
+                                border.color: active ? Theme.primary : Theme.outline_variant
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: vrrChip.modelData.label
+                                    font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: vrrChip.active
+                                    color: vrrChip.active ? Theme.on_primary : Theme.foreground
+                                }
+
+                                MouseArea {
+                                    id: vrrM
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: Display.setVrr(monCard.modelData.name, vrrChip.modelData.val)
                                 }
                             }
                         }

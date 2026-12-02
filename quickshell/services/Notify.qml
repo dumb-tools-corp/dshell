@@ -1,6 +1,7 @@
 pragma Singleton
 import QtQuick
 import Quickshell
+import Quickshell.Services.Notifications
 import ".."
 
 // One-line status feedback and dsearch daemon event notifications.
@@ -68,6 +69,47 @@ Singleton {
         Quickshell.execDetached([
             "notify-send", "--app-name=Quickshell", "--expire-time=2000", msg
         ]);
+    }
+
+    function send(summary, body, opts) {
+        const sum = String(summary || "").trim();
+        const b = String(body || "").trim();
+        if (!sum && !b) return;
+        const o = (opts && typeof opts === "object") ? opts : ({});
+        const nd = ShellState.notificationDaemon;
+        if (nd && typeof nd.upsertLocal === "function") {
+            let urg = NotificationUrgency.Normal;
+            if (o.urgency !== undefined && o.urgency !== null) {
+                if (typeof o.urgency === "string") {
+                    const u = o.urgency.toLowerCase();
+                    if (u === "low") urg = NotificationUrgency.Low;
+                    else if (u === "critical") urg = NotificationUrgency.Critical;
+                    else urg = NotificationUrgency.Normal;
+                } else {
+                    urg = Math.round(Number(o.urgency));
+                }
+            }
+            const inferred = inferGlyphAndTone(sum + " " + b);
+            const spec = {
+                key: String(o.key || ""),
+                appName: String(o.appName || "Quickshell"),
+                summary: sum || b,
+                body: sum ? b : "",
+                icon: String(o.icon || ""),
+                glyph: String(o.glyph || inferred.glyph || "󰂚"),
+                urgency: urg,
+                value: -1,
+                timeout: (o.timeout !== undefined && o.timeout !== null) ? Number(o.timeout) : 6000,
+                bypassDnd: !!o.bypassDnd
+            };
+            if (Array.isArray(o.actions)) spec.actions = o.actions;
+            if (typeof o.onAction === "function") spec.onAction = o.onAction;
+            if (typeof o.onDismiss === "function") spec.onDismiss = o.onDismiss;
+            if (typeof o.onExpire === "function") spec.onExpire = o.onExpire;
+            nd.upsertLocal(spec);
+            return;
+        }
+        status(sum && b ? (sum + " — " + b) : (sum || b));
     }
 
     function dsearch(title, body, urgency, syncKey) {

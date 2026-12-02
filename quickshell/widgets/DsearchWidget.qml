@@ -19,7 +19,8 @@ WidgetFrame {
     expandedWidth: 368
     expandedHeight: 256
 
-    property bool daemonRunning: true
+    property bool checked: false
+    property bool daemonRunning: false
     property bool paused: false
     property string pauseReason: ""
     property int ocrQ: 0
@@ -45,8 +46,11 @@ WidgetFrame {
         command: ["dsearch", "status", "--json"]
         stdout: StdioCollector {
             onStreamFinished: {
+                root.checked = true;
                 try {
-                    const d = JSON.parse(text || "{}");
+                    const raw = (text || "").trim();
+                    if (!raw) throw new Error("empty");
+                    const d = JSON.parse(raw);
                     const dm = d.daemon || ({});
                     const q = d.queues || ({});
                     const p = d.pause || ({});
@@ -57,13 +61,27 @@ WidgetFrame {
                     root.pdfQ = (Number(q.pdf_queued) || 0) + (Number(q.pdf_processing) || 0);
                     root.embQ = Number(q.embedding_pending) || 0;
                     root.activeWorkers = Number(q.active_workers) || 0;
-                } catch (e) {}
+                } catch (e) {
+                    root.daemonRunning = false;
+                    root.paused = false;
+                    root.pauseReason = "";
+                    root.ocrQ = 0;
+                    root.pdfQ = 0;
+                    root.embQ = 0;
+                    root.activeWorkers = 0;
+                }
+            }
+        }
+        onExited: (code) => {
+            if (code !== 0) {
+                root.checked = true;
+                root.daemonRunning = false;
             }
         }
     }
 
     Timer { id: resyncT; interval: 450; repeat: false; onTriggered: root.refresh() }
-    Timer { interval: 10000; running: root.visible; repeat: true; onTriggered: root.refresh() }
+    Timer { interval: 10000; running: root.visible && root.isStackTop; repeat: true; onTriggered: root.refresh() }
     Component.onCompleted: refresh()
 
     ColumnLayout {
@@ -75,11 +93,11 @@ WidgetFrame {
             Layout.fillWidth: true; spacing: 8
             Rectangle {
                 width: 9; height: 9; radius: 4.5
-                color: !root.daemonRunning ? Theme.error : (root.paused ? Theme.warning : Theme.success)
+                color: !root.checked ? Theme.outline : (!root.daemonRunning ? Theme.error : (root.paused ? Theme.warning : Theme.success))
             }
             Text {
                 Layout.fillWidth: true
-                text: !root.daemonRunning ? "Daemon offline" : (root.paused ? ("Paused (" + (root.pauseReason || "manual") + ")") : "Indexing healthy")
+                text: !root.checked ? "Checking daemon…" : (!root.daemonRunning ? "Daemon offline" : (root.paused ? ("Paused (" + (root.pauseReason || "manual") + ")") : "Indexing healthy"))
                 elide: Text.ElideRight; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true
             }
         }

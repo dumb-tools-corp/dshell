@@ -79,6 +79,14 @@ WidgetFrame {
         persistState(true);
     }
 
+    function clearTimer() {
+        root.active = false;
+        root.leftSecs = 0;
+        root.endTimeMs = 0;
+        persistState(true);
+        ShellState.clearTimerIfSource("quicktimer");
+    }
+
     function syncShellTimer() {
         if (root.active && root.leftSecs > 0) {
             ShellState.timerSource = "quicktimer";
@@ -153,6 +161,14 @@ WidgetFrame {
                 border.width: 1; border.color: root.active ? Theme.warning : Theme.primary
                 Text { anchors.centerIn: parent; text: root.active ? "Pause" : "Resume"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.toggleActive() }
+            }
+            Rectangle {
+                visible: root.leftSecs > 0
+                width: 26; height: 26; radius: 4
+                color: clrM.containsMouse ? Theme.alpha(Theme.error, 0.22) : "transparent"
+                border.width: 1; border.color: clrM.containsMouse ? Theme.error : Theme.outline_variant
+                Text { anchors.centerIn: parent; text: "󰑐"; color: clrM.containsMouse ? Theme.error : Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 12 }
+                MouseArea { id: clrM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.clearTimer() }
             }
         }
 

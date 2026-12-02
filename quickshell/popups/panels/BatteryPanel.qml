@@ -16,6 +16,7 @@ ColumnLayout {
     readonly property bool isCharging: Battery.charging
     readonly property bool isDischarging: !Battery.plugged && Battery.hasBattery
     readonly property real watts: Battery.powerWatts
+    readonly property bool limit80Active: Battery.healthModeEnabled && !Battery.topUpOnce
     readonly property bool saverPolicyOn: Battery.healthModeEnabled || Battery.topUpOnce
 
     property int hoveredBarIdx: -1
@@ -106,6 +107,7 @@ ColumnLayout {
 
     // 2. Progress Bar with 80% Charge-Limit Notch
     Item {
+        visible: Battery.hasBattery
         Layout.fillWidth: true
         implicitHeight: 14
 
@@ -142,6 +144,7 @@ ColumnLayout {
 
     // 3. Two-Column Hardware & Power Rate Stats
     GridLayout {
+        visible: Battery.hasBattery
         Layout.fillWidth: true
         columns: 2
         columnSpacing: 18
@@ -176,10 +179,11 @@ ColumnLayout {
         }
     }
 
-    Divider {}
+    Divider { visible: Battery.hasBattery }
 
     // 4. 24-Hour Battery History Bar Chart
     ColumnLayout {
+        visible: Battery.hasBattery
         Layout.fillWidth: true
         spacing: 8
 
@@ -297,9 +301,9 @@ ColumnLayout {
             Text { text: "Charge to only " + Battery.chargeLimitPercent + "%"; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; color: Theme.foreground }
             Item { Layout.fillWidth: true }
             ToggleSwitch {
-                checked: root.saverPolicyOn
+                checked: root.limit80Active
                 interactive: !Battery.limitBusy
-                onToggled: Battery.setHealthMode(!root.saverPolicyOn)
+                onToggled: Battery.setHealthMode(!root.limit80Active)
             }
         }
 
@@ -309,13 +313,12 @@ ColumnLayout {
                 text: "Top up to 100% once"
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSmall
-                font.italic: true
-                color: root.saverPolicyOn ? Theme.on_surface_variant : Theme.outline
+                color: Theme.foreground
             }
             Item { Layout.fillWidth: true }
             ToggleSwitch {
                 checked: Battery.topUpOnce
-                interactive: !Battery.limitBusy && root.saverPolicyOn
+                interactive: !Battery.limitBusy
                 onToggled: Battery.setTopUpOnce(!Battery.topUpOnce)
             }
         }

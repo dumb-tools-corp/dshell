@@ -65,6 +65,7 @@ Singleton {
     property bool hotspotActive: false
     property string hotspotName: ""
     property string vpnBusyName: ""
+    property string _pendingForgetSsid: ""
 
     readonly property bool anyVpnActive: vpnActive || tailscaleActive
     readonly property bool hasInternet: wiredConnected || isConnected
@@ -155,13 +156,15 @@ Singleton {
     }
 
     function disconnectWired() {
-        if (!wiredInterface) return;
+        if (!wiredInterface || actionProc.running) return;
+        root._pendingForgetSsid = "";
         actionProc.command = ["nmcli", "device", "disconnect", wiredInterface];
         actionProc.running = true;
     }
 
     function toggleVpn(name, currentlyActive) {
         if (!name || actionProc.running) return;
+        root._pendingForgetSsid = "";
         root.vpnBusyName = name;
         actionProc.command = ["nmcli", "connection", currentlyActive ? "down" : "up", name];
         actionProc.running = true;
@@ -169,6 +172,7 @@ Singleton {
 
     function toggleTailscale() {
         if (!tailscaleAvailable || actionProc.running) return;
+        root._pendingForgetSsid = "";
         root.vpnBusyName = "__tailscale__";
         actionProc.command = tailscaleActive
             ? ["sh", "-c", "tailscale down 2>/dev/null || pkexec tailscale down 2>/dev/null || true"]
@@ -178,6 +182,7 @@ Singleton {
 
     function stopHotspot() {
         if (!hotspotName || actionProc.running) return;
+        root._pendingForgetSsid = "";
         actionProc.command = ["nmcli", "connection", "down", hotspotName];
         actionProc.running = true;
     }
@@ -185,9 +190,19 @@ Singleton {
     function forgetNetwork(ssid) {
         const name = String(ssid || "").trim();
         if (!name || actionProc.running) return;
+        root._pendingForgetSsid = name;
         actionProc.command = ["nmcli", "connection", "delete", "id", name];
         actionProc.running = true;
-        Notify.status("Forgot Wi-Fi: " + name);
+    }
+
+    function isRelevantNmEvent(line) {
+        const raw = String(line || "").trim();
+        if (raw.length === 0) return false;
+        const low = raw.toLowerCase();
+        // Ignore noisy container/virtual bridge interface churn
+        if (/^(veth|docker|br-|virbr|cni|flannel|cali|podman)/.test(low)) return false;
+        if (low.indexOf(": veth") >= 0) return false;
+        return /\b(connected|disconnected|connecting|unavailable|enabled|disabled|wifi|wi-fi|vpn|wireguard|tun\d*|tailscale|added|removed|primary connection|connectivity is now)\b/.test(low);
     }
 
     function parseDetails(raw) {
@@ -311,7 +326,7 @@ Singleton {
 
     Timer {
         id: refreshDebounce
-        interval: 350
+        interval: 800
         repeat: false
         onTriggered: root.refreshDetails()
     }
@@ -326,7 +341,13 @@ Singleton {
 
     Process {
         id: actionProc
-        onExited: {
+        onExited: (exitCode) => {
+            const forgotten = root._pendingForgetSsid;
+            root._pendingForgetSsid = "";
+            if (forgotten.length > 0) {
+                if (exitCode === 0) Notify.status("Forgot Wi-Fi: " + forgotten);
+                else Notify.status("Failed to forget Wi-Fi: " + forgotten);
+            }
             root.vpnBusyName = "";
             refreshDebounce.restart();
         }
@@ -340,7 +361,8 @@ Singleton {
             "echo '===SECTION==='; " +
             "nmcli -t -f NAME,UUID,TYPE,ACTIVE connection show 2>/dev/null; " +
             "echo '===SECTION==='; " +
-            "for c in $(nmcli -t -f NAME,TYPE connection show --active 2>/dev/null | awk -F: '$2==\"802-11-wireless\"{print $1}'); do " +
+            "nmcli -t -f NAME,TYPE connection show --active 2>/dev/null | awk -F: '$NF==\"802-11-wireless\"{sub(/:802-11-wireless$/,\"\"); gsub(/\\\\:/,\":\"); print}' | while IFS= read -r c; do " +
+            "  [ -z \"$c\" ] && continue; " +
             "  m=$(nmcli -g 802-11-wireless.mode connection show \"$c\" 2>/dev/null); " +
             "  if [ \"$m\" = \"ap\" ]; then echo \"$c\"; break; fi; " +
             "done; " +
@@ -359,7 +381,7 @@ Singleton {
         command: ["nmcli", "monitor"]
         stdout: SplitParser {
             onRead: (line) => {
-                if (line && line.trim().length > 0) refreshDebounce.restart();
+                if (root.isRelevantNmEvent(line)) refreshDebounce.restart();
             }
         }
     }

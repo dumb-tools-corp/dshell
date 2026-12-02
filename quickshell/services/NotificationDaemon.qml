@@ -202,13 +202,16 @@ Scope {
                 appName: app,
                 summary: String(it.summary || ""),
                 body: String(it.body || ""),
+                icon: String(it.icon || ""),
                 glyph: String(it.glyph || ""),
                 urgency: Number(it.urgency) || 1,
                 ts: Number(it.ts) || 0
             };
             if (!map[app]) {
-                map[app] = { appName: app, glyph: copy.glyph, latestTs: copy.ts, maxUrgency: copy.urgency, items: [] };
+                map[app] = { appName: app, icon: copy.icon, glyph: copy.glyph, latestTs: copy.ts, maxUrgency: copy.urgency, items: [] };
                 order.push(app);
+            } else if (!map[app].icon && copy.icon) {
+                map[app].icon = copy.icon;
             }
             map[app].items.push(copy);
             if (copy.urgency > map[app].maxUrgency) map[app].maxUrgency = copy.urgency;
@@ -542,13 +545,15 @@ Scope {
             actions: JSON.stringify(acts)
         };
 
+        // Muted apps (non-critical, non-OSD) are dropped before history so they never pollute history or unreadCount.
+        if (urgency !== NotificationUrgency.Critical && !isOsd && data.appName && Config.isNotificationAppMuted(data.appName)) {
+            return;
+        }
+
         root.recordHistory(data, isTransientOsd);
 
-        // Not tracking a notification makes Quickshell drop it, so DND & per-app mute need nothing more.
-        if (urgency !== NotificationUrgency.Critical) {
-            if (root.dnd && !isOsd) return;
-            if (!isOsd && data.appName && Config.isNotificationAppMuted(data.appName)) return;
-        }
+        // Not tracking a notification makes Quickshell drop it, so DND needs nothing more.
+        if (urgency !== NotificationUrgency.Critical && root.dnd && !isOsd) return;
 
         n.tracked = true;
 
@@ -578,11 +583,18 @@ Scope {
     // Watches ~/.local/state/dsearch/events.jsonl with zero polling overhead to
     // surface browser captures, OCR batch completions, and inotify watch limits.
     property double lastDsearchEventId: -1
+    property int _lastDsearchEventCount: -1
 
     function processDsearchEvents(raw) {
-        const lines = String(raw || "").split("\n").filter(l => l.trim().length > 0);
+        const rawLines = String(raw || "").split("\n");
+        const lines = [];
+        for (let i = 0; i < rawLines.length; i++) {
+            const trimmed = rawLines[i].trim();
+            if (trimmed.length > 0) lines.push(trimmed);
+        }
         if (lines.length === 0) {
             if (lastDsearchEventId < 0) lastDsearchEventId = 0;
+            _lastDsearchEventCount = 0;
             return;
         }
         // On first load, jump cursor to the latest existing event so shell reloads
@@ -594,9 +606,15 @@ Scope {
             } catch (e) {
                 lastDsearchEventId = 0;
             }
+            _lastDsearchEventCount = lines.length;
             return;
         }
-        for (let i = 0; i < lines.length; i++) {
+        // Only parse newly appended lines; if the file was rotated/truncated, scan from 0.
+        const startIdx = (_lastDsearchEventCount >= 0 && lines.length >= _lastDsearchEventCount)
+            ? _lastDsearchEventCount
+            : 0;
+        _lastDsearchEventCount = lines.length;
+        for (let i = startIdx; i < lines.length; i++) {
             try {
                 const ev = JSON.parse(lines[i]);
                 const id = Number(ev.id) || 0;
@@ -617,7 +635,10 @@ Scope {
         printErrors: false
         onFileChanged: reload()
         onLoaded: root.processDsearchEvents(text())
-        onLoadFailed: if (root.lastDsearchEventId < 0) root.lastDsearchEventId = 0
+        onLoadFailed: {
+            if (root.lastDsearchEventId < 0) root.lastDsearchEventId = 0;
+            root._lastDsearchEventCount = 0;
+        }
     }
 
     // ---------------------------------------------------------------- server
@@ -668,8 +689,11 @@ Scope {
 
         PanelWindow {
             screen: root.targetScreen
+            readonly property int baseBottomMargin: (Config.barPosition === "bottom" && !Config.autoHideBar)
+                ? (Theme.barHeight + Theme.barMargin + Theme.popupGapBottom)
+                : root.bottomMargin
             anchors.bottom: true
-            margins.bottom: ShellState.osdVisible ? 110 : root.bottomMargin
+            margins.bottom: ShellState.osdVisible ? (baseBottomMargin + 60) : baseBottomMargin
             implicitWidth: Math.max(256, stack.implicitWidth)
             implicitHeight: stack.implicitHeight
             color: "transparent"
@@ -730,6 +754,33 @@ Scope {
             property int selectedIndex: -1
             property int ageTick: 0
             readonly property bool open: root.centerOpen
+            readonly property bool isBottomBar: Config.barPosition === "bottom"
+
+            // Ordered list of currently visible notification HIDs across Flat or Grouped views.
+            readonly property var visibleNavHids: {
+                const _rev = root.historyRev;
+                const _col = root.collapsedApps;
+                const out = [];
+                if (!root.groupByApp) {
+                    for (let i = 0; i < historyModel.count; i++) {
+                        out.push(historyModel.get(i).hid);
+                    }
+                    return out;
+                }
+                const groups = root.buildGroupedHistory();
+                for (let g = 0; g < groups.length; g++) {
+                    const grp = groups[g];
+                    const collapsed = grp.items.length > 1 && !!(_col && _col[grp.appName]);
+                    if (collapsed) continue;
+                    for (let j = 0; j < grp.items.length; j++) {
+                        out.push(grp.items[j].hid);
+                    }
+                }
+                return out;
+            }
+            readonly property int selectedHid: (selectedIndex >= 0 && selectedIndex < visibleNavHids.length)
+                ? visibleNavHids[selectedIndex]
+                : -1
 
             Timer {
                 interval: 60000
@@ -739,15 +790,21 @@ Scope {
             }
 
             function clampSelection() {
-                if (historyModel.count === 0) selectedIndex = -1;
-                else if (selectedIndex >= historyModel.count) selectedIndex = historyModel.count - 1;
+                const len = visibleNavHids.length;
+                if (len === 0) selectedIndex = -1;
+                else if (selectedIndex >= len) selectedIndex = len - 1;
+                else if (selectedIndex < 0 && len > 0) selectedIndex = 0;
             }
+
+            onVisibleNavHidsChanged: clampSelection()
 
             visible: open || _closing
             screen: root.targetScreen
-            anchors.top: true
+            anchors.top: !isBottomBar
+            anchors.bottom: isBottomBar
             anchors.right: true
-            margins.top: Theme.barHeight + Theme.barMargin + Theme.popupGapTop
+            margins.top: isBottomBar ? 0 : (Theme.barHeight + Theme.barMargin + Theme.popupGapTop)
+            margins.bottom: isBottomBar ? (Theme.barHeight + Theme.barMargin + Theme.popupGapBottom) : 0
             margins.right: Theme.popupGapRight
             implicitWidth: 364
             implicitHeight: Math.min(620, Math.max(220, centerCol.implicitHeight + 28))
@@ -804,22 +861,23 @@ Scope {
                 id: centerKeyScope
                 focus: true
                 Keys.onPressed: (ev) => {
+                    const navLen = centerWin.visibleNavHids.length;
                     if (ev.key === Qt.Key_Down || ev.key === Qt.Key_J) {
-                        if (historyModel.count > 0) {
-                            centerWin.selectedIndex = (centerWin.selectedIndex + 1) % historyModel.count;
-                            historyList.positionViewAtIndex(centerWin.selectedIndex, ListView.Contain);
+                        if (navLen > 0) {
+                            centerWin.selectedIndex = (centerWin.selectedIndex + 1) % navLen;
+                            if (!root.groupByApp) historyList.positionViewAtIndex(centerWin.selectedIndex, ListView.Contain);
                         }
                         ev.accepted = true;
                     } else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_K) {
-                        if (historyModel.count > 0) {
-                            centerWin.selectedIndex = centerWin.selectedIndex <= 0 ? (historyModel.count - 1) : (centerWin.selectedIndex - 1);
-                            historyList.positionViewAtIndex(centerWin.selectedIndex, ListView.Contain);
+                        if (navLen > 0) {
+                            centerWin.selectedIndex = centerWin.selectedIndex <= 0 ? (navLen - 1) : (centerWin.selectedIndex - 1);
+                            if (!root.groupByApp) historyList.positionViewAtIndex(centerWin.selectedIndex, ListView.Contain);
                         }
                         ev.accepted = true;
                     } else if (ev.key === Qt.Key_Delete || ev.key === Qt.Key_Backspace
                                || (ev.key === Qt.Key_D && !(ev.modifiers & Qt.ShiftModifier))) {
-                        if (centerWin.selectedIndex >= 0 && centerWin.selectedIndex < historyModel.count) {
-                            root.removeHistory(historyModel.get(centerWin.selectedIndex).hid);
+                        if (centerWin.selectedHid >= 0) {
+                            root.removeHistory(centerWin.selectedHid);
                             centerWin.clampSelection();
                         }
                         ev.accepted = true;
@@ -852,7 +910,7 @@ Scope {
             y: 0
             opacity: centerWin._animShown ? 1.0 : 0.0
             scale: centerWin._animShown ? 1.0 : 0.975
-            transformOrigin: Item.TopRight
+            transformOrigin: centerWin.isBottomBar ? Item.BottomRight : Item.TopRight
             Behavior on y { NumberAnimation { duration: centerWin._animShown ? 175 : 130; easing.type: centerWin._animShown ? Easing.OutCubic : Easing.InCubic } }
             Behavior on opacity { NumberAnimation { duration: centerWin._animShown ? 160 : 120; easing.type: centerWin._animShown ? Easing.OutCubic : Easing.InCubic } }
             Behavior on scale { NumberAnimation { duration: centerWin._animShown ? 175 : 130; easing.type: centerWin._animShown ? Easing.OutCubic : Easing.InCubic } }
@@ -1070,8 +1128,18 @@ Scope {
                                                 text: grpSec.collapsed ? "▸" : "▾"
                                                 color: Theme.primary; font.family: Theme.fontFamily; font.pixelSize: 11; font.bold: true
                                             }
+                                            Image {
+                                                id: grpHdrIcon
+                                                visible: grpSec.modelData.icon.length > 0 && status === Image.Ready
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: 14; height: 14
+                                                source: grpSec.modelData.icon
+                                                sourceSize: Qt.size(28, 28)
+                                                fillMode: Image.PreserveAspectFit
+                                                asynchronous: true
+                                            }
                                             Text {
-                                                visible: grpSec.modelData.glyph.length > 0
+                                                visible: grpSec.modelData.glyph.length > 0 && !grpHdrIcon.visible
                                                 text: grpSec.modelData.glyph
                                                 color: grpSec.modelData.maxUrgency === 2 ? Theme.error : Theme.primary
                                                 font.family: Theme.fontFamily; font.pixelSize: 11
@@ -1130,13 +1198,14 @@ Scope {
                                         delegate: Rectangle {
                                             id: gCard
                                             required property var modelData
+                                            readonly property bool isSelected: centerWin.selectedHid === modelData.hid
                                             width: grpSec.width
                                             implicitHeight: gBodyCol.implicitHeight + 14
                                             height: implicitHeight
                                             radius: Config.cornerRadius
-                                            color: Theme.alpha(Theme.surface_variant, 0.62)
-                                            border.width: 1
-                                            border.color: gCard.modelData.urgency === 2 ? Theme.alpha(Theme.error, 0.65) : Theme.outline_variant
+                                            color: isSelected ? Theme.surface_variant : Theme.alpha(Theme.surface_variant, 0.62)
+                                            border.width: isSelected ? 2 : 1
+                                            border.color: isSelected ? Theme.primary : (gCard.modelData.urgency === 2 ? Theme.alpha(Theme.error, 0.65) : Theme.outline_variant)
 
                                             Rectangle {
                                                 width: 3; height: parent.height; radius: Config.cornerRadius
@@ -1146,13 +1215,23 @@ Scope {
                                             Column {
                                                 id: gBodyCol
                                                 anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                                                anchors.leftMargin: 12; anchors.rightMargin: 28; anchors.topMargin: 7
+                                                anchors.leftMargin: 12; anchors.rightMargin: (!grpSec.multi) ? 44 : 28; anchors.topMargin: 7
                                                 spacing: 2
 
                                                 Row {
                                                     spacing: 6
+                                                    Image {
+                                                        id: gCardIcon
+                                                        visible: !grpSec.multi && gCard.modelData.icon.length > 0 && status === Image.Ready
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        width: 14; height: 14
+                                                        source: gCard.modelData.icon
+                                                        sourceSize: Qt.size(28, 28)
+                                                        fillMode: Image.PreserveAspectFit
+                                                        asynchronous: true
+                                                    }
                                                     Text {
-                                                        visible: !grpSec.multi && gCard.modelData.glyph.length > 0
+                                                        visible: !grpSec.multi && gCard.modelData.glyph.length > 0 && !gCardIcon.visible
                                                         text: gCard.modelData.glyph
                                                         font.family: Theme.fontFamily; font.pixelSize: 11
                                                         color: gCard.modelData.urgency === 2 ? Theme.error : Theme.primary
@@ -1191,15 +1270,32 @@ Scope {
                                                 }
                                             }
 
-                                            Text {
+                                            Row {
                                                 anchors.top: parent.top; anchors.right: parent.right
                                                 anchors.topMargin: 5; anchors.rightMargin: 8
-                                                text: "×"
-                                                font.family: Theme.fontFamily; font.pixelSize: 14
-                                                color: gRmM.containsMouse ? Theme.error : Theme.outline
-                                                MouseArea {
-                                                    id: gRmM; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                                    onClicked: root.removeHistory(gCard.modelData.hid)
+                                                spacing: 8
+
+                                                Text {
+                                                    visible: !grpSec.multi && gCard.modelData.appName.length > 0
+                                                             && gCard.modelData.appName !== "System" && gCard.modelData.appName !== "Quickshell"
+                                                    readonly property bool appMuted: Config.isNotificationAppMuted(gCard.modelData.appName)
+                                                    text: appMuted ? "󰂛" : "󰂚"
+                                                    font.family: Theme.fontFamily; font.pixelSize: 11
+                                                    color: appMuted ? Theme.warning : (gSingleMuteM.containsMouse ? Theme.primary : Theme.outline)
+                                                    MouseArea {
+                                                        id: gSingleMuteM; anchors.fill: parent; anchors.margins: -3; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                        onClicked: Config.toggleMutedNotificationApp(gCard.modelData.appName)
+                                                    }
+                                                }
+
+                                                Text {
+                                                    text: "×"
+                                                    font.family: Theme.fontFamily; font.pixelSize: 14
+                                                    color: gRmM.containsMouse ? Theme.error : Theme.outline
+                                                    MouseArea {
+                                                        id: gRmM; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                        onClicked: root.removeHistory(gCard.modelData.hid)
+                                                    }
                                                 }
                                             }
                                         }
@@ -1227,6 +1323,7 @@ Scope {
                             required property string appName
                             required property string summary
                             required property string body
+                            required property string icon
                             required property string glyph
                             required property int urgency
                             required property double ts
@@ -1249,13 +1346,23 @@ Scope {
                                 id: hBodyCol
                                 anchors.left: parent.left; anchors.right: parent.right
                                 anchors.top: parent.top
-                                anchors.leftMargin: 12; anchors.rightMargin: 28; anchors.topMargin: 8
+                                anchors.leftMargin: 12; anchors.rightMargin: 44; anchors.topMargin: 8
                                 spacing: 3
 
                                 Row {
                                     spacing: 6
+                                    Image {
+                                        id: hCardIcon
+                                        visible: hCard.icon.length > 0 && status === Image.Ready
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 14; height: 14
+                                        source: hCard.icon
+                                        sourceSize: Qt.size(28, 28)
+                                        fillMode: Image.PreserveAspectFit
+                                        asynchronous: true
+                                    }
                                     Text {
-                                        visible: hCard.glyph.length > 0
+                                        visible: hCard.glyph.length > 0 && !hCardIcon.visible
                                         text: hCard.glyph
                                         font.family: Theme.fontFamily; font.pixelSize: 11
                                         color: hCard.urgency === 2 ? Theme.error : Theme.primary

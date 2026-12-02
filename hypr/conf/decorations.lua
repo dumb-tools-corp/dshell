@@ -1,3 +1,7 @@
+local ok_colors, colors = pcall(require, "conf.colors")
+local active_border = (ok_colors and type(colors) == "table" and colors.color4) or "0xffffffff"
+local inactive_border = (ok_colors and type(colors) == "table" and colors.color0) or "0xff595959"
+
 hl.config({
 
 	general = {
@@ -8,8 +12,8 @@ hl.config({
 		resize_on_border = true,
 		allow_tearing = false,
 		col = {
-			active_border = "0xffffffff",
-			inactive_border = "0xff595959",
+			active_border = active_border,
+			inactive_border = inactive_border,
 		},
 	},
 
@@ -27,8 +31,8 @@ hl.config({
 	decoration = {
 		rounding = 0,
 		rounding_power = 4.0,
-		active_opacity = 0.92,
-		inactive_opacity = 0.95,
+		active_opacity = 0.98,
+		inactive_opacity = 0.93,
 		dim_inactive = true,
 		dim_strength = 0.05,
 		dim_special = 0.35,

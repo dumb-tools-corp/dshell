@@ -29,6 +29,19 @@ Row {
         return c;
     }
 
+    readonly property var orderedTrayItems: {
+        const vals = (SystemTray.items && SystemTray.items.values) ? SystemTray.items.values : [];
+        const active = [];
+        const passive = [];
+        for (let i = 0; i < vals.length; i++) {
+            const it = vals[i];
+            if (!it) continue;
+            if (it.status === Status.Passive) passive.push(it);
+            else active.push(it);
+        }
+        return active.concat(passive);
+    }
+
     spacing: 0
     visible: visibleTrayCount > 0
 
@@ -37,11 +50,12 @@ Row {
 
         required property var modelData
         property var trayRoot: null
-        property bool passiveGroup: false
         readonly property var item: modelData
-        readonly property bool belongsHere: (item.status === Status.Passive) === passiveGroup
 
         readonly property string appKey: item ? String(item.id || item.title || "").trim() : ""
+        readonly property string tooltipText: item
+            ? String(item.tooltipTitle || item.title || item.id || "").trim()
+            : ""
         readonly property bool hiddenByUser: {
             const _h = Config.trayHiddenApps;
             return Config.isTrayAppHidden(appKey);
@@ -50,8 +64,26 @@ Row {
         readonly property bool isHovered: trayHover.hovered && (!trayRoot || !trayRoot.parentBar || trayRoot.parentBar.pointerInsideBar)
         readonly property bool isActive: !!trayRoot && !!trayRoot.parentBar && trayRoot.parentBar.activePopup === "traymenu" && trayRoot.parentBar.trayItem === entry.item
 
+        onIsHoveredChanged: {
+            const bar = entry.trayRoot ? entry.trayRoot.parentBar : null;
+            if (!bar || !bar.showTooltip) return;
+            if (isHovered && !isActive && bar.activePopup === "" && tooltipText.length > 0) {
+                bar.showTooltip(entry, tooltipText);
+            } else {
+                bar.hideTooltip(entry);
+            }
+        }
+        onTooltipTextChanged: {
+            const bar = entry.trayRoot ? entry.trayRoot.parentBar : null;
+            if (isHovered && bar && bar.updateTooltip) bar.updateTooltip(entry, tooltipText);
+        }
+        Component.onDestruction: {
+            const bar = entry.trayRoot ? entry.trayRoot.parentBar : null;
+            if (bar && bar.hideTooltip) bar.hideTooltip(entry);
+        }
+
         visible: !hiddenByUser
-        width: (trayRoot && trayRoot.entriesShown && belongsHere && !hiddenByUser) ? Theme.moduleWidth : 0
+        width: (trayRoot && trayRoot.entriesShown && !hiddenByUser) ? Theme.moduleWidth : 0
         height: Theme.barHeight
         clip: true
         color: (isHovered || isActive) ? (trayRoot ? trayRoot.hoverColor : Theme.alpha(Theme.foreground, 0.08)) : "transparent"
@@ -65,6 +97,7 @@ Row {
         function openMenu() {
             const bar = entry.trayRoot ? entry.trayRoot.parentBar : null;
             if (!bar || !entry.item) return;
+            if (bar.hideTooltip) bar.hideTooltip(entry);
             const same = bar.activePopup === "traymenu" && bar.trayItem === entry.item;
             bar.trayItem = entry.item;
             bar.trayAnchor = entry;
@@ -188,19 +221,10 @@ Row {
     }
 
     Repeater {
-        id: activeRepeater
-        model: SystemTray.items
+        id: trayRepeater
+        model: root.orderedTrayItems
         delegate: TrayEntry {
             trayRoot: root
-            passiveGroup: false
-        }
-    }
-
-    Repeater {
-        model: SystemTray.items
-        delegate: TrayEntry {
-            trayRoot: root
-            passiveGroup: true
         }
     }
 }

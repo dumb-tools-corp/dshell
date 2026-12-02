@@ -20,12 +20,25 @@ ColumnLayout {
 
     readonly property string qLower: String(searchQuery || "").trim().toLowerCase()
     readonly property bool filtering: qLower.length > 0
+    property string wpPickerSlot: ""  // "" | "day" | "night"
 
     spacing: 14
 
     function matchCard(keywords) {
         if (!filtering) return true;
         return String(keywords || "").toLowerCase().indexOf(qLower) >= 0;
+    }
+
+    function strengthStr(key, fallback) {
+        const val = root.dthemeStrengths ? root.dthemeStrengths[key] : undefined;
+        return (val !== undefined && val !== null) ? Number(val).toFixed(2) : Number(fallback).toFixed(2);
+    }
+
+    function basename(path) {
+        const s = String(path || "").trim();
+        if (!s) return "";
+        const idx = s.lastIndexOf("/");
+        return idx >= 0 ? s.slice(idx + 1) : s;
     }
 
     SettingCard {
@@ -107,7 +120,7 @@ ColumnLayout {
         SettingChoiceRow {
             title: "Surface preset strength"
             subtitle: "0.0 = wallpaper-derived · 1.0 = pure preset"
-            currentValue: Number(root.dthemeStrengths.surfaces || 1.0).toFixed(2)
+            currentValue: root.strengthStr("surfaces", 1.0)
             choices: [
                 { label: "0.0", value: "0.00" },
                 { label: "0.35", value: "0.35" },
@@ -120,7 +133,7 @@ ColumnLayout {
         SettingChoiceRow {
             title: "Accent preset strength"
             subtitle: "Blend accent color between wallpaper and preset"
-            currentValue: Number(root.dthemeStrengths.accents || 0.0).toFixed(2)
+            currentValue: root.strengthStr("accents", 0.0)
             choices: [
                 { label: "0.0", value: "0.00" },
                 { label: "0.35", value: "0.35" },
@@ -132,7 +145,7 @@ ColumnLayout {
         Divider {}
         SettingChoiceRow {
             title: "Global blend strength"
-            currentValue: Number(root.dthemeStrengths.global || 0.5).toFixed(2)
+            currentValue: root.strengthStr("global", 0.5)
             choices: [
                 { label: "0.0", value: "0.00" },
                 { label: "0.50", value: "0.50" },
@@ -271,6 +284,191 @@ ColumnLayout {
             title: "Night theme start hour"
             value: Config.nightThemeHour; minVal: 16; maxVal: 23; step: 1; suffix: ":00"
             onChanged: (v) => HyprSettings.setConfig("nightThemeHour", v, "Night start hour")
+        }
+
+        // Day / Night wallpaper pickers (when auto schedule is active)
+        Divider { visible: Config.autoThemeSchedule }
+        ColumnLayout {
+            visible: Config.autoThemeSchedule
+            Layout.fillWidth: true
+            spacing: 8
+
+            Repeater {
+                model: [
+                    { slot: "day",   key: "dayWallpaper",   title: "Day wallpaper",   glyph: "󰖙", path: Config.dayWallpaper },
+                    { slot: "night", key: "nightWallpaper", title: "Night wallpaper", glyph: "󰖔", path: Config.nightWallpaper }
+                ]
+                delegate: ColumnLayout {
+                    id: schedWpRow
+                    required property var modelData
+                    readonly property bool pickerOpen: root.wpPickerSlot === modelData.slot
+                    readonly property string curPath: String(modelData.path || "")
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Rectangle {
+                            Layout.preferredWidth: 42
+                            Layout.preferredHeight: 26
+                            radius: Config.cornerRadius
+                            color: Theme.background
+                            border.width: 1
+                            border.color: schedWpRow.curPath.length > 0 ? Theme.primary : Theme.outline_variant
+                            clip: true
+
+                            Image {
+                                id: swThumb
+                                anchors.fill: parent
+                                source: schedWpRow.curPath.length > 0 ? ("file://" + schedWpRow.curPath) : ""
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                sourceSize: Qt.size(84, 52)
+                                visible: status === Image.Ready
+                            }
+                            Text {
+                                anchors.centerIn: parent
+                                visible: !swThumb.visible
+                                text: schedWpRow.modelData.glyph
+                                color: Theme.on_surface_variant
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 12
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Text {
+                                Layout.fillWidth: true
+                                text: schedWpRow.modelData.title
+                                color: Theme.foreground
+                                font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                text: schedWpRow.curPath.length > 0 ? root.basename(schedWpRow.curPath) : "Not set (keeps current wallpaper)"
+                                color: Theme.on_surface_variant
+                                font.family: Theme.fontFamily; font.pixelSize: 10
+                            }
+                        }
+
+                        Rectangle {
+                            visible: (root.activeWallpaper || Theme.activeWallpaperPath || "").length > 0
+                            Layout.preferredWidth: useCurLbl.implicitWidth + 12
+                            Layout.preferredHeight: 24
+                            radius: Config.cornerRadius
+                            color: useCurM.containsMouse ? Theme.surface_variant : Theme.surface
+                            border.width: 1; border.color: Theme.outline_variant
+                            Text {
+                                id: useCurLbl; anchors.centerIn: parent
+                                text: "Use Current"
+                                color: Theme.foreground
+                                font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true
+                            }
+                            MouseArea {
+                                id: useCurM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    const p = root.activeWallpaper || Theme.activeWallpaperPath || "";
+                                    if (p.length > 0) HyprSettings.setConfig(schedWpRow.modelData.key, p, schedWpRow.modelData.title);
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            visible: root.wallpapers.length > 0
+                            Layout.preferredWidth: pickWpLbl.implicitWidth + 12
+                            Layout.preferredHeight: 24
+                            radius: Config.cornerRadius
+                            color: schedWpRow.pickerOpen ? Theme.primary : (pickWpM.containsMouse ? Theme.surface_variant : Theme.surface)
+                            border.width: 1; border.color: schedWpRow.pickerOpen ? Theme.primary : Theme.outline_variant
+                            Text {
+                                id: pickWpLbl; anchors.centerIn: parent
+                                text: schedWpRow.pickerOpen ? "Done" : "Choose"
+                                color: schedWpRow.pickerOpen ? Theme.on_primary : Theme.foreground
+                                font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true
+                            }
+                            MouseArea {
+                                id: pickWpM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.wpPickerSlot = schedWpRow.pickerOpen ? "" : schedWpRow.modelData.slot
+                            }
+                        }
+
+                        Rectangle {
+                            visible: schedWpRow.curPath.length > 0
+                            Layout.preferredWidth: 24
+                            Layout.preferredHeight: 24
+                            radius: Config.cornerRadius
+                            color: clrWpM.containsMouse ? Theme.alpha(Theme.error, 0.2) : "transparent"
+                            border.width: 1; border.color: Theme.outline_variant
+                            Text {
+                                anchors.centerIn: parent; text: "×"
+                                color: clrWpM.containsMouse ? Theme.error : Theme.on_surface_variant
+                                font.family: Theme.fontFamily; font.pixelSize: 12; font.bold: true
+                            }
+                            MouseArea {
+                                id: clrWpM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: HyprSettings.setConfig(schedWpRow.modelData.key, "", schedWpRow.modelData.title)
+                            }
+                        }
+                    }
+
+                    GridLayout {
+                        visible: schedWpRow.pickerOpen && root.wallpapers.length > 0
+                        Layout.fillWidth: true
+                        columns: 4
+                        columnSpacing: 6
+                        rowSpacing: 6
+
+                        Repeater {
+                            model: root.wallpapers.slice(0, 8)
+                            delegate: Rectangle {
+                                id: pickCard
+                                required property var modelData
+                                readonly property bool chosen: schedWpRow.curPath === modelData.path
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 50
+                                radius: Config.cornerRadius
+                                color: Theme.background
+                                border.width: chosen ? 2 : 1
+                                border.color: chosen ? Theme.primary : (pkM.containsMouse ? Theme.foreground : Theme.outline_variant)
+                                clip: true
+
+                                Image {
+                                    anchors.fill: parent
+                                    source: (pickCard.modelData.thumb || pickCard.modelData.path) ? ("file://" + (pickCard.modelData.thumb || pickCard.modelData.path)) : ""
+                                    fillMode: Image.PreserveAspectCrop
+                                    asynchronous: true
+                                    sourceSize: Qt.size(160, 90)
+                                }
+
+                                MouseArea {
+                                    id: pkM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        HyprSettings.setConfig(schedWpRow.modelData.key, pickCard.modelData.path, schedWpRow.modelData.title);
+                                        root.wpPickerSlot = "";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    SettingCard {
+        visible: root.matchCard("lock screen privacy hide notifications clock media security")
+        heading: "LOCK SCREEN"
+
+        SettingToggleRow {
+            title: "Lock screen privacy mode"
+            subtitle: "Hide notification content & media details while the screen is locked"
+            checked: !!Config.lockScreenPrivacy
+            onToggled: HyprSettings.setConfig("lockScreenPrivacy", !Config.lockScreenPrivacy, "Lock screen privacy")
         }
     }
 }

@@ -181,35 +181,49 @@ PanelWindow {
         return barWindow.modIsLight(key) ? Qt.rgba(0, 0, 0, 0.30) : Qt.rgba(1, 1, 1, 0.32);
     }
 
+    property var loadedModules: ({})
+    property int loadedModulesRevision: 0
+
+    function registerModule(id, item) {
+        if (!id || !item) return;
+        const next = Object.assign({}, barWindow.loadedModules || {});
+        next[id] = item;
+        barWindow.loadedModules = next;
+        barWindow.loadedModulesRevision++;
+        if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false);
+    }
+
+    function unregisterModule(id, item) {
+        const cur = barWindow.loadedModules || {};
+        if (cur[id] !== item) return;
+        const next = Object.assign({}, cur);
+        delete next[id];
+        barWindow.loadedModules = next;
+        barWindow.loadedModulesRevision++;
+        if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false);
+    }
+
+    function moduleItem(id) {
+        const _rev = barWindow.loadedModulesRevision;
+        const m = barWindow.loadedModules;
+        return (m && m[id]) ? m[id] : null;
+    }
+
     function collectBarRegions() {
-        const items = [
-            { id: "ws",        item: wsMod },
-            { id: "layout",    item: layoutMod },
-            { id: "mpris",     item: mprisMod },
-            { id: "activity",  item: activityMod },
-            { id: "clock",     item: clockMod },
-            { id: "telemetry", item: telemetryMod },
-            { id: "tray",      item: trayMod },
-            { id: "bt",        item: btMod },
-            { id: "caffeine",  item: cafMod },
-            { id: "net",       item: netMod },
-            { id: "div1",      item: div1 },
-            { id: "vol",       item: volMod },
-            { id: "bell",      item: bellMod },
-            { id: "div2",      item: div2 },
-            { id: "bat",       item: batMod }
-        ];
+        const mods = barWindow.loadedModules || {};
+        const keys = Object.keys(mods);
         const sh = Math.max(120, Math.round(barWindow.screen ? barWindow.screen.height : 900));
         const regs = [];
-        for (let i = 0; i < items.length; i++) {
-            const it = items[i].item;
+        for (let i = 0; i < keys.length; i++) {
+            const k = keys[i];
+            const it = mods[k];
             if (!it || !it.visible || it.width <= 0 || it.height <= 0) continue;
             const p = it.mapToItem(barContent, 0, 0);
             const ry = barWindow.isBottom
                 ? Math.max(0, Math.round(sh - Theme.barMargin - barWindow.height + p.y))
                 : Math.max(0, Math.round(Theme.barMargin + p.y));
             regs.push({
-                id: items[i].id,
+                id: k,
                 x: Math.max(0, Math.round(Theme.barMargin + p.x)),
                 y: ry,
                 w: Math.max(4, Math.round(it.width)),
@@ -372,6 +386,7 @@ PanelWindow {
 
     Connections {
         target: Config
+        function onBarChanged() { if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(true); }
         function onBarLeftOrderChanged() { if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(true); }
         function onBarRightOrderChanged() { if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(true); }
     }
@@ -513,44 +528,29 @@ PanelWindow {
             Behavior on color { ColorAnimation { duration: 180 } }
         }
 
-        Item {
-            id: leftModules
-            anchors.left: parent.left
-            anchors.leftMargin: 0
-            anchors.verticalCenter: parent.verticalCenter
-            height: Theme.barHeight
-            readonly property var orderList: (Array.isArray(Config.barLeftOrder) && Config.barLeftOrder.length > 0)
-                ? Config.barLeftOrder : ["ws", "layout", "mpris", "activity"]
+        // Dynamic module component registry for Repeater + Loader zone rendering
+        function moduleComponent(id) {
+            if (id === "ws") return compWs;
+            if (id === "layout") return compLayout;
+            if (id === "mpris") return compMpris;
+            if (id === "activity") return compActivity;
+            if (id === "clock") return compClock;
+            if (id === "tray") return compTray;
+            if (id === "bt") return compBt;
+            if (id === "caffeine") return compCaffeine;
+            if (id === "net") return compNet;
+            if (id === "vol") return compVol;
+            if (id === "bell") return compBell;
+            if (id === "bat") return compBat;
+            if (id === "sep") return compSep;
+            return null;
+        }
 
-            function itemWidth(k) {
-                if (k === "ws") return wsMod.visible ? wsMod.width : 0;
-                if (k === "layout") return layoutMod.visible ? layoutMod.width : 0;
-                if (k === "mpris") return mprisMod.visible ? mprisMod.width : 0;
-                if (k === "activity") return activityMod.visible ? (activityMod.width + 6) : 0;
-                return 0;
-            }
-            function xFor(id) {
-                let x = 0;
-                for (let i = 0; i < orderList.length; i++) {
-                    const k = String(orderList[i]);
-                    if (k === id) return x + (id === "activity" && x > 0 ? 6 : 0);
-                    x += itemWidth(k);
-                }
-                return x;
-            }
-            width: {
-                let w = 0;
-                for (let i = 0; i < orderList.length; i++) w += itemWidth(String(orderList[i]));
-                return w;
-            }
-            onWidthChanged: if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false)
-
+        Component {
+            id: compWs
             Workspaces {
-                id: wsMod
-                x: leftModules.xFor("ws")
-                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
-                visible: Config.showWorkspaces
+                visible: true
                 fgColor: barWindow.modFg("ws")
                 mutedColor: barWindow.modWsMuted("ws")
                 hoverColor: barWindow.modHover("ws")
@@ -560,11 +560,10 @@ PanelWindow {
                 scrimColor: barWindow.modScrimBg("ws")
                 scrimBorder: barWindow.modScrimBorder("ws")
             }
-
+        }
+        Component {
+            id: compLayout
             LayoutModule {
-                id: layoutMod
-                x: leftModules.xFor("layout")
-                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 fgColor: barWindow.modFg("layout")
                 mutedColor: barWindow.modWsMuted("layout")
@@ -573,13 +572,11 @@ PanelWindow {
                 scrimColor: barWindow.modScrimBg("layout")
                 scrimBorder: barWindow.modScrimBorder("layout")
             }
-
+        }
+        Component {
+            id: compMpris
             MprisModule {
-                id: mprisMod
-                x: leftModules.xFor("mpris")
-                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
-                visible: Config.showMpris
                 fgColor: barWindow.modFg("mpris")
                 mutedColor: barWindow.modMuted("mpris")
                 hoverColor: barWindow.modHover("mpris")
@@ -589,11 +586,10 @@ PanelWindow {
                 scrimColor: barWindow.modScrimBg("mpris")
                 scrimBorder: barWindow.modScrimBorder("mpris")
             }
-
+        }
+        Component {
+            id: compActivity
             ActivityPillModule {
-                id: activityMod
-                x: leftModules.xFor("activity")
-                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 fgColor: barWindow.modFg("activity")
                 hoverColor: barWindow.modHover("activity")
@@ -601,107 +597,34 @@ PanelWindow {
                 haloColor: barWindow.modHalo("activity")
             }
         }
-
-        ClockModule {
-            id: clockMod
-            anchors.centerIn: parent
-            parentBar: barWindow
-            visible: Config.showClock
-            fgColor: barWindow.modFg("clock")
-            hoverColor: barWindow.modHover("clock")
-            textHalo: barWindow.modIsBusy("clock")
-            haloColor: barWindow.modHalo("clock")
-            useScrim: barWindow.modIsSplit("clock")
-            scrimColor: barWindow.modScrimBg("clock")
-            scrimBorder: barWindow.modScrimBorder("clock")
-            onWidthChanged: if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false)
+        Component {
+            id: compClock
+            ClockModule {
+                parentBar: barWindow
+                visible: true
+                fgColor: barWindow.modFg("clock")
+                hoverColor: barWindow.modHover("clock")
+                textHalo: barWindow.modIsBusy("clock")
+                haloColor: barWindow.modHalo("clock")
+                useScrim: barWindow.modIsSplit("clock")
+                scrimColor: barWindow.modScrimBg("clock")
+                scrimBorder: barWindow.modScrimBorder("clock")
+                onWidthChanged: if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false)
+            }
         }
-
-        Item {
-            id: rightModules
-            anchors.right: parent.right
-            anchors.rightMargin: 2
-            anchors.verticalCenter: parent.verticalCenter
-            height: Theme.barHeight
-            readonly property var orderList: (Array.isArray(Config.barRightOrder) && Config.barRightOrder.length > 0)
-                ? Config.barRightOrder : ["telemetry", "tray", "bt", "caffeine", "net", "vol", "bell", "bat"]
-
-            function itemWidth(k) {
-                if (k === "telemetry") return telemetryMod.visible ? telemetryMod.width : 0;
-                if (k === "tray") return trayMod.visible ? trayMod.width : 0;
-                if (k === "bt") return btMod.visible ? btMod.width : 0;
-                if (k === "caffeine") return cafMod.visible ? cafMod.width : 0;
-                if (k === "net") return netMod.visible ? netMod.width : 0;
-                if (k === "vol") return volMod.visible ? volMod.width : 0;
-                if (k === "bell") return bellMod.visible ? bellMod.width : 0;
-                if (k === "bat") return batMod.visible ? batMod.width : 0;
-                return 0;
-            }
-            function hasDividerBefore(k, idx) {
-                if (idx <= 0) return false;
-                if (k === "vol" && volMod.visible) return true;
-                if (k === "bat" && batMod.visible) return true;
-                return false;
-            }
-            function xFor(id) {
-                let x = 0;
-                for (let i = 0; i < orderList.length; i++) {
-                    const k = String(orderList[i]);
-                    const d = hasDividerBefore(k, i) ? 10 : 0;
-                    if (k === id) return x + d;
-                    x += d + itemWidth(k);
-                }
-                return x;
-            }
-            function divXBefore(id) {
-                let x = 0;
-                for (let i = 0; i < orderList.length; i++) {
-                    const k = String(orderList[i]);
-                    const d = hasDividerBefore(k, i) ? 10 : 0;
-                    if (k === id) return x;
-                    x += d + itemWidth(k);
-                }
-                return -100;
-            }
-            width: {
-                let w = 0;
-                for (let i = 0; i < orderList.length; i++) {
-                    const k = String(orderList[i]);
-                    w += (hasDividerBefore(k, i) ? 10 : 0) + itemWidth(k);
-                }
-                return w;
-            }
-            onWidthChanged: if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false)
-
-            SystemTelemetryModule {
-                id: telemetryMod
-                x: rightModules.xFor("telemetry")
-                anchors.verticalCenter: parent.verticalCenter
-                parentBar: barWindow
-                visible: Config.showSystemTelemetry
-                fgColor: barWindow.modFg("telemetry")
-                mutedColor: barWindow.modMuted("telemetry")
-                hoverColor: barWindow.modHover("telemetry")
-                textHalo: barWindow.modIsBusy("telemetry")
-                haloColor: barWindow.modHalo("telemetry")
-            }
-
+        Component {
+            id: compTray
             SystemTrayModule {
-                id: trayMod
-                x: rightModules.xFor("tray")
-                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
-                visible: Config.showTray
                 fgColor: barWindow.modFg("tray")
                 hoverColor: barWindow.modHover("tray")
             }
-
+        }
+        Component {
+            id: compBt
             BluetoothModule {
-                id: btMod
-                x: rightModules.xFor("bt")
-                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
-                visible: Config.showBluetooth
+                visible: true
                 fgColor: barWindow.modFg("bt")
                 mutedColor: barWindow.modMuted("bt")
                 hoverColor: barWindow.modHover("bt")
@@ -711,13 +634,12 @@ PanelWindow {
                 scrimColor: barWindow.modScrimBg("bt")
                 scrimBorder: barWindow.modScrimBorder("bt")
             }
-
+        }
+        Component {
+            id: compCaffeine
             CaffeineModule {
-                id: cafMod
-                x: rightModules.xFor("caffeine")
-                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
-                visible: Config.showCaffeine
+                visible: true
                 fgColor: barWindow.modFg("caffeine")
                 mutedColor: barWindow.modMuted("caffeine")
                 hoverColor: barWindow.modHover("caffeine")
@@ -727,13 +649,12 @@ PanelWindow {
                 scrimColor: barWindow.modScrimBg("caffeine")
                 scrimBorder: barWindow.modScrimBorder("caffeine")
             }
-
+        }
+        Component {
+            id: compNet
             NetworkModule {
-                id: netMod
-                x: rightModules.xFor("net")
-                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
-                visible: Config.showNetwork
+                visible: true
                 fgColor: barWindow.modFg("net")
                 mutedColor: barWindow.modMuted("net")
                 hoverColor: barWindow.modHover("net")
@@ -743,29 +664,10 @@ PanelWindow {
                 scrimColor: barWindow.modScrimBg("net")
                 scrimBorder: barWindow.modScrimBorder("net")
             }
-
-            // Subtle separators placed dynamically before Volume and Battery when not first in cluster.
-            Item {
-                id: div1
-                visible: rightModules.orderList.indexOf("vol") > 0 && volMod.visible
-                x: rightModules.divXBefore("vol")
-                anchors.verticalCenter: parent.verticalCenter
-                width: visible ? 10 : 0
-                height: Theme.barHeight
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: 1
-                    height: 14
-                    radius: Config.cornerRadius
-                    color: barWindow.modDividerColor("div1")
-                    Behavior on color { ColorAnimation { duration: 200 } }
-                }
-            }
-
+        }
+        Component {
+            id: compVol
             VolumeModule {
-                id: volMod
-                x: rightModules.xFor("vol")
-                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 fgColor: barWindow.modFg("vol")
                 mutedColor: barWindow.modMuted("vol")
@@ -776,14 +678,13 @@ PanelWindow {
                 scrimColor: barWindow.modScrimBg("vol")
                 scrimBorder: barWindow.modScrimBorder("vol")
             }
-
+        }
+        Component {
+            id: compBell
             NotificationBellModule {
-                id: bellMod
-                x: rightModules.xFor("bell")
-                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
                 notifications: barWindow.notifications
-                visible: Config.showNotificationsBell
+                visible: true
                 fgColor: barWindow.modFg("bell")
                 mutedColor: barWindow.modMuted("bell")
                 hoverColor: barWindow.modHover("bell")
@@ -793,30 +694,12 @@ PanelWindow {
                 scrimColor: barWindow.modScrimBg("bell")
                 scrimBorder: barWindow.modScrimBorder("bell")
             }
-
-            Item {
-                id: div2
-                visible: rightModules.orderList.indexOf("bat") > 0 && Config.showBattery
-                x: rightModules.divXBefore("bat")
-                anchors.verticalCenter: parent.verticalCenter
-                width: visible ? 10 : 0
-                height: Theme.barHeight
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: 1
-                    height: 14
-                    radius: Config.cornerRadius
-                    color: barWindow.modDividerColor("div2")
-                    Behavior on color { ColorAnimation { duration: 200 } }
-                }
-            }
-
+        }
+        Component {
+            id: compBat
             BatteryModule {
-                id: batMod
-                x: rightModules.xFor("bat")
-                anchors.verticalCenter: parent.verticalCenter
                 parentBar: barWindow
-                visible: Config.showBattery
+                visible: true
                 fgColor: barWindow.modFg("bat")
                 hoverColor: barWindow.modHover("bat")
                 textHalo: barWindow.modIsBusy("bat")
@@ -826,13 +709,142 @@ PanelWindow {
                 scrimBorder: barWindow.modScrimBorder("bat")
             }
         }
+        Component {
+            id: compSep
+            Item {
+                property string contrastKey: "sep"
+                width: 10
+                height: Theme.barHeight
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 1
+                    height: 14
+                    radius: Config.cornerRadius
+                    color: barWindow.modDividerColor(parent.contrastKey)
+                    Behavior on color { ColorAnimation { duration: 200 } }
+                }
+            }
+        }
 
-        // Visually and spatially invisible top-right corner trigger behind the charger/battery icon.
+        // Reusable zone slot delegate: Repeater -> Row -> optional gap + Loader
+        Component {
+            id: zoneSlotDelegate
+            Row {
+                id: slotWrap
+                required property string modelData
+                required property int index
+                readonly property string regId: modelData === "sep"
+                    ? ("sep_" + (parent && parent.objectName ? parent.objectName : "z") + "_" + index)
+                    : modelData
+                readonly property bool modVisible: modLoader.item ? (modLoader.item.visible && modLoader.item.width > 0) : false
+                readonly property bool showGap: index > 0 && modVisible && modelData === "activity"
+                height: Theme.barHeight
+
+                Item {
+                    visible: slotWrap.showGap
+                    width: visible ? 6 : 0
+                    height: Theme.barHeight
+                }
+
+                Loader {
+                    id: modLoader
+                    anchors.verticalCenter: parent.verticalCenter
+                    property var _registeredItem: null
+                    property string _registeredKey: ""
+                    sourceComponent: barContent.moduleComponent(slotWrap.modelData)
+                    onLoaded: {
+                        if (slotWrap.modelData === "sep" && item && item.hasOwnProperty("contrastKey")) {
+                            item.contrastKey = slotWrap.regId;
+                        }
+                        _registeredItem = item;
+                        _registeredKey = slotWrap.regId;
+                        barWindow.registerModule(slotWrap.regId, item);
+                    }
+                    Component.onDestruction: {
+                        if (_registeredItem && _registeredKey) {
+                            barWindow.unregisterModule(_registeredKey, _registeredItem);
+                            _registeredItem = null;
+                            _registeredKey = "";
+                        }
+                    }
+                }
+            }
+        }
+
+        // Left Zone (clipped before centerZone so long MPRIS titles never overlap center)
+        Item {
+            id: leftZoneClip
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: centerZone.width > 0
+                ? Math.max(0, Math.floor(centerZone.x - 8))
+                : Math.max(0, Math.floor(barContent.width - rightZone.width - 10))
+            clip: true
+
+            Row {
+                id: leftZone
+                objectName: "left"
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                height: Theme.barHeight
+                onWidthChanged: if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false)
+
+                Repeater {
+                    model: (Config.bar && Array.isArray(Config.bar.left)) ? Config.bar.left : []
+                    delegate: zoneSlotDelegate
+                }
+            }
+        }
+
+        // Center Zone
+        Row {
+            id: centerZone
+            objectName: "center"
+            anchors.centerIn: parent
+            height: Theme.barHeight
+            onWidthChanged: if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false)
+
+            Repeater {
+                model: (Config.bar && Array.isArray(Config.bar.center)) ? Config.bar.center : []
+                delegate: zoneSlotDelegate
+            }
+        }
+
+        // Right Zone (clipped after centerZone so right modules never overlap center)
+        Item {
+            id: rightZoneClip
+            anchors.right: parent.right
+            anchors.rightMargin: 2
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: centerZone.width > 0
+                ? Math.max(0, Math.floor(barContent.width - 2 - (centerZone.x + centerZone.width) - 8))
+                : Math.max(0, Math.floor(barContent.width - 2))
+            clip: true
+
+            Row {
+                id: rightZone
+                objectName: "right"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                height: Theme.barHeight
+                onWidthChanged: if (barWindow.smartContrastActive) barWindow.scheduleContrastSample(false)
+
+                Repeater {
+                    model: (Config.bar && Array.isArray(Config.bar.right)) ? Config.bar.right : []
+                    delegate: zoneSlotDelegate
+                }
+            }
+        }
+
+        // Visually and spatially invisible 2px extreme right-edge corner trigger
+        // (sits strictly inside rightZone's 2px rightMargin so it never overlaps the rightmost bar module).
         Item {
             id: settingsCornerHotspot
             anchors.top: parent.top
             anchors.right: parent.right
-            width: 10
+            width: 2
             height: parent.height
             z: 25
 
@@ -850,7 +862,7 @@ PanelWindow {
         activeAsync: barWindow.activePopup === "wifi" || barWindow._closingPopup === "wifi"
         WifiPopup {
             parentBar: barWindow
-            anchorItem: netMod
+            anchorItem: barWindow.moduleItem("net")
             open: barWindow.activePopup === "wifi"
         }
     }
@@ -859,7 +871,7 @@ PanelWindow {
         activeAsync: barWindow.activePopup === "volume" || barWindow._closingPopup === "volume"
         VolumePopup {
             parentBar: barWindow
-            anchorItem: volMod
+            anchorItem: barWindow.moduleItem("vol")
             open: barWindow.activePopup === "volume"
         }
     }
@@ -868,7 +880,7 @@ PanelWindow {
         activeAsync: barWindow.activePopup === "bluetooth" || barWindow._closingPopup === "bluetooth"
         BluetoothPopup {
             parentBar: barWindow
-            anchorItem: btMod
+            anchorItem: barWindow.moduleItem("bt")
             open: barWindow.activePopup === "bluetooth"
         }
     }
@@ -877,7 +889,7 @@ PanelWindow {
     BatteryPopup {
         id: batteryPopup
         parentBar: barWindow
-        anchorItem: batMod
+        anchorItem: barWindow.moduleItem("bat")
         open: barWindow.activePopup === "battery"
     }
 
@@ -894,7 +906,7 @@ PanelWindow {
         activeAsync: barWindow.activePopup === "calendar" || barWindow._closingPopup === "calendar"
         CalendarPopup {
             parentBar: barWindow
-            anchorItem: clockMod
+            anchorItem: barWindow.moduleItem("clock")
             open: barWindow.activePopup === "calendar"
         }
     }
@@ -903,7 +915,7 @@ PanelWindow {
         activeAsync: barWindow.activePopup === "clockformat" || barWindow._closingPopup === "clockformat"
         ClockFormatPopup {
             parentBar: barWindow
-            anchorItem: clockMod
+            anchorItem: barWindow.moduleItem("clock")
             open: barWindow.activePopup === "clockformat"
         }
     }
@@ -912,8 +924,8 @@ PanelWindow {
         activeAsync: barWindow.activePopup === "mpris" || barWindow._closingPopup === "mpris"
         MprisPopup {
             parentBar: barWindow
-            anchorItem: mprisMod
-            player: mprisMod.activePlayer
+            anchorItem: barWindow.moduleItem("mpris")
+            player: barWindow.moduleItem("mpris") ? barWindow.moduleItem("mpris").activePlayer : null
             open: barWindow.activePopup === "mpris"
         }
     }
@@ -938,7 +950,7 @@ PanelWindow {
                 left: true
             }
             margins.top: barWindow.isBottom ? 0 : (barWindow.margins.top + barWindow.height + Theme.popupGapTop)
-            margins.bottom: barWindow.isBottom ? (barWindow.margins.bottom + barWindow.height + Theme.popupGapTop) : 0
+            margins.bottom: barWindow.isBottom ? (barWindow.margins.bottom + barWindow.height + Theme.popupGapBottom) : 0
             margins.left: {
                 if (!barWindow.tooltipAnchor) return Theme.popupGapLeft;
                 const p = barWindow.tooltipAnchor.mapToItem(null, 0, 0);
@@ -946,7 +958,8 @@ PanelWindow {
                 const desired = p.x + barWindow.margins.left + barWindow.tooltipAnchor.width / 2 - implicitWidth / 2;
                 return Math.round(Math.max(Theme.popupGapLeft, Math.min(screenW - implicitWidth - Theme.popupGapRight, desired)));
             }
-            implicitWidth: Math.min(300, Math.ceil(tipText.implicitWidth) + 20)
+            readonly property int contentW: Math.min(280, Math.ceil(tipMeasure.implicitWidth))
+            implicitWidth: contentW + 20
             implicitHeight: Math.ceil(tipText.implicitHeight) + 14
             color: "transparent"
             exclusionMode: ExclusionMode.Ignore
@@ -954,6 +967,15 @@ PanelWindow {
             WlrLayershell.namespace: "quickshell-tooltip"
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
             mask: Region {}
+
+            // Unwrapped text probe breaks the width <-> implicitWidth binding loop on wrapped tipText.
+            Text {
+                id: tipMeasure
+                visible: false
+                text: barWindow.tooltipText
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSmall
+            }
 
             Rectangle {
                 anchors.fill: parent
@@ -965,7 +987,7 @@ PanelWindow {
                 Text {
                     id: tipText
                     anchors.centerIn: parent
-                    width: Math.min(280, implicitWidth)
+                    width: tooltipWin.contentW
                     text: barWindow.tooltipText
                     wrapMode: Text.WordWrap
                     lineHeight: 1.25

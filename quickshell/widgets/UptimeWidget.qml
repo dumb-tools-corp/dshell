@@ -33,7 +33,7 @@ WidgetFrame {
         }
     }
 
-    Timer { interval: 30000; running: root.visible; repeat: true; onTriggered: if (!infoProc.running) infoProc.running = true }
+    Timer { interval: 30000; running: root.visible && !ShellState.screenLocked; repeat: true; onTriggered: if (!infoProc.running) infoProc.running = true }
     Component.onCompleted: infoProc.running = true
 
     ColumnLayout {

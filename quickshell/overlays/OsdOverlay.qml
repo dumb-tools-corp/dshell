@@ -34,6 +34,25 @@ Scope {
     property string _lastProfile: ""
     property bool _lastNightLight: false
     property string _pendingLockCheck: "" // "" | "init" | "caps" | "num"
+    property string _pendingStepKind: ""  // "" | "volume" | "mic" | "brightness"
+
+    Timer {
+        id: stepSettleTimer
+        interval: 45
+        repeat: false
+        onTriggered: {
+            const k = root._pendingStepKind;
+            root._pendingStepKind = "";
+            if (k === "volume") root.showVolumeNow();
+            else if (k === "mic") root.showMicNow();
+            else if (k === "brightness") root.showBrightnessNow();
+        }
+    }
+
+    function scheduleStepShow(kind) {
+        root._pendingStepKind = kind;
+        stepSettleTimer.restart();
+    }
 
     Process {
         id: lockStateProc
@@ -101,7 +120,7 @@ Scope {
     }
 
     function present(icon, label, pct, accentColor) {
-        if (!Config.nativeOsdEnabled) return;
+        if (!Config.nativeOsdEnabled || ShellState.screenLocked) return;
         root.osdIcon = String(icon || "󰕾");
         root.osdLabel = String(label || "");
         root.osdPercent = (pct === undefined || pct === null) ? -1 : Math.round(Number(pct));
@@ -111,6 +130,10 @@ Scope {
     }
 
     function showVolumeNow() {
+        if (root._pendingStepKind === "volume") {
+            stepSettleTimer.stop();
+            root._pendingStepKind = "";
+        }
         const pct = Math.round(Audio.sinkVolume * 100);
         root._lastSinkVol = Audio.sinkVolume;
         root._lastSinkMuted = Audio.sinkMuted;
@@ -123,6 +146,10 @@ Scope {
     }
 
     function showMicNow() {
+        if (root._pendingStepKind === "mic") {
+            stepSettleTimer.stop();
+            root._pendingStepKind = "";
+        }
         root._lastSrcMuted = Audio.sourceMuted;
         root.present(
             Audio.sourceMuted ? "󰍭" : "󰍬",
@@ -133,6 +160,10 @@ Scope {
     }
 
     function showBrightnessNow() {
+        if (root._pendingStepKind === "brightness") {
+            stepSettleTimer.stop();
+            root._pendingStepKind = "";
+        }
         root._lastBright = Brightness.percent;
         const pct = Math.max(0, Math.min(100, Brightness.percent));
         const ic = pct < 35 ? "󰃞" : (pct < 70 ? "󰃟" : "󰃠");
@@ -224,27 +255,27 @@ Scope {
         target: "osd"
         function volumeUp(): void {
             Audio.stepSinkVolume(0.05);
-            root.showVolumeNow();
+            root.scheduleStepShow("volume");
         }
         function volumeDown(): void {
             Audio.stepSinkVolume(-0.05);
-            root.showVolumeNow();
+            root.scheduleStepShow("volume");
         }
         function volumeToggle(): void {
             Audio.toggleNodeMute(Audio.sink);
-            root.showVolumeNow();
+            root.scheduleStepShow("volume");
         }
         function micToggle(): void {
             Audio.toggleNodeMute(Audio.source);
-            root.showMicNow();
+            root.scheduleStepShow("mic");
         }
         function brightnessUp(): void {
             Brightness.step(5);
-            root.showBrightnessNow();
+            root.scheduleStepShow("brightness");
         }
         function brightnessDown(): void {
             Brightness.step(-5);
-            root.showBrightnessNow();
+            root.scheduleStepShow("brightness");
         }
         function display(icon: string, label: string, percent: int): void {
             root.present(icon, label, percent, Theme.primary);
@@ -266,17 +297,20 @@ Scope {
             root.queryLockState("num");
         }
         function layout(name: string): void {
-            const k = String(name || "dwindle").trim().toLowerCase();
+            const raw = String(name || "dwindle").trim().toLowerCase();
+            const k = (raw === "floating" || raw === "lua:floating") ? "lua:floating" : raw;
             ShellState.activeLayout = k;
             const meta = {
-                dwindle:   { icon: "󰕰", label: "Layout: Dwindle",   col: Theme.primary },
-                master:    { icon: "󰕴", label: "Layout: Master",    col: Theme.primary },
-                scrolling: { icon: "󰌨", label: "Layout: Scrolling", col: Theme.warning },
-                monocle:   { icon: "󰊓", label: "Layout: Monocle",   col: Theme.success }
+                "dwindle":      { icon: "󰕰", label: "Layout: Dwindle",   col: Theme.primary },
+                "master":       { icon: "󰕴", label: "Layout: Master",    col: Theme.primary },
+                "scrolling":    { icon: "󰌨", label: "Layout: Scrolling", col: Theme.warning },
+                "monocle":      { icon: "󰊓", label: "Layout: Monocle",   col: Theme.success },
+                "lua:floating": { icon: "󰖲", label: "Layout: Floating",  col: Theme.secondary }
             };
+            const labelBase = k.replace(/^lua:/, "");
             const m = meta[k] || {
                 icon: "󰕰",
-                label: "Layout: " + (k.length > 0 ? (k.charAt(0).toUpperCase() + k.slice(1)) : "Dwindle"),
+                label: "Layout: " + (labelBase.length > 0 ? (labelBase.charAt(0).toUpperCase() + labelBase.slice(1)) : "Dwindle"),
                 col: Theme.primary
             };
             root.present(m.icon, m.label, -1, m.col);
@@ -289,7 +323,7 @@ Scope {
         PanelWindow {
             screen: root.targetScreen
             anchors { bottom: true }
-            margins.bottom: 46
+            margins.bottom: 15
             implicitWidth: Math.max(210, Math.min(440, pillRow.implicitWidth + 32))
             implicitHeight: root.osdPercent >= 0 ? 52 : 40
             color: "transparent"

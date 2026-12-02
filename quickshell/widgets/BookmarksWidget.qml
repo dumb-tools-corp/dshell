@@ -18,7 +18,7 @@ WidgetFrame {
     expandedWidth: 360
     expandedHeight: 256
 
-    readonly property var links: [
+    readonly property var defaultLinks: [
         { label: "dsearch Web UI",  sub: "127.0.0.1:17891", icon: "󰍉", url: "http://127.0.0.1:17891" },
         { label: "GitHub",          sub: "github.com",      icon: "󰊤", url: "https://github.com" },
         { label: "Arch Wiki",       sub: "wiki.archlinux",  icon: "󰣇", url: "https://wiki.archlinux.org" },
@@ -26,6 +26,30 @@ WidgetFrame {
         { label: "Hacker News",     sub: "news.ycombinator",icon: "󰎕", url: "https://news.ycombinator.com" },
         { label: "Hyprland Wiki",   sub: "wiki.hyprland",   icon: "󰖲", url: "https://wiki.hyprland.org" }
     ]
+
+    readonly property var links: {
+        const cfg = Config.desktopWidgetData && Config.desktopWidgetData["bookmarks_cfg"];
+        const raw = cfg && cfg.links ? String(cfg.links).trim() : "";
+        if (!raw) return defaultLinks;
+        const parsed = [];
+        const parts = raw.split(",");
+        for (let i = 0; i < parts.length; i++) {
+            const p = parts[i].trim();
+            if (!p) continue;
+            const sep = p.indexOf("|");
+            const label = sep >= 0 ? p.slice(0, sep).trim() : p.replace(/^https?:\/\//i, "").split("/")[0];
+            let url = sep >= 0 ? p.slice(sep + 1).trim() : p;
+            if (url && !/^[a-z]+:\/\//i.test(url)) url = "https://" + url;
+            const host = url.replace(/^https?:\/\//i, "").split("/")[0];
+            let icon = "󰌷";
+            if (host.indexOf("github") >= 0) icon = "󰊤";
+            else if (host.indexOf("youtube") >= 0) icon = "󰗃";
+            else if (host.indexOf("archlinux") >= 0) icon = "󰣇";
+            else if (host.indexOf("127.0.0.1") >= 0 || host.indexOf("localhost") >= 0) icon = "󰍉";
+            parsed.push({ label: label || host, sub: host, icon: icon, url: url });
+        }
+        return parsed.length > 0 ? parsed : defaultLinks;
+    }
 
     ColumnLayout {
         anchors.fill: parent

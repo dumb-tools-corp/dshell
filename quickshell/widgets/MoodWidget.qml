@@ -19,13 +19,22 @@ WidgetFrame {
         { score: 1, glyph: "󰱶", label: "Rough", c: Theme.error }
     ]
 
+    property date currentDate: new Date()
     property var logMap: {
         const saved = Config.getWidgetData("mood_log", null);
         return (saved && typeof saved === "object") ? saved : ({});
     }
 
     function dayKey(offset) {
-        return Qt.formatDate(new Date(Date.now() + offset * 86400000), "yyyy-MM-dd");
+        return Qt.formatDate(new Date(root.currentDate.getTime() + offset * 86400000), "yyyy-MM-dd");
+    }
+
+    Timer {
+        interval: 60000; running: root.visible; repeat: true
+        onTriggered: {
+            const d = new Date();
+            if (d.getDate() !== root.currentDate.getDate() || d.getMonth() !== root.currentDate.getMonth()) root.currentDate = d;
+        }
     }
 
     readonly property int todayScore: Number(logMap[dayKey(0)]) || 0

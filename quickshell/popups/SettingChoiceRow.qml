@@ -53,9 +53,13 @@ RowLayout {
                 width: Math.max(38, lbl.implicitWidth + 14)
                 height: 26
                 radius: Config.cornerRadius
-                color: sel ? Theme.primary : (chipM.containsMouse ? Theme.surface_variant : Theme.surface)
-                border.width: 1
-                border.color: sel ? Theme.primary : Theme.outline_variant
+                activeFocusOnTab: true
+                color: sel ? Theme.primary : ((chipM.containsMouse || activeFocus) ? Theme.surface_variant : Theme.surface)
+                border.width: activeFocus ? 2 : 1
+                border.color: (sel || activeFocus) ? Theme.primary : Theme.outline_variant
+
+                Keys.onReturnPressed: root.picked(chip.modelData.value)
+                Keys.onSpacePressed: root.picked(chip.modelData.value)
 
                 Text {
                     id: lbl

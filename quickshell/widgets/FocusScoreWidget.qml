@@ -16,6 +16,7 @@ WidgetFrame {
         return Math.max(15, parseInt(d && d.dailyGoal) || 120);
     }
 
+    property date currentDate: new Date()
     property bool running: false
     property int sessionSecs: 0
     property var logMap: {
@@ -24,8 +25,16 @@ WidgetFrame {
     }
 
     function dayKey(offsetDays) {
-        const d = new Date(Date.now() + offsetDays * 86400000);
+        const d = new Date(root.currentDate.getTime() + offsetDays * 86400000);
         return Qt.formatDate(d, "yyyy-MM-dd");
+    }
+
+    Timer {
+        interval: 60000; running: root.visible; repeat: true
+        onTriggered: {
+            const d = new Date();
+            if (d.getDate() !== root.currentDate.getDate() || d.getMonth() !== root.currentDate.getMonth()) root.currentDate = d;
+        }
     }
 
     function addMinute() {
@@ -109,7 +118,7 @@ WidgetFrame {
 
                     Text {
                         Layout.alignment: Qt.AlignHCenter
-                        text: Qt.formatDate(new Date(Date.now() + barCol.modelData * 86400000), "ddd").slice(0, 2)
+                        text: Qt.formatDate(new Date(root.currentDate.getTime() + barCol.modelData * 86400000), "ddd").slice(0, 2)
                         color: barCol.modelData === 0 ? Theme.primary : Theme.outline
                         font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: barCol.modelData === 0
                     }

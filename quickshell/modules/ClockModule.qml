@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import ".."
 
 Rectangle {
@@ -44,11 +43,6 @@ Rectangle {
     width: clockText.implicitWidth + 22
     color: (isHovered || isActive) ? root.hoverColor : "transparent"
     radius: Theme.moduleRadius
-
-    Process {
-        id: tzProc
-        command: [Config.terminalCmd, "-e", "tzselect"]
-    }
 
     SystemClock {
         id: sysClock

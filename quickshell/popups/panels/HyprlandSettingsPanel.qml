@@ -20,7 +20,7 @@ ColumnLayout {
     }
 
     SettingCard {
-        visible: root.matchCard("hyprland gaps in out border size rounding layout dwindle master windows")
+        visible: root.matchCard("hyprland gaps in out border size rounding layout dwindle master scrolling monocle floating windows")
         heading: "GAPS, BORDERS & LAYOUT"
         detail: "Live via hyprctl"
 
@@ -53,13 +53,119 @@ ColumnLayout {
         }
         Divider {}
         SettingChoiceRow {
-            title: "Tiling layout"
+            title: "Workspace layout"
+            subtitle: "Default Hyprland layout for workspaces"
             currentValue: HyprSettings.layout
             choices: [
-                { label: "Dwindle", value: "dwindle" },
-                { label: "Master",  value: "master" }
+                { label: "Dwindle",   value: "dwindle" },
+                { label: "Master",    value: "master" },
+                { label: "Scrolling", value: "scrolling" },
+                { label: "Monocle",   value: "monocle" },
+                { label: "Floating",  value: "lua:floating" }
             ]
             onPicked: (v) => HyprSettings.setHypr("general.layout", v, "Hyprland layout")
+        }
+    }
+
+    SettingCard {
+        visible: root.matchCard("floating snap split tiling windows 11 drag edge quarter halves thirds columns assist layouts bar unsnap gap threshold direction")
+        heading: "FLOATING SNAP & SPLIT TILING"
+        detail: "Active in lua:floating"
+
+        SettingToggleRow {
+            title: "Drag-to-snap window splitting"
+            subtitle: "Show Windows 11-style split & tiling zones when dragging floating windows"
+            checked: Config.floatSnapEnabled
+            onToggled: HyprSettings.setConfig("floatSnapEnabled", !Config.floatSnapEnabled, "Floating snap tiling")
+        }
+        Divider { visible: Config.floatSnapEnabled }
+        SettingToggleRow {
+            visible: Config.floatSnapEnabled
+            title: "Top-edge Snap Layouts bar"
+            subtitle: "Drag upward to top-center to choose 50/50, 67/33, 1+2, 3-col, 2×2, or stack"
+            checked: Config.floatSnapTopBar
+            onToggled: HyprSettings.setConfig("floatSnapTopBar", !Config.floatSnapTopBar, "Snap Layouts bar")
+        }
+        Divider { visible: Config.floatSnapEnabled }
+        SettingToggleRow {
+            visible: Config.floatSnapEnabled
+            title: "Directional travel & corner splits"
+            subtitle: "Use drag direction & corners for quarters, top/bottom splits, and focus layouts"
+            checked: Config.floatSnapDirectional
+            onToggled: HyprSettings.setConfig("floatSnapDirectional", !Config.floatSnapDirectional, "Directional splits")
+        }
+        Divider { visible: Config.floatSnapEnabled }
+        SettingToggleRow {
+            visible: Config.floatSnapEnabled
+            title: "Snap Assist companion picker"
+            subtitle: "After snapping to a half/split, offer open windows to fill the remaining side"
+            checked: Config.floatSnapAssist
+            onToggled: HyprSettings.setConfig("floatSnapAssist", !Config.floatSnapAssist, "Snap Assist")
+        }
+        Divider { visible: Config.floatSnapEnabled }
+        SettingToggleRow {
+            visible: Config.floatSnapEnabled
+            title: "Restore floating size on unsnap"
+            subtitle: "Dragging a snapped window away restores its pre-snap floating dimensions"
+            checked: Config.floatSnapUnsnapOnDrag
+            onToggled: HyprSettings.setConfig("floatSnapUnsnapOnDrag", !Config.floatSnapUnsnapOnDrag, "Unsnap on drag")
+        }
+        Divider { visible: Config.floatSnapEnabled }
+        SettingChoiceRow {
+            visible: Config.floatSnapEnabled
+            title: "Side-edge split mode"
+            subtitle: "Default split ratio when dragging a window to the left or right edge"
+            currentValue: Config.floatSnapSideMode
+            choices: [
+                { label: "50 / 50",  value: "halves" },
+                { label: "67 / 33",  value: "thirds" },
+                { label: "3 Cols",   value: "columns" }
+            ]
+            onPicked: (v) => HyprSettings.setConfig("floatSnapSideMode", v, "Side split mode")
+        }
+        Divider { visible: Config.floatSnapEnabled }
+        SettingChoiceRow {
+            visible: Config.floatSnapEnabled
+            title: "Top-edge drag action"
+            subtitle: "Action when dragging a window to the top edge"
+            currentValue: Config.floatSnapTopAction
+            choices: [
+                { label: "Layouts + Max", value: "layouts" },
+                { label: "Maximize",      value: "maximize" },
+                { label: "Top Half",      value: "top_half" }
+            ]
+            onPicked: (v) => HyprSettings.setConfig("floatSnapTopAction", v, "Top-edge action")
+        }
+        Divider { visible: Config.floatSnapEnabled }
+        SettingStepperRow {
+            visible: Config.floatSnapEnabled
+            title: "Edge trigger sensitivity"
+            subtitle: "Distance from screen edge that activates snap preview"
+            value: Config.floatSnapEdgeThreshold; minVal: 12; maxVal: 48; step: 4; suffix: "px"
+            onChanged: (v) => HyprSettings.setConfig("floatSnapEdgeThreshold", v, "Snap trigger distance")
+        }
+        Divider { visible: Config.floatSnapEnabled }
+        SettingStepperRow {
+            visible: Config.floatSnapEnabled
+            title: "Snap tiling gap"
+            subtitle: "Spacing around and between snapped floating windows"
+            value: Config.floatSnapGap; minVal: 0; maxVal: 24; step: 2; suffix: "px"
+            onChanged: (v) => HyprSettings.setConfig("floatSnapGap", v, "Snap gap")
+        }
+        Divider { visible: Config.floatSnapEnabled }
+        SettingChoiceRow {
+            visible: Config.floatSnapEnabled
+            title: "Auto-snap after preview"
+            subtitle: "Automatically commit the snap tile after holding a preview zone"
+            currentValue: Config.floatSnapAutoCommitMs
+            choices: [
+                { label: "Off",  value: 0 },
+                { label: "1.0s", value: 1000 },
+                { label: "1.5s", value: 1500 },
+                { label: "2.0s", value: 2000 },
+                { label: "3.0s", value: 3000 }
+            ]
+            onPicked: (v) => HyprSettings.setConfig("floatSnapAutoCommitMs", v, "Auto-snap delay")
         }
     }
 

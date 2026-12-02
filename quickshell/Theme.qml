@@ -72,8 +72,11 @@ Singleton {
     property color outline: "#52525b"
     property color outline_variant: "#262626"
     property color error: "#c91c51"
+    property color on_error: "#fafafa"
     property color warning: "#f09434"
+    property color on_warning: "#050505"
     property color success: "#15c988"
+    property color on_success: "#050505"
     property color color0: "#0a0a0a"
     property color color1: "#c91c51"
     property color color2: "#15c988"
@@ -143,10 +146,17 @@ Singleton {
         wpPostApplyTimer.restart();
     }
 
+    readonly property var defaultOnColors: ({
+        on_error: "#fafafa",
+        on_warning: "#050505",
+        on_success: "#050505"
+    })
+
     readonly property var paletteKeys: [
         "background", "foreground", "cursor", "surface", "on_surface",
         "surface_variant", "on_surface_variant", "primary", "on_primary",
-        "secondary", "outline", "outline_variant", "error", "warning", "success",
+        "secondary", "outline", "outline_variant",
+        "error", "on_error", "warning", "on_warning", "success", "on_success",
         "color0", "color1", "color2", "color3", "color4", "color5", "color6", "color7",
         "color8", "color9", "color10", "color11", "color12", "color13", "color14", "color15"
     ]
@@ -161,7 +171,11 @@ Singleton {
                 root.inspiration = p.inspiration;
             }
             for (const k of root.paletteKeys) {
-                if (typeof p[k] === "string" && p[k].length > 0) root[k] = p[k];
+                if (typeof p[k] === "string" && p[k].trim().length > 0) {
+                    root[k] = p[k].trim();
+                } else if (root.defaultOnColors.hasOwnProperty(k)) {
+                    root[k] = root.defaultOnColors[k];
+                }
             }
             root.lastText = txt;
         } catch (e) {

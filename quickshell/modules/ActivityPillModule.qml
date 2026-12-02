@@ -19,6 +19,53 @@ Row {
     visible: Config.showActivityPill && ShellState.hasActivity
     height: Theme.barHeight
 
+    // 0. Pre-Record Countdown Bar Pill (replaces screen-center countdown overlay)
+    Rectangle {
+        visible: ShellState.recordCountdownActive && !ShellState.recording
+        anchors.verticalCenter: parent.verticalCenter
+        width: recCdRow.implicitWidth + 14
+        height: Math.max(18, Theme.barHeight - 4)
+        radius: Config.cornerRadius
+        color: Theme.alpha(Theme.warning, recCdM.containsMouse ? 0.34 : 0.22)
+        border.width: 1
+        border.color: Theme.alpha(Theme.warning, 0.78)
+
+        Row {
+            id: recCdRow
+            anchors.centerIn: parent
+            spacing: 5
+
+            Rectangle {
+                width: 6; height: 6; radius: Config.cornerRadius
+                anchors.verticalCenter: parent.verticalCenter
+                color: Theme.error
+                SequentialAnimation on opacity {
+                    running: ShellState.recordCountdownActive && !ShellState.recording
+                    loops: Animation.Infinite
+                    NumberAnimation { to: 0.2; duration: 350 }
+                    NumberAnimation { to: 1.0; duration: 350 }
+                }
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "REC in " + ShellState.recordCountdownRemaining + "s"
+                color: Theme.warning
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.max(9, Theme.fontSizeSmall - 1)
+                font.bold: true
+            }
+        }
+
+        MouseArea {
+            id: recCdM
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: if (ShellState.recordCountdownActive) ShellState.cancelRecordCountdownRequested()
+        }
+    }
+
     // 1. Active Screen Recording Pill
     Rectangle {
         visible: ShellState.recording
@@ -199,14 +246,44 @@ Row {
 
     // 5. Live Microphone Privacy Indicator (PipeWire active input stream)
     Rectangle {
+        id: micPill
         visible: ShellState.micInUse
         anchors.verticalCenter: parent.verticalCenter
         width: micRow.implicitWidth + 10
         height: Math.max(18, Theme.barHeight - 4)
         radius: Config.cornerRadius
-        color: Theme.alpha(Theme.warning, 0.18)
+        color: Audio.sourceMuted
+               ? Theme.alpha(Theme.error, micHover.hovered ? 0.30 : 0.20)
+               : Theme.alpha(Theme.warning, micHover.hovered ? 0.28 : 0.18)
         border.width: 1
-        border.color: Theme.alpha(Theme.warning, 0.65)
+        border.color: Audio.sourceMuted ? Theme.alpha(Theme.error, 0.72) : Theme.alpha(Theme.warning, 0.65)
+
+        readonly property string tooltipText: {
+            const base = ShellState.micStreams.length > 0
+                ? ("Microphone in use: " + ShellState.micStreams.join(", "))
+                : "Microphone in use";
+            return base + (Audio.sourceMuted ? " (Muted · click to unmute)" : " (Click to mute)");
+        }
+        readonly property bool isHovered: micHover.hovered && (!root.parentBar || root.parentBar.pointerInsideBar)
+
+        onIsHoveredChanged: {
+            if (!root.parentBar || !root.parentBar.showTooltip) return;
+            if (isHovered && visible && root.parentBar.activePopup === "") {
+                root.parentBar.showTooltip(micPill, tooltipText);
+            } else {
+                root.parentBar.hideTooltip(micPill);
+            }
+        }
+        onTooltipTextChanged: {
+            if (isHovered && root.parentBar && root.parentBar.updateTooltip) {
+                root.parentBar.updateTooltip(micPill, tooltipText);
+            }
+        }
+        onVisibleChanged: {
+            if (!visible && root.parentBar && root.parentBar.hideTooltip) {
+                root.parentBar.hideTooltip(micPill);
+            }
+        }
 
         Row {
             id: micRow
@@ -215,15 +292,27 @@ Row {
             Rectangle {
                 width: 5; height: 5; radius: Config.cornerRadius
                 anchors.verticalCenter: parent.verticalCenter
-                color: Theme.warning
+                color: Audio.sourceMuted ? Theme.error : Theme.warning
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "󰍬"
-                color: Theme.warning
+                text: Audio.sourceMuted ? "󰍭" : "󰍬"
+                color: Audio.sourceMuted ? Theme.error : Theme.warning
                 font.family: Theme.fontFamily
                 font.pixelSize: 11
             }
+        }
+
+        HoverHandler {
+            id: micHover
+            cursorShape: Qt.PointingHandCursor
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: false
+            cursorShape: Qt.PointingHandCursor
+            onClicked: Audio.toggleNodeMute(Audio.source)
         }
     }
 }

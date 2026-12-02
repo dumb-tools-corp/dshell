@@ -22,28 +22,74 @@ Row {
     readonly property var romanNumerals: ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
     readonly property var persistentWorkspaces: [1, 2, 3, 4, 5]
 
+    // Per-monitor awareness: identify this bar's Hyprland monitor and its active workspace.
+    readonly property var barScreen: root.parentBar ? root.parentBar.screen : null
+    readonly property var hyprMonitor: {
+        if (!barScreen) return null;
+        if (Hyprland.monitorFor) {
+            const m = Hyprland.monitorFor(barScreen);
+            if (m) return m;
+        }
+        if (Hyprland.monitors && Hyprland.monitors.values) {
+            const vals = Hyprland.monitors.values;
+            for (let i = 0; i < vals.length; i++) {
+                if (vals[i] && vals[i].name === barScreen.name) return vals[i];
+            }
+        }
+        return null;
+    }
+    readonly property int monitorActiveWsId: (hyprMonitor && hyprMonitor.activeWorkspace) ? hyprMonitor.activeWorkspace.id : -1
+    readonly property bool isFocusedMonitor: !barScreen || !Hyprland.focusedMonitor || Hyprland.focusedMonitor.name === barScreen.name
+
     property int specialCount: 0
     property string specialName: ""
+    property double _lastWheelMs: 0
+
+    function shouldQueryClients(forceSpecial) {
+        if (!root.visible) return false;
+        if (root.parentBar && !root.parentBar.visible) return false;
+        if (root.previewWsId > 0 || forceSpecial) return true;
+        return root.isFocusedMonitor;
+    }
+
+    function handleWheel(wheel) {
+        const now = Date.now();
+        if (now - root._lastWheelMs < 110) return;
+        const dy = wheel.angleDelta.y;
+        if (dy === 0) return;
+        root._lastWheelMs = now;
+        root.previewWsId = -1;
+        if (root.parentBar) root.parentBar.activePopup = "";
+        Hyprland.dispatch(dy > 0 ? "workspace -1" : "workspace +1");
+    }
 
     Timer {
         id: metaRefreshDebounce
-        interval: 90
+        interval: 120
         repeat: false
-        onTriggered: if (!wsClientsProc.running) wsClientsProc.running = true
+        property bool forceSpecial: false
+        onTriggered: {
+            const sp = forceSpecial;
+            forceSpecial = false;
+            if (root.shouldQueryClients(sp) && !wsClientsProc.running) wsClientsProc.running = true;
+        }
     }
 
     Connections {
         target: Hyprland
         function onRawEvent(event) {
             const name = event ? String(event.name || "") : "";
-            if (name === "workspace" || name === "workspacev2" || name === "activespecial"
-                    || name === "openwindow" || name === "closewindow" || name === "movewindow") {
+            if (name === "activespecial") {
+                metaRefreshDebounce.forceSpecial = true;
                 metaRefreshDebounce.restart();
+            } else if (name === "workspace" || name === "workspacev2"
+                    || name === "openwindow" || name === "closewindow" || name === "movewindow") {
+                if (root.shouldQueryClients(false)) metaRefreshDebounce.restart();
             }
         }
     }
 
-    Component.onCompleted: if (!wsClientsProc.running) wsClientsProc.running = true
+    Component.onCompleted: if (root.shouldQueryClients(true) && !wsClientsProc.running) wsClientsProc.running = true
 
     // ---- Live workspace hover preview state ----
     property int previewWsId: -1
@@ -214,19 +260,23 @@ Row {
             }
 
             readonly property bool isFocused: Hyprland.focusedWorkspace ? (Hyprland.focusedWorkspace.id === wsId) : false
+            readonly property bool isMonitorActive: root.monitorActiveWsId === wsId
+            readonly property bool isUrgent: !!(wsObj && wsObj.urgent)
             readonly property bool isOccupied: wsObj !== null
             readonly property bool isPersistent: root.persistentWorkspaces.indexOf(wsId) !== -1
 
             readonly property bool isHovered: hoverHandler.hovered && (!root.parentBar || root.parentBar.pointerInsideBar)
 
-            visible: isPersistent || isOccupied || isFocused
+            visible: isPersistent || isOccupied || isFocused || isMonitorActive || isUrgent
             width: wsText.implicitWidth + 21
             height: Theme.barHeight
-            color: isHovered ? root.hoverColor : "transparent"
+            color: isUrgent
+                   ? Theme.alpha(Theme.error, isHovered ? 0.34 : 0.22)
+                   : (isHovered ? root.hoverColor : "transparent")
             radius: Theme.moduleRadius
 
             Rectangle {
-                visible: root.useScrim && !wsBtn.isHovered
+                visible: root.useScrim && !wsBtn.isHovered && !wsBtn.isUrgent
                 anchors.centerIn: parent
                 width: parent.width - 2
                 height: Math.max(18, Theme.barHeight - 4)
@@ -236,6 +286,18 @@ Row {
                 border.color: root.scrimBorder
             }
 
+            // Subtle monitor-active / urgent underline distinguishes this monitor's active workspace from global focus.
+            Rectangle {
+                visible: wsBtn.isUrgent || (wsBtn.isMonitorActive && !wsBtn.isFocused)
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 1
+                width: Math.max(10, wsText.implicitWidth + 4)
+                height: 2
+                radius: Config.cornerRadius
+                color: wsBtn.isUrgent ? Theme.error : Theme.alpha(root.fgColor, 0.55)
+            }
+
             Text {
                 id: wsText
                 anchors.centerIn: parent
@@ -243,8 +305,10 @@ Row {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSize
                 font.bold: true
-                color: wsBtn.isFocused ? root.fgColor : root.mutedColor
-                opacity: wsBtn.isFocused ? 1.0 : (wsBtn.isOccupied ? 0.85 : 0.42)
+                color: wsBtn.isUrgent
+                       ? Theme.error
+                       : ((wsBtn.isFocused || wsBtn.isMonitorActive) ? root.fgColor : root.mutedColor)
+                opacity: (wsBtn.isFocused || wsBtn.isUrgent) ? 1.0 : (wsBtn.isMonitorActive ? 0.90 : (wsBtn.isOccupied ? 0.85 : 0.42))
                 style: Text.Normal
 
                 Behavior on opacity { NumberAnimation { duration: 150 } }
@@ -280,6 +344,7 @@ Row {
                     if (root.parentBar) root.parentBar.activePopup = "";
                     Hyprland.dispatch("hl.dsp.focus({ workspace = " + wsBtn.wsId + " })");
                 }
+                onWheel: (wheel) => root.handleWheel(wheel)
             }
         }
     }
@@ -361,7 +426,7 @@ Row {
                 left: true
             }
             margins.top: isBottomBar ? 0 : ((root.parentBar ? (root.parentBar.margins.top + root.parentBar.height) : (Theme.barMargin + Theme.barHeight)) + Theme.popupGapTop)
-            margins.bottom: isBottomBar ? ((root.parentBar ? (root.parentBar.margins.bottom + root.parentBar.height) : (Theme.barMargin + Theme.barHeight)) + Theme.popupGapTop) : 0
+            margins.bottom: isBottomBar ? ((root.parentBar ? (root.parentBar.margins.bottom + root.parentBar.height) : (Theme.barMargin + Theme.barHeight)) + Theme.popupGapBottom) : 0
             margins.left: {
                 if (!root.previewAnchor || !root.parentBar) return Theme.popupGapLeft;
                 const p = root.previewAnchor.mapToItem(null, 0, 0);
@@ -407,6 +472,7 @@ Row {
 
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 6
                         Text {
                             text: "WORKSPACE " + (root.romanNumerals[root.previewWsId - 1] || root.previewWsId)
                             color: Theme.primary
@@ -415,12 +481,34 @@ Row {
                             font.bold: true
                             font.letterSpacing: 0.7
                         }
-                        Item { Layout.fillWidth: true }
                         Text {
-                            text: root.previewClients.length + " window" + (root.previewClients.length === 1 ? "" : "s") + " · Right-click to move window"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            horizontalAlignment: Text.AlignRight
+                            elide: Text.ElideRight
+                            text: root.previewClients.length + " window" + (root.previewClients.length === 1 ? "" : "s")
+                                  + (previewWin.countShown >= 2 ? " · Right-click to move" : "")
                             color: Theme.on_surface_variant
                             font.family: Theme.fontFamily
                             font.pixelSize: 9
+                        }
+                        Rectangle {
+                            visible: root.previewClients.length > 4
+                            Layout.preferredWidth: moreBadgeTxt.implicitWidth + 10
+                            Layout.preferredHeight: 16
+                            radius: Config.cornerRadius
+                            color: Theme.alpha(Theme.primary, 0.18)
+                            border.width: 1
+                            border.color: Theme.alpha(Theme.primary, 0.45)
+                            Text {
+                                id: moreBadgeTxt
+                                anchors.centerIn: parent
+                                text: "+" + (root.previewClients.length - 4) + " more"
+                                color: Theme.primary
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 9
+                                font.bold: true
+                            }
                         }
                     }
 

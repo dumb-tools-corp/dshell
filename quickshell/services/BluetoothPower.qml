@@ -12,6 +12,8 @@ Singleton {
 
     property bool enabling: false
     property string busyAddress: ""
+    property var _actionQueue: []
+    property string _activeActionNotice: ""
 
     // Connected Bluetooth audio card profiles (populated via `pactl -f json list cards`)
     property string audioCardName: ""
@@ -84,41 +86,51 @@ Singleton {
         if (adapter) adapter.discovering = !adapter.discovering;
     }
 
+    function _runNextBtAction() {
+        if (btActionProc.running || root._actionQueue.length === 0) return;
+        const q = root._actionQueue.slice();
+        const next = q.shift();
+        root._actionQueue = q;
+        root.busyAddress = next.addr;
+        root._activeActionNotice = next.notice || "";
+        btActionProc.command = next.command;
+        btActionProc.running = true;
+    }
+
+    function _enqueueBtAction(addr, command, notice) {
+        if (btActionProc.running && root.busyAddress === addr) return;
+        for (let i = 0; i < root._actionQueue.length; i++) {
+            if (root._actionQueue[i].addr === addr) return;
+        }
+        const q = root._actionQueue.slice();
+        q.push({ addr: addr, command: command, notice: notice || "" });
+        root._actionQueue = q;
+        root._runNextBtAction();
+    }
+
     function pairDevice(dev) {
         if (!dev || !dev.address) return;
         const addr = String(dev.address);
-        root.busyAddress = addr;
-        try {
-            if (typeof dev.pair === "function") dev.pair();
-        } catch (e) {}
-        btActionProc.command = [
+        root._enqueueBtAction(addr, [
             "sh", "-c",
             "ADDR=\"$1\"; bluetoothctl trust \"$ADDR\" >/dev/null 2>&1 || true; " +
             "bluetoothctl pair \"$ADDR\" >/dev/null 2>&1 || true; " +
             "bluetoothctl connect \"$ADDR\" >/dev/null 2>&1 || true",
             "sh", addr
-        ];
-        btActionProc.running = true;
+        ], "");
     }
 
     function forgetDevice(dev) {
         if (!dev || !dev.address) return;
         const addr = String(dev.address);
         const label = String(dev.name || addr);
-        root.busyAddress = addr;
-        try {
-            if (dev.connected && typeof dev.disconnect === "function") dev.disconnect();
-            if (typeof dev.forget === "function") dev.forget();
-        } catch (e) {}
-        btActionProc.command = [
+        root._enqueueBtAction(addr, [
             "sh", "-c",
             "ADDR=\"$1\"; bluetoothctl disconnect \"$ADDR\" >/dev/null 2>&1 || true; " +
             "bluetoothctl untrust \"$ADDR\" >/dev/null 2>&1 || true; " +
             "bluetoothctl remove \"$ADDR\" >/dev/null 2>&1 || true",
             "sh", addr
-        ];
-        btActionProc.running = true;
-        Notify.status("Removed " + label);
+        ], "Removed " + label);
     }
 
     function friendlyProfileLabel(name, desc) {
@@ -163,9 +175,15 @@ Singleton {
 
     Process {
         id: btActionProc
-        onExited: {
+        onExited: (exitCode) => {
+            const notice = root._activeActionNotice;
+            root._activeActionNotice = "";
+            if (notice.length > 0 && exitCode === 0) {
+                Notify.status(notice);
+            }
             root.busyAddress = "";
             profileRefreshDelay.restart();
+            root._runNextBtAction();
         }
     }
 
@@ -245,10 +263,18 @@ Singleton {
         }
     }
 
+    function buildTerminalCommand(shellCmd) {
+        const term = String(Config.terminalCmd || "ghostty").trim() || "ghostty";
+        const base = term.split("/").pop().toLowerCase();
+        if (base === "ghostty" || base === "kitty" || base === "alacritty" || base === "foot") {
+            return [term, "--class", "floating", "-e", "sh", "-lc", shellCmd];
+        }
+        return [term, "-e", "sh", "-lc", shellCmd];
+    }
+
     Process {
         id: unblockProc
-        command: [Config.terminalCmd || "ghostty", "--class", "floating", "-e", "sh", "-lc",
-                  "sudo rfkill unblock all && bluetoothctl power on"]
+        command: root.buildTerminalCommand("sudo rfkill unblock bluetooth && bluetoothctl power on")
         onStarted: root.enabling = true
         onExited: {
             root.enabling = false;
@@ -290,7 +316,10 @@ Singleton {
 
     function toggle() {
         const adapter = Bluetooth.defaultAdapter;
-        if (!adapter) return;
+        if (!adapter) {
+            root.enable();
+            return;
+        }
         if (adapter.enabled) root.disable();
         else root.enable();
     }

@@ -36,6 +36,78 @@ def read_effective() -> dict:
         return {"error": str(e)}
 
 
+def _scan_toml_value_end(body: str, start: int) -> int:
+    """Return index immediately after a TOML value starting at `start`, respecting quotes & brackets."""
+    n = len(body)
+    i = start
+    while i < n and body[i] in " \t":
+        i += 1
+    if i >= n:
+        return i
+
+    ch = body[i]
+    # Multi-line basic or literal strings
+    if body[i : i + 3] in ('"""', "'''"):
+        delim = body[i : i + 3]
+        i += 3
+        while i < n:
+            if delim == '"""' and body[i] == "\\":
+                i += 2
+                continue
+            if body[i : i + 3] == delim:
+                return i + 3
+            i += 1
+        return n
+
+    # Single-line basic or literal strings
+    if ch in ('"', "'"):
+        i += 1
+        while i < n and body[i] != "\n":
+            if ch == '"' and body[i] == "\\":
+                i += 2
+                continue
+            if body[i] == ch:
+                return i + 1
+            i += 1
+        return i
+
+    # Array (potentially multi-line, may contain quoted strings or comments)
+    if ch == "[":
+        depth = 0
+        in_quote = ""
+        while i < n:
+            c = body[i]
+            if in_quote:
+                if in_quote == '"' and c == "\\":
+                    i += 2
+                    continue
+                if c == in_quote:
+                    in_quote = ""
+                i += 1
+                continue
+            if c in ('"', "'"):
+                in_quote = c
+            elif c == "#":
+                nl = body.find("\n", i)
+                i = n if nl == -1 else nl
+                continue
+            elif c == "[":
+                depth += 1
+            elif c == "]":
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            i += 1
+        return n
+
+    # Bare scalar value (bool, number, date): stop before inline comment or newline
+    while i < n and body[i] not in "\r\n#":
+        i += 1
+    while i > start and body[i - 1] in " \t":
+        i -= 1
+    return i
+
+
 def update_toml_key(section: str, key: str, raw_toml_value: str) -> None:
     if not os.path.exists(CONFIG_PATH):
         subprocess.run(["dsearch", "config", "init"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -55,13 +127,11 @@ def update_toml_key(section: str, key: str, raw_toml_value: str) -> None:
         sec_end = sec_start + next_sec.start() if next_sec else len(text)
         body = text[sec_start:sec_end]
 
-        # Match single-line or multi-line array assignment for key
-        key_pat = re.compile(
-            r"(?ms)^(%s\s*=\s*)(\[.*?\]|[^\n#]*)" % re.escape(key)
-        )
+        key_pat = re.compile(r"(?m)^[ \t]*%s[ \t]*=[ \t]*" % re.escape(key))
         km = key_pat.search(body)
         if km:
-            new_body = body[: km.start()] + f"{key} = {raw_toml_value}" + body[km.end() :]
+            val_end = _scan_toml_value_end(body, km.end())
+            new_body = body[: km.start()] + f"{key} = {raw_toml_value}" + body[val_end:]
         else:
             prefix = "" if (body.endswith("\n") or not body) else "\n"
             new_body = body + prefix + f"{key} = {raw_toml_value}\n"
@@ -100,7 +170,7 @@ def main() -> int:
                 if c and c not in clean:
                     clean.append(c)
             if clean:
-                arr = "[\n" + "".join(f'    "{e}",\n' for e in clean) + "]"
+                arr = "[\n" + "".join(f"    {json.dumps(e)},\n" for e in clean) + "]"
             else:
                 arr = "[]"
             update_toml_key("search", "excluded_extensions", arr)

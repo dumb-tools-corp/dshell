@@ -17,6 +17,9 @@ Singleton {
     readonly property string windowRulesPath: Quickshell.env("HOME") + "/.config/hypr/conf/dshell-windowrules.lua"
 
     property bool loaded: false
+    property bool _overridesLoaded: false
+    property bool _stale: true
+    property bool _active: false
     property var overrides: ({})       // "section.key" -> value (written to dshell-overrides.lua)
     property var history: []           // [{ id, label, domain, path, oldVal, newVal }]
     property int _nextHistoryId: 1
@@ -45,8 +48,20 @@ Singleton {
     property bool naturalScroll: true
     property bool tapToClick: true
 
-    function refresh() {
+    function markActive(active) {
+        root._active = !!active;
+        if (root._active && (root._stale || !root.loaded)) {
+            root.refreshAll();
+        }
+    }
+
+    function refreshAll() {
+        root._stale = false;
         if (!readProc.running) readProc.running = true;
+    }
+
+    function refresh() {
+        root.refreshAll();
     }
 
     function recordChange(label, domain, path, oldVal, newVal) {
@@ -87,7 +102,55 @@ Singleton {
     function luaLiteral(v) {
         if (typeof v === "boolean") return v ? "true" : "false";
         if (typeof v === "number") return String(Math.round(v * 1000) / 1000);
-        return "'" + String(v || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+        return "'" + String(v || "")
+            .replace(/\\/g, "\\\\")
+            .replace(/'/g, "\\'")
+            .replace(/"/g, '\\"')
+            .replace(/\r/g, "\\r")
+            .replace(/\n/g, "\\n") + "'";
+    }
+
+    function parseLuaValue(raw) {
+        const s = String(raw || "").trim();
+        if (s === "true") return true;
+        if (s === "false") return false;
+        if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
+        if ((s.startsWith("'") && s.endsWith("'")) || (s.startsWith('"') && s.endsWith('"'))) {
+            const inner = s.slice(1, -1);
+            return inner.replace(/\\(.)/g, function (_, ch) {
+                if (ch === "n") return "\n";
+                if (ch === "r") return "\r";
+                if (ch === "t") return "\t";
+                return ch;
+            });
+        }
+        return s;
+    }
+
+    function parseOverridesLua(raw) {
+        const parsed = ({});
+        const lines = String(raw || "").split(/\r?\n/);
+        const stack = [];
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i].trim();
+            if (!line || line.indexOf("--") === 0) continue;
+            if (line.indexOf("hl.config(") === 0 || line === "})" || line === ")") continue;
+            const openMatch = line.match(/^([a-zA-Z0-9_]+)\s*=\s*\{\s*$/);
+            if (openMatch) {
+                stack.push(openMatch[1]);
+                continue;
+            }
+            if (/^\}\s*,?\s*$/.test(line)) {
+                if (stack.length > 0) stack.pop();
+                continue;
+            }
+            const kvMatch = line.match(/^([a-zA-Z0-9_]+)\s*=\s*(.+?)\s*,?\s*$/);
+            if (kvMatch && stack.length >= 1) {
+                const fullKey = stack.concat([kvMatch[1]]).join(".");
+                parsed[fullKey] = parseLuaValue(kvMatch[2]);
+            }
+        }
+        return parsed;
     }
 
     function buildLuaConfigExpr(path, val) {
@@ -213,10 +276,11 @@ Singleton {
         root.overrides = next;
         writeOverridesFile();
 
-        const luaExpr = buildLuaConfigExpr(path, val);
-        const kw = buildKeywordFallback(path, val);
-        const cmd = "hyprctl eval \"" + luaExpr + "\" >/dev/null 2>&1 || hyprctl keyword " + kw + " >/dev/null 2>&1 || true";
-        Quickshell.execDetached(["sh", "-c", cmd]);
+        const extraLua = (path === "general.layout") ? "; if hypr_floating_layout then hypr_floating_layout.sync_all() end" : "";
+        const luaExpr = buildLuaConfigExpr(path, val) + extraLua;
+        if (luaExpr.length > 0) {
+            Quickshell.execDetached(["hyprctl", "eval", luaExpr]);
+        }
 
         if (path === "general.gaps_out" || path === "general.border_size") {
             gapSyncTimer.restart();
@@ -389,6 +453,14 @@ Singleton {
         path: root.overridesPath
         watchChanges: false
         printErrors: false
+        onLoaded: {
+            const disk = root.parseOverridesLua(text());
+            root.overrides = Object.assign({}, disk, root.overrides || ({}));
+            root._overridesLoaded = true;
+        }
+        onLoadFailed: {
+            root._overridesLoaded = true;
+        }
     }
 
     FileView {
@@ -417,8 +489,8 @@ Singleton {
             "  try:\n" +
             "    raw = subprocess.check_output(['hyprctl','getoption',o,'-j'], stderr=subprocess.DEVNULL, text=True)\n" +
             "    d = json.loads(raw)\n" +
-            "    if 'css' in d: out[o] = int(str(d['css']).split()[0])\n" +
-            "    elif 'custom' in d: out[o] = int(str(d['custom']).split()[0])\n" +
+            "    if 'css' in d: out[o] = int(str(d['css']).replace(',', ' ').split()[0])\n" +
+            "    elif 'custom' in d: out[o] = int(str(d['custom']).replace(',', ' ').split()[0])\n" +
             "    elif 'float' in d: out[o] = float(d['float'])\n" +
             "    elif 'int' in d: out[o] = int(d['int'])\n" +
             "    elif 'str' in d: out[o] = str(d['str'])\n" +
@@ -459,7 +531,10 @@ Singleton {
         target: Hyprland
         function onRawEvent(event) {
             if (event && String(event.name || "") === "configreloaded") {
-                root.refresh();
+                root._stale = true;
+                if (root._active) {
+                    root.refreshAll();
+                }
             }
         }
     }

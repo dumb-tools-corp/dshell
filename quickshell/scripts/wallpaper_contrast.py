@@ -40,7 +40,14 @@ except Exception:
     HAS_PIL = False
 
 
-CACHE_PREFIX = "/tmp/qs_wp_luma_"
+def luma_cache_dir() -> str:
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime:
+        d = os.path.join(runtime, "qs-wp-luma")
+    else:
+        d = f"/tmp/qs-wp-luma-{os.getuid()}"
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
 
 
 def find_awww_cache_file(monitor: str) -> str:
@@ -142,7 +149,7 @@ def parse_ppm(data: bytes) -> tuple[int, int, bytes]:
 
 def prune_old_caches(keep_path: str) -> None:
     try:
-        files = glob.glob(CACHE_PREFIX + "*.ppm")
+        files = glob.glob(os.path.join(luma_cache_dir(), "*.ppm"))
         if len(files) <= 10:
             return
         files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
@@ -160,7 +167,7 @@ def load_wallpaper_rgb(wp_path: str, cw: int, ch: int) -> tuple[int, int, bytes,
     st = os.stat(wp_path)
     raw_key = f"{wp_path}|{st.st_size}|{st.st_mtime_ns}|{cw}x{ch}".encode("utf-8", "replace")
     key = hashlib.sha256(raw_key).hexdigest()[:20]
-    cache_path = f"{CACHE_PREFIX}{key}.ppm"
+    cache_path = os.path.join(luma_cache_dir(), f"{key}.ppm")
 
     if os.path.isfile(cache_path) and os.path.getsize(cache_path) > cw * ch * 3:
         try:

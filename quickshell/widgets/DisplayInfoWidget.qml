@@ -24,6 +24,14 @@ WidgetFrame {
     readonly property string monName: primaryMon ? primaryMon.name : "—"
     readonly property string monRes: primaryMon ? Display.formatMode(primaryMon) : "—"
     readonly property string monScale: primaryMon ? (Number(primaryMon.scale || 1).toFixed(2).replace(/\.?0+$/, "") + "×") : "—"
+    readonly property string monAspect: {
+        if (!primaryMon || !primaryMon.width || !primaryMon.height) return "—";
+        let a = Math.round(primaryMon.width), b = Math.round(primaryMon.height);
+        function gcd(x, y) { while (y) { const t = y; y = x % y; x = t; } return x || 1; }
+        const g = gcd(a, b);
+        const rw = Math.round(a / g), rh = Math.round(b / g);
+        return (rw <= 32 && rh <= 32) ? (rw + ":" + rh) : ((a / b).toFixed(2) + ":1");
+    }
     readonly property string monModel: primaryMon ? primaryMon.description : "—"
 
     ColumnLayout {
@@ -42,9 +50,9 @@ WidgetFrame {
 
         RowLayout {
             Layout.fillWidth: true
-            Text { text: "Scale"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 10 }
+            Text { text: "Scale · Aspect"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 10 }
             Item { Layout.fillWidth: true }
-            Text { text: root.monScale; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
+            Text { text: root.monScale + "  ·  " + root.monAspect; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
         }
         RowLayout {
             Layout.fillWidth: true

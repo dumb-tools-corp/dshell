@@ -68,7 +68,7 @@ WidgetFrame {
 
     Timer {
         interval: 2000
-        running: root.visible
+        running: root.visible && root.isStackTop
         repeat: true
         onTriggered: if (!netProc.running) netProc.running = true
     }

@@ -49,7 +49,8 @@ PanelWindow {
         clipboard:  { label: "Clipboard",  glyph: "󰅌", hint: "Search clipboard history (Del delete, Ctrl+D clear)…" },
         emoji:      { label: "Emoji",      glyph: "󰞅", hint: "Search emoji…" },
         wallpapers: { label: "Wallpapers", glyph: "󰸉", hint: "hjkl/arrows navigate · / search · R random · ^T theme" },
-        widgets:    { label: "Widgets",    glyph: "󰕮", hint: "Search widgets & folders…" },
+        widgets:    { label: "Widgets",    glyph: "󰕮", hint: "Search widgets…" },
+        widgetdata: { label: "Widget Data", glyph: "󰆼", hint: "Filter widget data by widget name, key, or content…" },
         settings:   { label: "Settings",   glyph: "󰒓", hint: "Filter launcher, search engine, bar & theme settings…" },
         hidden:     { label: "Hidden",     glyph: "󰈉", hint: "Hidden applications (Ctrl+B to unhide)…" },
         dmenu:      { label: "Select",     glyph: "󰘳", hint: "Filter options…" }
@@ -62,13 +63,14 @@ PanelWindow {
         { id: "powermenu", title: "Power / Session Menu",              kw: "power session menu shutdown reboot sleep lock logout", glyph: "󰐥", cmd: ["quickshell", "ipc", "call", "powermenu", "toggle"] },
         { id: "lock",      title: "Lock Screen",                       kw: "lock hyprlock screen",                        glyph: "󰌾", cmd: ["quickshell", "ipc", "call", "lockscreen", "lock"] },
         { id: "sleep",     title: "Sleep",                             kw: "suspend sleep",                               glyph: "󰒲", cmd: ["systemctl", "suspend"] },
-        { id: "logout",    title: "Log Out",                           kw: "logout sign out exit",                        glyph: "󰍃", confirm: true, cmd: ["sh", "-c", "loginctl terminate-session \"$XDG_SESSION_ID\""] },
+        { id: "logout",    title: "Log Out",                           kw: "logout sign out exit",                        glyph: "󰍃", confirm: true, cmd: ["sh", "-c", "if [ -n \"$XDG_SESSION_ID\" ]; then loginctl terminate-session \"$XDG_SESSION_ID\"; else hyprctl dispatch exit; fi"] },
         { id: "reboot",    title: "Restart",                           kw: "reboot restart",                              glyph: "󰜉", confirm: true, cmd: ["systemctl", "reboot"] },
         { id: "poweroff",  title: "Shut Down",                         kw: "poweroff shutdown power off",                 glyph: "󰐥", confirm: true, cmd: ["systemctl", "poweroff"] },
         { id: "theme",     title: "Toggle Theme",                      kw: "theme dark light mode",                       glyph: "󰏘", fn: () => Theme.toggleMode() },
         { id: "wall",      title: "Choose Wallpaper",                  kw: "wallpaper background picker",                 glyph: "󰸉", mode: "wallpapers" },
-        { id: "widgets",   title: "Desktop Widgets & Folders",         kw: "widgets desktop folders customize settings",  glyph: "󰕮", mode: "widgets" },
-        { id: "caf",       title: "Toggle Caffeine",                   kw: "caffeine awake idle inhibit",                 glyph: "󰅶", cmd: [root.homeDir + "/.config/hypr/scripts/caffeine.sh", "toggle"] },
+        { id: "widgets",   title: "Desktop Widgets",                   kw: "widgets desktop customize settings",          glyph: "󰕮", mode: "widgets" },
+        { id: "wdata",     title: "Widget Data",                       kw: "widget data inspector json notes todos habits", glyph: "󰆼", mode: "widgetdata" },
+        { id: "caf",       title: "Toggle Caffeine",                   kw: "caffeine awake idle inhibit",                 glyph: "󰅶", fn: () => Caffeine.toggle() },
         { id: "shot",      title: "Capture Screenshot (Region / Window)", kw: "screenshot snip capture region window",    glyph: "󰄀", cmd: ["quickshell", "ipc", "call", "capture", "toggle", "smart"] },
         { id: "fullshot",  title: "Capture Fullscreen (Ctrl+A)",          kw: "fullscreen screenshot capture monitor all", glyph: "󰍹", cmd: ["quickshell", "ipc", "call", "capture", "fullscreen"] },
         { id: "scroll",    title: "Capture Scrolling Screenshot",         kw: "scroll screenshot long page stitch capture", glyph: "󰹑", cmd: ["quickshell", "ipc", "call", "capture", "scroll"] },
@@ -101,6 +103,10 @@ PanelWindow {
     property int presentGeneration: 0
     property bool actionsOpen: false
     property string lastNonSettingsMode: "all"
+    property string lastNonWidgetDataMode: "all"
+    property bool widgetDataCtxOpen: false
+    property string widgetDataCtxTitle: ""
+    property var widgetDataCtxActions: []
     property int filterRev: 0
     property int actionIndex: 0
     property string confirmKey: ""
@@ -125,6 +131,7 @@ PanelWindow {
     property bool semanticSearchEnabled: dsearch.semanticSearchEnabled
     property string answerModel: dsearch.answerModel
     property bool semanticSetupRunning: false
+    readonly property bool busy: fileIndexing || imageIndexing || semanticSetupRunning || wallpaperLoading
     property int providerRevision: 0
 
     DsearchProvider {
@@ -196,7 +203,61 @@ PanelWindow {
         Quickshell.execDetached(["sh", "-c", script, "_"].concat(args || []));
     }
 
+    function terminalBaseName() {
+        const raw = String(root.terminal || "ghostty").trim();
+        const slash = raw.lastIndexOf("/");
+        return (slash >= 0 ? raw.slice(slash + 1) : raw).toLowerCase();
+    }
+
+    function terminalExecArgs(argv) {
+        const t = String(root.terminal || "ghostty").trim() || "ghostty";
+        const base = terminalBaseName();
+        if (base === "wezterm") return [t, "start", "--"].concat(argv);
+        if (base === "kitty") return [t, "--"].concat(argv);
+        return [t, "-e"].concat(argv);
+    }
+
+    function terminalDirArgs(dirPath) {
+        const t = String(root.terminal || "ghostty").trim() || "ghostty";
+        const base = terminalBaseName();
+        const d = String(dirPath || root.homeDir);
+        if (base === "ghostty") return [t, "--working-directory=" + d];
+        if (base === "kitty") return [t, "--directory", d];
+        if (base === "foot" || base === "alacritty") return [t, "--working-directory", d];
+        if (base === "wezterm") return [t, "start", "--cwd", d];
+        return ["sh", "-c", "cd \"$1\" && exec \"$2\"", "_", d, t];
+    }
+
     // ------------------------------------------------------------------ persistence & file cache
+    property bool _storeSavePending: false
+
+    Process {
+        id: storeSaveProc
+        command: [
+            "python3", "-c",
+            "import os, tempfile\n" +
+            "d = os.environ['QS_STORE_DIR']\n" +
+            "os.makedirs(d, exist_ok=True)\n" +
+            "fd, tmp = tempfile.mkstemp(prefix='.state.', suffix='.tmp', dir=d)\n" +
+            "try:\n" +
+            "    with os.fdopen(fd, 'w', encoding='utf-8') as f:\n" +
+            "        f.write(os.environ['QS_STORE_JSON'])\n" +
+            "    os.replace(tmp, os.path.join(d, 'state.json'))\n" +
+            "except Exception:\n" +
+            "    try:\n" +
+            "        os.unlink(tmp)\n" +
+            "    except OSError:\n" +
+            "        pass\n" +
+            "    raise\n"
+        ]
+        onExited: {
+            if (root._storeSavePending) {
+                root._storeSavePending = false;
+                root.saveStore();
+            }
+        }
+    }
+
     function loadStore() {
         runCapture(["cat", stateDir + "/state.json"], function (t) {
             try {
@@ -218,12 +279,20 @@ PanelWindow {
     }
 
     function saveStore() {
-        sh("mkdir -p \"$1\" && printf '%s' \"$2\" > \"$1/state.json\"", [stateDir, JSON.stringify({
-            apps: store.apps,
-            emoji: store.emoji,
-            hidden: store.hidden,
-            pinned: store.pinned || []
-        })]);
+        if (storeSaveProc.running) {
+            root._storeSavePending = true;
+            return;
+        }
+        storeSaveProc.environment = ({
+            QS_STORE_DIR: stateDir,
+            QS_STORE_JSON: JSON.stringify({
+                apps: store.apps,
+                emoji: store.emoji,
+                hidden: store.hidden,
+                pinned: store.pinned || []
+            })
+        });
+        storeSaveProc.running = true;
     }
 
     function bumpApp(id) {
@@ -498,7 +567,7 @@ PanelWindow {
 
     // ------------------------------------------------------------------ open / close
     function normalizeMode(m) {
-        if (m === "hidden" || m === "dmenu") return m;
+        if (m === "hidden" || m === "dmenu" || m === "widgetdata") return m;
         return (m && modeOrder.indexOf(m) >= 0) ? m : "all";
     }
 
@@ -522,6 +591,7 @@ PanelWindow {
         }
         selected = 0;
         actionsOpen = false;
+        widgetDataCtxOpen = false;
         confirmKey = "";
         enterMode(mode);
         if (mode === "clipboard") clipboardRefreshTimer.restart();
@@ -551,6 +621,7 @@ PanelWindow {
         mode = normalizeMode(m);
         selected = 0;
         actionsOpen = false;
+        widgetDataCtxOpen = false;
         confirmKey = "";
         enterMode(mode);
 
@@ -589,6 +660,7 @@ PanelWindow {
         mode = "dmenu";
         selected = 0;
         actionsOpen = false;
+        widgetDataCtxOpen = false;
         confirmKey = "";
 
         runCapture(["cat", String(inPath || "")], function (raw) {
@@ -607,6 +679,7 @@ PanelWindow {
         }
         open = false;
         actionsOpen = false;
+        widgetDataCtxOpen = false;
         confirmKey = "";
         mode = "all";
     }
@@ -627,6 +700,7 @@ PanelWindow {
         }
         open = false;
         actionsOpen = false;
+        widgetDataCtxOpen = false;
         confirmKey = "";
     }
 
@@ -643,7 +717,7 @@ PanelWindow {
         repeat: false
         onTriggered: {
             const text = root.pendingPasteText;
-            const address = root.previousWindowAddress;
+            const address = String(root.previousWindowAddress || "").replace(/[^0-9a-fxA-FX]/g, "");
             root.pendingPasteText = "";
             if (!text.length) return;
             root.sh(
@@ -885,7 +959,7 @@ PanelWindow {
                 glyph: "󰆍", badge: "Command", hits: [],
                 actions: [
                     { label: "Run " + label, confirm: !!bang.confirm, run: () => Quickshell.execDetached(["sh", "-c", script, "_", body]) },
-                    { label: "Run in Terminal", confirm: !!bang.confirm, run: () => Quickshell.execDetached([root.terminal, "-e", "sh", "-c", script + "; echo; printf 'Press Enter to close…'; read _", "_", body]) },
+                    { label: "Run in Terminal", confirm: !!bang.confirm, run: () => Quickshell.execDetached(root.terminalExecArgs(["sh", "-c", script + "; echo; printf 'Press Enter to close…'; read _", "_", body])) },
                     { label: "Copy Command", run: () => Quickshell.execDetached(["wl-copy", shownCmd]) }
                 ]
             }];
@@ -909,7 +983,7 @@ PanelWindow {
                 glyph: "󰆍", badge: "Command", hits: [],
                 actions: [
                     { label: "Run", run: () => Quickshell.execDetached(["sh", "-c", body]) },
-                    { label: "Run in Terminal", run: () => Quickshell.execDetached([root.terminal, "-e", "sh", "-c", body + "; echo; printf 'Press Enter to close…'; read _"]) },
+                    { label: "Run in Terminal", run: () => Quickshell.execDetached(root.terminalExecArgs(["sh", "-c", body + "; echo; printf 'Press Enter to close…'; read _"])) },
                     { label: "Copy Command", run: () => Quickshell.execDetached(["wl-copy", body]) }
                 ]
             }];
@@ -940,7 +1014,7 @@ PanelWindow {
             key: "run", section: "Run", title: cmd, subtitle: "Run shell command", glyph: "󰆍", badge: "Command", hits: [],
             actions: [
                 { label: "Run", run: () => Quickshell.execDetached(["sh", "-c", cmd]) },
-                { label: "Run in Terminal", run: () => Quickshell.execDetached([root.terminal, "-e", "sh", "-c", cmd + "; echo; printf 'Press Enter to close…'; read _"]) }
+                { label: "Run in Terminal", run: () => Quickshell.execDetached(root.terminalExecArgs(["sh", "-c", cmd + "; echo; printf 'Press Enter to close…'; read _"])) }
             ]
         }];
     }
@@ -1203,7 +1277,7 @@ PanelWindow {
         if (!filePath) return;
         const ln = Number(line) > 0 ? Number(line) : 1;
         const cmd = ln > 1 ? ["nvim", "+" + ln, String(filePath)] : ["nvim", String(filePath)];
-        Quickshell.execDetached(editorInTerminal ? [terminal, "-e"].concat(cmd) : cmd);
+        Quickshell.execDetached(editorInTerminal ? root.terminalExecArgs(cmd) : cmd);
     }
 
     function openRagSource(source) {
@@ -1248,10 +1322,27 @@ PanelWindow {
                 [p, String(jump.page), jump.needle]);
         } else if (jump.line) {
             const cmd = fillCmd(editorCmd, { file: p, page: 1, line: jump.line, find: jump.needle });
-            Quickshell.execDetached(editorInTerminal ? [terminal, "-e"].concat(cmd) : cmd);
+            Quickshell.execDetached(editorInTerminal ? root.terminalExecArgs(cmd) : cmd);
         } else {
             Quickshell.execDetached(["xdg-open", p]);
         }
+    }
+
+    function showInFolder(filePath) {
+        if (!filePath) return;
+        Quickshell.execDetached([
+            "python3", "-c",
+            "import os, subprocess, sys, urllib.parse\n" +
+            "p = os.path.abspath(sys.argv[1])\n" +
+            "uri = 'file://' + urllib.parse.quote(p, safe='/')\n" +
+            "gvar = \"['\" + uri.replace(\"'\", \"\\\\'\") + \"']\"\n" +
+            "r = subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.freedesktop.FileManager1', " +
+            "'--object-path', '/org/freedesktop/FileManager1', '--method', 'org.freedesktop.FileManager1.ShowItems', gvar, ''], " +
+            "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n" +
+            "if r.returncode != 0:\n" +
+            "    subprocess.Popen(['xdg-open', os.path.dirname(p) or '/'])\n",
+            String(filePath)
+        ]);
     }
 
     function buildFileActions(p, dir, isDir, name, jump) {
@@ -1259,7 +1350,7 @@ PanelWindow {
             jump && (jump.page || jump.line)
                 ? { label: jump.page ? ("Open at page " + jump.page) : ("Open at line " + jump.line), run: () => root.openAtMatch(p, jump) }
                 : { label: "Open", run: () => Quickshell.execDetached(["xdg-open", p]) },
-            { label: "Show in Folder", run: () => root.sh("gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 --method org.freedesktop.FileManager1.ShowItems \"['file://$1']\" '' >/dev/null 2>&1 || xdg-open \"$(dirname \"$1\")\"", [p]) }
+            { label: "Show in Folder", run: () => root.showInFolder(p) }
         ];
         if (jump && (jump.page || jump.line)) {
             acts.push({ label: "Open (no jump)", run: () => Quickshell.execDetached(["xdg-open", p]) });
@@ -1276,7 +1367,7 @@ PanelWindow {
         acts.push(
             { label: "Open in Neovim (Ctrl+E)", run: () => root.openInNeovim(p, jump ? jump.line : 0) },
             { label: "Copy Path (Ctrl+C)", run: () => { Quickshell.execDetached(["wl-copy", p]); Notify.status("Copied path"); } },
-            { label: "Open Terminal Here", run: () => Quickshell.execDetached([root.terminal, "--working-directory=" + (isDir ? p : dir)]) }
+            { label: "Open Terminal Here", run: () => Quickshell.execDetached(root.terminalDirArgs(isDir ? p : dir)) }
         );
         return acts;
     }
@@ -1522,7 +1613,7 @@ PanelWindow {
         root.clipLines = [];
         root.previewData = ({ kind: "none", key: "" });
         root.selected = 0;
-        root.runCapture(["sh", "-c", "cliphist wipe; wl-copy --clear; rm -rf \"$XDG_RUNTIME_DIR/qs-launcher\""], function () {
+        root.runCapture(["sh", "-c", "cliphist wipe; wl-copy --clear; rm -rf \"${XDG_RUNTIME_DIR:-/tmp}/qs-launcher\""], function () {
             root.clipLines = [];
             root.loadClipboard();
         });
@@ -1675,6 +1766,11 @@ PanelWindow {
 
     function wallpaperItems(terms) {
         const out = [];
+        const screens = Quickshell.screens || [];
+        const ssMins = Number(Config.wallpaperSlideshowMinutes) || 0;
+        const ssLabel = ssMins > 0
+            ? ("Slideshow: Every " + (ssMins >= 60 ? (Math.round(ssMins / 60) + "h") : (ssMins + "m")))
+            : "Slideshow: Off";
         for (let i = 0; i < wallpaperData.length; i++) {
             const w = wallpaperData[i];
             if (terms.length > 0) {
@@ -1686,6 +1782,65 @@ PanelWindow {
                 if (!ok) continue;
             }
             const wpPath = w.path;
+            const curTarget = root.wallpaperTargetMonitor || "";
+            const actions = [
+                {
+                    label: curTarget ? ("Apply (" + curTarget + ")") : "Apply (All Monitors)",
+                    keepOpen: true,
+                    run: () => {
+                        if (!root.wallpaperTargetMonitor) root.activeWallpaperPath = wpPath;
+                        Theme.applyWallpaper(wpPath, root.wallpaperTargetMonitor);
+                    }
+                },
+                {
+                    label: "Apply & Close",
+                    run: () => {
+                        if (!root.wallpaperTargetMonitor) root.activeWallpaperPath = wpPath;
+                        Theme.applyWallpaper(wpPath, root.wallpaperTargetMonitor);
+                    }
+                },
+                {
+                    label: (curTarget === "" ? "● " : "") + "Target: All Monitors",
+                    keepOpen: true,
+                    run: () => {
+                        root.wallpaperTargetMonitor = "";
+                        root.activeWallpaperPath = wpPath;
+                        Theme.applyWallpaper(wpPath, "");
+                        Notify.status("Wallpaper target: All monitors");
+                    }
+                }
+            ];
+            for (let s = 0; s < screens.length; s++) {
+                const monName = String(screens[s] && screens[s].name || "");
+                if (!monName) continue;
+                actions.push({
+                    label: (curTarget === monName ? "● " : "") + "Target: " + monName,
+                    keepOpen: true,
+                    run: () => {
+                        root.wallpaperTargetMonitor = monName;
+                        Theme.applyWallpaper(wpPath, monName);
+                        Notify.status("Applied to monitor " + monName);
+                    }
+                });
+            }
+            actions.push({
+                label: ssLabel,
+                keepOpen: true,
+                run: () => {
+                    const steps = [0, 15, 30, 60, 180];
+                    const cur = Number(Config.wallpaperSlideshowMinutes) || 0;
+                    const idx = steps.indexOf(cur);
+                    const next = steps[(idx + 1) % steps.length];
+                    Config.set("wallpaperSlideshowMinutes", next);
+                    root.providerRevision++;
+                    Notify.status(next > 0 ? ("Wallpaper slideshow: every " + (next >= 60 ? (next / 60 + "h") : (next + "m"))) : "Wallpaper slideshow: Off");
+                }
+            });
+            actions.push({
+                label: "Copy Path",
+                keepOpen: true,
+                run: () => { Quickshell.execDetached(["wl-copy", wpPath]); Notify.status("Copied wallpaper path"); }
+            });
             out.push({
                 key: "wall:" + wpPath,
                 section: "Wallpapers",
@@ -1697,11 +1852,7 @@ PanelWindow {
                 thumbPath: String(w.thumb || wpPath),
                 isActive: root.activeWallpaperPath.length > 0 && wpPath === root.activeWallpaperPath,
                 copyPath: wpPath,
-                actions: [
-                    { label: "Apply", keepOpen: true, run: () => { if (!root.wallpaperTargetMonitor) root.activeWallpaperPath = wpPath; Theme.applyWallpaper(wpPath, root.wallpaperTargetMonitor); } },
-                    { label: "Apply & Close", run: () => { if (!root.wallpaperTargetMonitor) root.activeWallpaperPath = wpPath; Theme.applyWallpaper(wpPath, root.wallpaperTargetMonitor); } },
-                    { label: "Copy Path", keepOpen: true, run: () => { Quickshell.execDetached(["wl-copy", wpPath]); Notify.status("Copied wallpaper path"); } }
-                ]
+                actions: actions
             });
         }
         return out;
@@ -1776,7 +1927,7 @@ PanelWindow {
         if (mode === "files") return fileItemsFromCache(terms, 80);
         if (mode === "emoji") return emojiItems(terms);
         if (mode === "wallpapers") return wallpaperItems(terms);
-        if (mode === "widgets") return [];
+        if (mode === "widgets" || mode === "widgetdata") return [];
         return rootItems(q, terms);
     }
 
@@ -1785,7 +1936,8 @@ PanelWindow {
     readonly property bool grid: mode === "emoji"
     readonly property bool wallpaperGrid: mode === "wallpapers"
     readonly property bool widgetsMode: mode === "widgets"
-    readonly property bool showPreview: !wallpaperGrid && !widgetsMode && (root.isRagBangActive() || ((mode === "clipboard" || mode === "files") || (mode === "all" && current !== null && current.preview !== undefined))) && results.length > 0
+    readonly property bool widgetDataMode: mode === "widgetdata"
+    readonly property bool showPreview: !wallpaperGrid && !widgetsMode && !widgetDataMode && (root.isRagBangActive() || ((mode === "clipboard" || mode === "files") || (mode === "all" && current !== null && current.preview !== undefined))) && results.length > 0
 
     onResultsChanged: {
         if (selected >= results.length) selected = Math.max(0, results.length - 1);
@@ -1958,7 +2110,9 @@ PanelWindow {
             }
             break;
         case Qt.Key_Escape:
-            if (widgetsMode && widgetsView.isEditing) { widgetsView.closeEditor(); return; }
+            if (widgetDataMode && widgetDataCtxOpen) { widgetDataCtxOpen = false; return; }
+            if (widgetsMode && widgetsViewLoader.item && widgetsViewLoader.item.ctxOpen) { widgetsViewLoader.item.ctxOpen = false; return; }
+            if (widgetsMode && widgetsViewLoader.item && widgetsViewLoader.item.isEditing) { widgetsViewLoader.item.closeEditor(); return; }
             if (actionsOpen) actionsOpen = false; else dismiss();
             return;
         case Qt.Key_Return:
@@ -2172,22 +2326,11 @@ PanelWindow {
                     set({ kind: body.length > 0 ? "text" : "info", key: it.key, text: body, meta: meta });
                 }
             });
-        } else if (pv.type === "answer") {
-            const sources = Array.isArray(pv.sources) ? pv.sources : [];
-            const sourceText = sources.map((s, i) => {
-                const location = Number(s.page) > 0 ? (" · Page " + s.page) : (Number(s.line) > 0 ? (" · Line " + s.line) : "");
-                return "[" + (i + 1) + "] " + String(s.name || s.path || "Document") + location;
-            }).join("\n");
-            const meta = sources.map((s, i) => {
-                const location = Number(s.page) > 0 ? ("Page " + s.page) : (Number(s.line) > 0 ? ("Line " + s.line) : "Indexed passage");
-                return ["Source " + (i + 1), String(s.name || s.path || "Document") + " · " + location];
-            });
-            set({ kind: "text", key: it.key, text: String(pv.answer || "") + (sourceText ? "\n\nSources\n" + sourceText : ""), meta: meta });
         } else if (pv.type === "clip") {
             if (pv.image) {
                 const m = pv.meta;
                 runCapture(["sh", "-c",
-                    "d=\"$XDG_RUNTIME_DIR/qs-launcher\"; mkdir -p \"$d\"; f=\"$d/clip-$1.img\"; [ -f \"$f\" ] || cliphist decode \"$1\" > \"$f\"; echo \"$f\"",
+                    "d=\"${XDG_RUNTIME_DIR:-/tmp}/qs-launcher\"; mkdir -p \"$d\"; f=\"$d/clip-$1.img\"; [ -f \"$f\" ] || cliphist decode \"$1\" > \"$f\"; echo \"$f\"",
                     "_", pv.id], function (t) {
                     set({ kind: "image", key: it.key, source: "file://" + t.trim(),
                           meta: [["Type", "Image"], ["Format", m[2].toUpperCase()], ["Dimensions", m[3]], ["Size", m[1]]] });
@@ -2198,88 +2341,6 @@ PanelWindow {
                           meta: [["Type", "Text"], ["Characters", String(pv.len)], ["Lines", String(t.split("\n").length)]] });
                 });
             }
-        } else if (pv.type === "file") {
-            if (!pv.isDir && isRichDocName(pv.path)) {
-                set({ kind: "text", key: it.key, text: "Rendering document preview…", meta: [["Path", tilde(pv.path)]] });
-                loadRichDocPreview(pv.path, pv.page || 1, it.key, "", pv.page ? [["Match", "Page " + pv.page]] : [], set);
-                return;
-            }
-            const name = pv.path.slice(pv.path.lastIndexOf("/") + 1);
-            const script =
-                "p=\"$1\"; pg=\"$2\"; ln=\"$3\"; pp=\"$4\"; " +
-                "m=$(file -b --mime-type -- \"$p\" 2>/dev/null); " +
-                "st=$(stat -c '%s|%Y' -- \"$p\" 2>/dev/null); " +
-                "if [ -d \"$p\" ]; then " +
-                "  printf 'TEXT\\n%s\\n%s\\n\\n' \"$m\" \"$st\"; " +
-                "  ls -1Fp -- \"$p\" | head -40; " +
-                "elif [ \"$m\" = \"application/pdf\" ]; then " +
-                "  pages=$(pdfinfo \"$p\" 2>/dev/null | awk '/^Pages:/ {print $2}'); " +
-                "  d=\"$XDG_RUNTIME_DIR/qs-launcher\"; mkdir -p \"$d\"; " +
-                "  h=$(printf '%s|%s' \"$p\" \"$st\" | sha256sum | cut -c1-16); " +
-                "  [ -n \"$pg\" ] && [ \"$pg\" -gt 0 ] 2>/dev/null || pg=1; " +
-                "  out=\"$d/pdf-$h-p$pg\"; " +
-                "  if [ -n \"$pp\" ] && [ -f \"$pp\" ]; then out=\"${pp%.png}\"; " +
-                "  elif [ ! -f \"$out.png\" ] && command -v pdftoppm >/dev/null 2>&1; then " +
-                "    pdftoppm -singlefile -png -f \"$pg\" -l \"$pg\" -scale-to 600 \"$p\" \"$out\" >/dev/null 2>&1 || true; " +
-                "  fi; " +
-                "  if [ -f \"$out.png\" ]; then " +
-                "    printf 'PDF_IMG\\n%s\\n%s\\nPages: %s\\n%s' \"$m\" \"$st\" \"${pages:-?}\" \"$out.png\"; " +
-                "  else " +
-                "    printf 'TEXT\\n%s\\n%s\\nPages: %s\\n' \"$m\" \"$st\" \"${pages:-?}\"; " +
-                "    pdftotext -q -f 1 -l 2 \"$p\" - 2>/dev/null | head -c 5000; " +
-                "  fi; " +
-                "else " +
-                "  case \"$p\" in " +
-                "    *.zip|*.tar|*.tar.gz|*.tgz|*.tar.zst|*.tar.xz|*.tar.bz2|*.7z|*.rar) " +
-                "      printf 'TEXT\\n%s\\n%s\\nArchive Contents\\n' \"$m\" \"$st\"; " +
-                "      bsdtar -tf \"$p\" 2>/dev/null | head -60; exit 0 ;; " +
-                "  esac; " +
-                "  case \"$m\" in " +
-                "    video/*|audio/*) " +
-                "      info=$(ffprobe -v error -show_entries format=duration -show_entries stream=codec_name,width,height -of default=noprint_wrappers=1:nokey=1 \"$p\" 2>/dev/null | tr '\\n' ' '); " +
-                "      printf 'INFO\\n%s\\n%s\\n%s\\n' \"$m\" \"$st\" \"$info\"; exit 0 ;; " +
-                "  esac; " +
-                "  printf 'TEXT\\n%s\\n%s\\n\\n' \"$m\" \"$st\"; " +
-                "  case \"$m\" in " +
-                "    text/*|application/json|application/xml|application/javascript|application/x-shellscript|application/toml|inode/x-empty) " +
-                "      if [ -n \"$ln\" ] && [ \"$ln\" -gt 0 ] 2>/dev/null; then " +
-                "        awk -v L=\"$ln\" 'NR>=L-5 && NR<=L+25 { printf \"%s%5d  %s\\n\", (NR==L ? \"▶\" : \" \"), NR, substr($0, 1, 200) }' \"$p\" | head -c 6000; " +
-                "      else head -c 6000 -- \"$p\"; fi ;; " +
-                "  esac; " +
-                "fi";
-
-            runCapture(["sh", "-c", script, "_", pv.path, String(pv.page || ""), String(pv.line || ""), String(pv.pagePreview || "")], function (t) {
-                const lines = t.split("\n");
-                const modeTag = lines[0] || "TEXT";
-                const mime = lines[1] || "";
-                const st = (lines[2] || "").split("|");
-                const extra = lines[3] || "";
-                const body = lines.slice(4).join("\n");
-
-                const meta = [
-                    ["Kind", pv.isDir ? "Folder" : mime],
-                    ["Size", pv.isDir ? "—" : humanSize(parseInt(st[0]) || 0)],
-                    ["Modified", st[1] ? new Date(parseInt(st[1]) * 1000).toLocaleString() : "—"]
-                ];
-                if (extra) {
-                    const sp = extra.indexOf(": ");
-                    if (sp > 0) meta.push([extra.slice(0, sp), extra.slice(sp + 2)]);
-                    else meta.push(["Media", extra]);
-                }
-                if (pv.page) meta.push(["Match", "Page " + pv.page]);
-                else if (pv.line) meta.push(["Match", "Line " + pv.line]);
-                meta.push(["Path", tilde(pv.path)]);
-
-                if (modeTag === "PDF_IMG" && body.trim().length > 0) {
-                    set({ kind: "image", key: it.key, source: "file://" + body.trim(), meta: meta });
-                } else if (!pv.isDir && isImageName(name)) {
-                    set({ kind: "image", key: it.key, source: "file://" + pv.path, meta: meta });
-                } else if (body.length > 0) {
-                    set({ kind: "text", key: it.key, text: body, meta: meta });
-                } else {
-                    set({ kind: "info", key: it.key, meta: meta });
-                }
-            });
         }
     }
 
@@ -2332,12 +2393,13 @@ PanelWindow {
                         text: root.mode === "dmenu" ? "󰘳"
                             : (root.mode === "wallpapers" ? "󰸉"
                             : (root.mode === "widgets" ? "󰕮"
+                            : (root.mode === "widgetdata" ? "󰆼"
                             : (root.mode === "settings" ? "󰒓"
                             : (root.query.charAt(0) === "!"
                                 ? (root.currentBangType() === "dsearch-rag" ? "󰚩"
                                 : (root.currentBangType() === "dsearch-filter" ? "󰍉"
                                 : ((["cmd", "command", "sh", "shell"].indexOf(root.currentBangType()) >= 0) ? "󰆍" : "󰖟")))
-                                : "󰍉"))))
+                                : "󰍉")))))
                         font.family: Theme.fontFamily
                         font.pixelSize: 19
                         color: Theme.primary
@@ -2424,7 +2486,7 @@ PanelWindow {
                         id: listView
                         anchors.fill: parent
                         anchors.margins: 6
-                        visible: !root.grid && !root.wallpaperGrid && !root.widgetsMode && root.results.length > 0
+                        visible: !root.grid && !root.wallpaperGrid && !root.widgetsMode && !root.widgetDataMode && root.results.length > 0
                         clip: true
                         model: root.results
                         boundsBehavior: Flickable.StopAtBounds
@@ -2480,8 +2542,17 @@ PanelWindow {
                                 MouseArea {
                                     anchors.fill: parent
                                     hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                                     onPositionChanged: root.selected = cell.index
-                                    onClicked: { root.selected = cell.index; root.runAction(cell.modelData, cell.modelData.actions[0]); }
+                                    onClicked: (m) => {
+                                        root.selected = cell.index;
+                                        if (m.button === Qt.RightButton) {
+                                            root.actionsOpen = true;
+                                            root.actionIndex = 0;
+                                        } else {
+                                            root.runAction(cell.modelData, cell.modelData.actions[0]);
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2495,28 +2566,141 @@ PanelWindow {
                         visible: root.wallpaperGrid && root.results.length > 0
                         items: root.wallpaperGrid ? root.results : []
                         selectedIndex: root.selected
-                        targetMonitor: root.wallpaperTargetMonitor
                         onWidthChanged: root.wallGridCols = cols
-                        onTargetMonitorSelected: (mon) => { root.wallpaperTargetMonitor = mon; }
                         onItemHovered: (idx) => { root.selected = idx; }
                         onItemActivated: (item, actIdx) => {
                             if (item && item.actions && item.actions[actIdx]) {
                                 root.runAction(item, item.actions[actIdx]);
                             }
                         }
+                        onItemContextRequested: (idx) => {
+                            root.selected = idx;
+                            root.actionsOpen = true;
+                            root.actionIndex = 0;
+                        }
                     }
 
-                    // ---- Integrated Widgets & Desktop Folders View (same 760x520 Launcher frame)
-                    WidgetsView {
-                        id: widgetsView
+                    // ---- Integrated Desktop Widgets View (same 760x520 Launcher frame; lazy-loaded)
+                    Loader {
+                        id: widgetsViewLoader
                         anchors.fill: parent
+                        active: root.widgetsMode
                         visible: root.widgetsMode
-                        searchQuery: root.query
+                        sourceComponent: WidgetsView {
+                            anchors.fill: parent
+                            searchQuery: root.widgetsMode ? root.query : ""
+                        }
+                    }
+
+                    // ---- Integrated Agnostic Widget Data Inspector View (lazy-loaded)
+                    Item {
+                        anchors.fill: parent
+                        visible: root.widgetDataMode
+
+                        Flickable {
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            contentWidth: width
+                            contentHeight: widgetDataLoader.item ? widgetDataLoader.item.implicitHeight : 0
+                            boundsBehavior: Flickable.StopAtBounds
+                            clip: true
+
+                            Loader {
+                                id: widgetDataLoader
+                                width: parent.width
+                                active: root.widgetDataMode
+                                sourceComponent: WidgetDataView {
+                                    width: parent ? parent.width : 0
+                                    searchQuery: root.widgetDataMode ? root.query : ""
+                                    onContextRequested: (title, actions) => {
+                                        root.widgetDataCtxTitle = title;
+                                        root.widgetDataCtxActions = actions;
+                                        root.widgetDataCtxOpen = true;
+                                    }
+                                }
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            visible: root.widgetDataCtxOpen
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            z: 98
+                            onClicked: root.widgetDataCtxOpen = false
+                        }
+
+                        Rectangle {
+                            visible: root.widgetDataCtxOpen && root.widgetDataCtxActions.length > 0
+                            z: 99
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.rightMargin: 14
+                            anchors.bottomMargin: 10
+                            width: 240
+                            height: wdCtxCol.implicitHeight + 12
+                            radius: 0
+                            color: Theme.surface_variant
+                            border.width: 1
+                            border.color: Theme.outline
+
+                            Column {
+                                id: wdCtxCol
+                                anchors.fill: parent
+                                anchors.margins: 6
+                                spacing: 2
+
+                                Text {
+                                    visible: root.widgetDataCtxTitle.length > 0
+                                    leftPadding: 10
+                                    topPadding: 3
+                                    bottomPadding: 4
+                                    text: root.widgetDataCtxTitle.toUpperCase()
+                                    color: Theme.on_surface_variant
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 9
+                                    font.bold: true
+                                }
+
+                                Repeater {
+                                    model: root.widgetDataCtxActions
+                                    delegate: Rectangle {
+                                        id: wdAct
+                                        required property var modelData
+                                        width: wdCtxCol.width
+                                        height: 30
+                                        radius: 0
+                                        color: wdActM.containsMouse ? Theme.alpha(Theme.primary, 0.22) : "transparent"
+                                        border.width: wdActM.containsMouse ? 1 : 0
+                                        border.color: Theme.alpha(Theme.primary, 0.5)
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 10
+                                            text: wdAct.modelData.label
+                                            color: wdAct.modelData.danger ? Theme.error : Theme.on_surface
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.fontSize
+                                        }
+                                        MouseArea {
+                                            id: wdActM
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                const fn = wdAct.modelData.run;
+                                                root.widgetDataCtxOpen = false;
+                                                if (typeof fn === "function") fn();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     Text {
                         anchors.centerIn: parent
-                        visible: !root.widgetsMode && root.results.length === 0
+                        visible: !root.widgetsMode && !root.widgetDataMode && root.results.length === 0
                         horizontalAlignment: Text.AlignHCenter
                         text: root.emptyText()
                         color: Theme.on_surface_variant
@@ -2548,13 +2732,15 @@ PanelWindow {
                 Text {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
-                    text: root.widgetsMode
-                          ? "85 widgets + desktop folders · click 󰏫 to edit settings · Esc Close"
+                    text: root.widgetDataMode
+                          ? "Widget data · right-click for options · Esc Close"
+                          : (root.widgetsMode
+                          ? "Widgets · right-click for options · Esc Close"
                           : (root.wallpaperGrid
-                          ? (root.results.length + " wallpapers · hjkl/↑↓←→ · R Random · ^T " + (Theme.isDark ? "Light" : "Dark") + " · / Search")
+                          ? (root.results.length + " wallpapers · right-click Options · R Random · ^T " + (Theme.isDark ? "Light" : "Dark") + " · / Search")
                           : (root.grid && root.current ? (root.current.glyph + "  " + root.current.title)
                           : (root.results.length + (root.results.length === 1 ? " result" : " results")
-                             + (root.fileIndexing ? " · indexing…" : (root.imageIndexing ? " · indexing images…" : "")))))
+                             + (root.fileIndexing ? " · indexing…" : (root.imageIndexing ? " · indexing images…" : ""))))))
                     color: Theme.on_surface_variant
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeSmall
@@ -2575,10 +2761,25 @@ PanelWindow {
                 }
                 Text {
                     visible: root.mode !== "dmenu"
-                    text: "⇥  Mode"
-                    color: Theme.on_surface_variant
+                    text: "󰆼  Widget Data"
+                    color: (root.widgetDataMode || footerWidgetDataM.containsMouse) ? Theme.primary : Theme.on_surface_variant
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeSmall
+                    font.bold: root.widgetDataMode
+                    MouseArea {
+                        id: footerWidgetDataM
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (root.widgetDataMode) {
+                                root.setMode(root.lastNonWidgetDataMode || "all");
+                            } else {
+                                root.lastNonWidgetDataMode = root.mode;
+                                root.setMode("widgetdata");
+                            }
+                        }
+                    }
                 }
                 Text {
                     visible: root.mode !== "dmenu"
@@ -2600,9 +2801,19 @@ PanelWindow {
             }
         }
 
+        // Dismiss backdrop when options menu is open
+        MouseArea {
+            anchors.fill: parent
+            visible: root.actionsOpen && root.current !== null
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            z: 98
+            onClicked: root.actionsOpen = false
+        }
+
         // ---- actions panel (Ctrl+B / Ctrl+K / right click)
         Rectangle {
             visible: root.actionsOpen && root.current !== null
+            z: 99
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.rightMargin: 14

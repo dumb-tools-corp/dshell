@@ -30,7 +30,7 @@ WidgetFrame {
         }
     }
 
-    Timer { interval: 8000; running: root.visible; repeat: true; onTriggered: if (!ssProc.running) ssProc.running = true }
+    Timer { interval: 8000; running: root.visible && root.isStackTop; repeat: true; onTriggered: if (!ssProc.running) ssProc.running = true }
     Component.onCompleted: ssProc.running = true
 
     ColumnLayout {

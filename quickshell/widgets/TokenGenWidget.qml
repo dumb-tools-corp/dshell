@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import ".."
 
 WidgetFrame {
@@ -18,41 +19,68 @@ WidgetFrame {
 
     property string currentMode: "UUID"
     property string value: ""
+    property bool _pendingGen: false
 
-    function randHex(n) {
-        const h = "0123456789abcdef";
-        let s = "";
-        for (let i = 0; i < n; i++) s += h[Math.floor(Math.random() * 16)];
-        return s;
+    Process {
+        id: tokenProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const s = String(text || "");
+                if (s.length > 0) root.value = s;
+                if (root._pendingGen) {
+                    root._pendingGen = false;
+                    root.generate(root.currentMode);
+                }
+            }
+        }
+    }
+
+    Process {
+        id: copySecretProc
+        command: ["sh", "-c", "printf '%s' \"$QS_SECRET\" | wl-copy"]
     }
 
     function generate(mode) {
         currentMode = mode;
-        if (mode === "UUID") {
-            const r = randHex(32);
-            const v4 = ((parseInt(r[16], 16) & 0x3) | 0x8).toString(16);
-            value = r.slice(0, 8) + "-" + r.slice(8, 12) + "-4" + r.slice(13, 16) + "-" + v4 + r.slice(17, 20) + "-" + r.slice(20, 32);
-        } else if (mode === "HEX") {
-            value = randHex(root.tokLen);
-        } else if (mode === "B64") {
-            const c = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-            let s = "";
-            for (let i = 0; i < root.tokLen; i++) s += c[Math.floor(Math.random() * c.length)];
-            value = s;
-        } else {
-            const c = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-            let s = "";
-            for (let i = 0; i < Math.min(26, root.tokLen); i++) s += c[Math.floor(Math.random() * c.length)];
-            value = s;
+        if (tokenProc.running) {
+            root._pendingGen = true;
+            return;
         }
+        tokenProc.command = [
+            "python3", "-c",
+            "import secrets, sys, time, uuid\n" +
+            "mode = sys.argv[1]\n" +
+            "n = max(8, min(64, int(sys.argv[2])))\n" +
+            "if mode == 'UUID':\n" +
+            "    print(str(uuid.uuid4()), end='')\n" +
+            "elif mode == 'HEX':\n" +
+            "    print(secrets.token_hex((n + 1) // 2)[:n], end='')\n" +
+            "elif mode == 'B64':\n" +
+            "    alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'\n" +
+            "    print(''.join(secrets.choice(alpha) for _ in range(n)), end='')\n" +
+            "else:\n" +
+            "    alpha = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'\n" +
+            "    ts = int(time.time() * 1000)\n" +
+            "    t_chars = []\n" +
+            "    for _ in range(10):\n" +
+            "        t_chars.append(alpha[ts & 31])\n" +
+            "        ts >>= 5\n" +
+            "    r_chars = [secrets.choice(alpha) for _ in range(16)]\n" +
+            "    print(''.join(reversed(t_chars)) + ''.join(r_chars), end='')\n",
+            String(mode || "UUID"), String(root.tokLen)
+        ];
+        tokenProc.running = true;
     }
 
     function copyVal() {
         if (!value) return;
-        Quickshell.execDetached(["wl-copy", value]);
+        if (copySecretProc.running) copySecretProc.running = false;
+        copySecretProc.environment = ({ QS_SECRET: value });
+        copySecretProc.running = true;
         Notify.status(currentMode + " copied to clipboard");
     }
 
+    onTokLenChanged: generate(currentMode)
     Component.onCompleted: generate("UUID")
 
     ColumnLayout {

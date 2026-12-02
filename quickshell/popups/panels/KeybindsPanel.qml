@@ -52,7 +52,11 @@ ColumnLayout {
                     id: comboIn
                     anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
                     verticalAlignment: TextInput.AlignVCenter
+                    clip: true
+                    selectByMouse: true
                     color: Theme.foreground
+                    selectionColor: Theme.primary
+                    selectedTextColor: Theme.on_primary
                     font.family: Theme.fontFamily; font.pixelSize: 11
                     Text {
                         visible: !comboIn.text; anchors.verticalCenter: parent.verticalCenter
@@ -73,7 +77,11 @@ ColumnLayout {
                     id: cmdIn
                     anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
                     verticalAlignment: TextInput.AlignVCenter
+                    clip: true
+                    selectByMouse: true
                     color: Theme.foreground
+                    selectionColor: Theme.primary
+                    selectedTextColor: Theme.on_primary
                     font.family: Theme.fontFamily; font.pixelSize: 11
                     Text {
                         visible: !cmdIn.text; anchors.verticalCenter: parent.verticalCenter
@@ -120,7 +128,11 @@ ColumnLayout {
                 id: descIn
                 anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
                 verticalAlignment: TextInput.AlignVCenter
+                clip: true
+                selectByMouse: true
                 color: Theme.foreground
+                selectionColor: Theme.primary
+                selectedTextColor: Theme.on_primary
                 font.family: Theme.fontFamily; font.pixelSize: 11
                 Text {
                     visible: !descIn.text; anchors.verticalCenter: parent.verticalCenter

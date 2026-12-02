@@ -26,6 +26,7 @@ WidgetFrame {
     onRepoPathChanged: refresh()
     property string branchName: "—"
     property int dirtyCount: 0
+    property bool repoValid: true
     property var commits: []
 
     function refresh() {
@@ -33,10 +34,10 @@ WidgetFrame {
         const p = Config.expandHome(repoPath);
         gitProc.command = [
             "sh", "-c",
-            "cd \"$1\" 2>/dev/null || exit 1; " +
+            "cd \"$1\" 2>/dev/null && git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { printf 'NOT_REPO\\n'; exit 0; }; " +
             "git rev-parse --abbrev-ref HEAD 2>/dev/null; " +
             "printf '===\\n'; git status --porcelain 2>/dev/null | wc -l; " +
-            "printf '===\\n'; git log -n 5 --format='%h|%s|%cr' 2>/dev/null",
+            "printf '===\\n'; git log -n 5 --format='%h%x1f%s%x1f%cr' 2>/dev/null",
             "_", p
         ];
         gitProc.running = true;
@@ -46,21 +47,35 @@ WidgetFrame {
         id: gitProc
         stdout: StdioCollector {
             onStreamFinished: {
+                const raw = text.trim();
+                if (!raw || raw === "NOT_REPO") {
+                    root.repoValid = false;
+                    root.branchName = "—";
+                    root.dirtyCount = 0;
+                    root.commits = [];
+                    return;
+                }
                 const sec = text.split("===\n");
                 if (sec.length >= 3) {
-                    root.branchName = (sec[0] || "—").trim();
+                    root.repoValid = true;
+                    root.branchName = (sec[0] || "—").trim() || "—";
                     root.dirtyCount = parseInt((sec[1] || "0").trim()) || 0;
                     const lines = (sec[2] || "").trim().split("\n").filter(l => l.length > 0);
                     root.commits = lines.map(l => {
-                        const p = l.split("|");
+                        const p = l.split("\x1f");
                         return { hash: p[0] || "", msg: p[1] || "", when: p[2] || "" };
                     });
+                } else {
+                    root.repoValid = false;
+                    root.branchName = "—";
+                    root.dirtyCount = 0;
+                    root.commits = [];
                 }
             }
         }
     }
 
-    Timer { interval: 20000; running: root.visible; repeat: true; onTriggered: root.refresh() }
+    Timer { interval: 20000; running: root.visible && root.isStackTop; repeat: true; onTriggered: root.refresh() }
     Component.onCompleted: refresh()
 
     headerActions: [
@@ -79,15 +94,17 @@ WidgetFrame {
 
         RowLayout {
             Layout.fillWidth: true; spacing: 8
-            Text { text: "󰘬 " + root.branchName; color: Theme.primary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; font.bold: true }
+            Text { text: "󰘬 " + root.branchName; color: root.repoValid ? Theme.primary : Theme.outline; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; font.bold: true }
             Item { Layout.fillWidth: true }
             Rectangle {
                 width: stLbl.implicitWidth + 10; height: 18; radius: 3
-                color: root.dirtyCount > 0 ? Theme.alpha(Theme.warning, 0.2) : Theme.alpha(Theme.success, 0.2)
+                color: !root.repoValid
+                    ? Theme.alpha(Theme.error, 0.2)
+                    : (root.dirtyCount > 0 ? Theme.alpha(Theme.warning, 0.2) : Theme.alpha(Theme.success, 0.2))
                 Text {
                     id: stLbl; anchors.centerIn: parent
-                    text: root.dirtyCount > 0 ? (root.dirtyCount + " dirty") : "clean"
-                    color: root.dirtyCount > 0 ? Theme.warning : Theme.success
+                    text: !root.repoValid ? "not a repo" : (root.dirtyCount > 0 ? (root.dirtyCount + " dirty") : "clean")
+                    color: !root.repoValid ? Theme.error : (root.dirtyCount > 0 ? Theme.warning : Theme.success)
                     font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true
                 }
             }

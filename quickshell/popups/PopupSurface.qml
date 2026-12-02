@@ -10,7 +10,8 @@ Rectangle {
     property real animProgress: 1.0
     property int slideOffset: 0
     property real minScale: 0.975
-    property int origin: Item.Top
+    property bool alignBottom: Config.barPosition === "bottom"
+    property int origin: alignBottom ? Item.Bottom : Item.Top
     property int surfaceHeight: -1
     property bool animateHeight: false
 
@@ -24,7 +25,7 @@ Rectangle {
         }
     }
 
-    y: Math.round((1.0 - animProgress) * slideOffset)
+    y: Math.round((alignBottom && parent ? (parent.height - height) : 0) + (1.0 - animProgress) * (alignBottom ? -slideOffset : slideOffset))
     opacity: animProgress
     scale: minScale + (1.0 - minScale) * animProgress
     transformOrigin: origin

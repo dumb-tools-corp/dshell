@@ -42,7 +42,7 @@ WidgetFrame {
 
     isAsyncWidget: true
     hasData: rows.length > 0
-    wantsKeyboardFocus: addTickerIn.activeFocus
+    wantsKeyboardFocus: addTickerIn.activeFocus || tickerHover.hovered
 
     function releaseFocus() {
         addTickerIn.focus = false;
@@ -136,7 +136,7 @@ WidgetFrame {
 
     Timer {
         interval: 60000
-        running: root.visible
+        running: root.visible && root.isStackTop
         repeat: true
         onTriggered: root.hydrateAndMaybeFetch(false)
     }
@@ -182,8 +182,14 @@ WidgetFrame {
             }
         }
 
-        // Stock rows
-        Repeater {
+        // Stock rows (scrollable when expanded)
+        ListView {
+            visible: root.rows.length > 0
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            spacing: root.isCompact ? 4 : 6
+            interactive: root.showDetails
             model: root.showDetails ? root.rows : root.rows.slice(0, root.height < 130 ? 3 : 4)
             delegate: RowLayout {
                 id: qRow
@@ -191,7 +197,8 @@ WidgetFrame {
                 readonly property bool up: Number(modelData.pct || 0) >= 0
                 readonly property color trendColor: up ? Theme.success : Theme.error
 
-                Layout.fillWidth: true
+                width: ListView.view.width
+                height: root.showDetails ? 28 : 20
                 spacing: 6
 
                 // Symbol & optional name when expanded
@@ -300,8 +307,6 @@ WidgetFrame {
             }
         }
 
-        Item { Layout.fillHeight: true }
-
         // Expanded footer: add ticker + updated timestamp
         RowLayout {
             visible: root.showDetails
@@ -316,16 +321,21 @@ WidgetFrame {
                 border.width: 1
                 border.color: addTickerIn.activeFocus ? Theme.primary : Theme.outline_variant
 
+                HoverHandler { id: tickerHover }
+
                 TextInput {
                     id: addTickerIn
                     anchors.fill: parent
                     anchors.leftMargin: 7; anchors.rightMargin: 7
                     verticalAlignment: TextInput.AlignVCenter
+                    selectByMouse: true
+                    clip: true
                     color: Theme.foreground
                     selectionColor: Theme.primary
                     selectedTextColor: Theme.on_primary
                     font.family: Theme.fontFamily; font.pixelSize: 10
                     onAccepted: root.addSymbol(text)
+                    Keys.onEscapePressed: addTickerIn.focus = false
 
                     Text {
                         visible: addTickerIn.text.length === 0

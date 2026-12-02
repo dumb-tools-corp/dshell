@@ -49,15 +49,19 @@ RowLayout {
 
         Rectangle {
             width: 28; height: 26; radius: Config.cornerRadius
-            color: decM.containsMouse ? Theme.surface_variant : Theme.surface
-            border.width: 1; border.color: Theme.outline_variant
+            activeFocusOnTab: true
+            color: (decM.containsMouse || activeFocus) ? Theme.surface_variant : Theme.surface
+            border.width: activeFocus ? 2 : 1; border.color: activeFocus ? Theme.primary : Theme.outline_variant
+            function stepDown() {
+                const nxt = Math.max(root.minVal, Math.round((root.value - root.step) * 1000) / 1000);
+                if (nxt !== root.value) root.changed(nxt);
+            }
+            Keys.onReturnPressed: stepDown()
+            Keys.onSpacePressed: stepDown()
             Text { anchors.centerIn: parent; text: "−"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 13; font.bold: true }
             MouseArea {
                 id: decM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    const nxt = Math.max(root.minVal, Math.round((root.value - root.step) * 1000) / 1000);
-                    if (nxt !== root.value) root.changed(nxt);
-                }
+                onClicked: parent.stepDown()
             }
         }
 
@@ -75,15 +79,19 @@ RowLayout {
 
         Rectangle {
             width: 28; height: 26; radius: Config.cornerRadius
-            color: incM.containsMouse ? Theme.surface_variant : Theme.surface
-            border.width: 1; border.color: Theme.outline_variant
+            activeFocusOnTab: true
+            color: (incM.containsMouse || activeFocus) ? Theme.surface_variant : Theme.surface
+            border.width: activeFocus ? 2 : 1; border.color: activeFocus ? Theme.primary : Theme.outline_variant
+            function stepUp() {
+                const nxt = Math.min(root.maxVal, Math.round((root.value + root.step) * 1000) / 1000);
+                if (nxt !== root.value) root.changed(nxt);
+            }
+            Keys.onReturnPressed: stepUp()
+            Keys.onSpacePressed: stepUp()
             Text { anchors.centerIn: parent; text: "+"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 13; font.bold: true }
             MouseArea {
                 id: incM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    const nxt = Math.min(root.maxVal, Math.round((root.value + root.step) * 1000) / 1000);
-                    if (nxt !== root.value) root.changed(nxt);
-                }
+                onClicked: parent.stepUp()
             }
         }
     }

@@ -51,7 +51,7 @@ WidgetFrame {
 
     Timer {
         interval: 1000
-        running: root.visible
+        running: root.visible && !ShellState.screenLocked
         repeat: true
         onTriggered: root.now = new Date()
     }

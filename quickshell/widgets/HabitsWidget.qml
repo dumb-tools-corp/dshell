@@ -23,14 +23,23 @@ WidgetFrame {
         if (Array.isArray(saved) && saved.length > 0) return saved;
         return ["Hydrate", "Deep Work", "Read", "Exercise", "Stretch"];
     }
+    property date currentDate: new Date()
     property var log: {
         const saved = Config.getWidgetData("habits", null);
         return (saved && typeof saved === "object") ? saved : ({});
     }
 
     function dayKey(offsetDays) {
-        const d = new Date(Date.now() + offsetDays * 86400000);
+        const d = new Date(root.currentDate.getTime() + offsetDays * 86400000);
         return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    }
+
+    Timer {
+        interval: 60000; running: root.visible; repeat: true
+        onTriggered: {
+            const d = new Date();
+            if (d.getDate() !== root.currentDate.getDate() || d.getMonth() !== root.currentDate.getMonth()) root.currentDate = d;
+        }
     }
 
     function isChecked(habit, key) {

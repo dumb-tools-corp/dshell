@@ -21,6 +21,29 @@ ColumnLayout {
     property bool pendingHadPsk: false
     property string statusText: ""
     property bool statusIsError: false
+    property string confirmForgetSsid: ""
+
+    Timer {
+        id: forgetConfirmTimer
+        interval: 3200
+        repeat: false
+        onTriggered: root.confirmForgetSsid = ""
+    }
+
+    // Pass Wi-Fi password via Process.environment (0400 /proc/<pid>/environ) rather than argv
+    // so secrets are never exposed in world-readable /proc/<pid>/cmdline.
+    Process {
+        id: copySecretProc
+        command: ["sh", "-c", "printf '%s' \"$QS_SECRET\" | wl-copy"]
+    }
+
+    function copyWifiPassword(pw) {
+        if (!pw) return;
+        if (copySecretProc.running) copySecretProc.running = false;
+        copySecretProc.environment = { QS_SECRET: String(pw) };
+        copySecretProc.running = true;
+        Notify.status("Copied Wi-Fi password");
+    }
 
     // Inline Wi-Fi QR Code Share state
     property bool qrOpen: false
@@ -31,6 +54,18 @@ ColumnLayout {
     property string qrSvgUri: ""
     property string qrError: ""
     property bool qrShowPass: false
+    property var qrCache: ({})
+    property real qrReveal: qrOpen ? 1.0 : 0.0
+    readonly property bool qrAnimating: qrRevealAnim.running
+
+    Behavior on qrReveal {
+        enabled: root.active
+        NumberAnimation {
+            id: qrRevealAnim
+            duration: 200
+            easing.type: Easing.OutCubic
+        }
+    }
 
     function toggleQr(connName) {
         const target = String(connName || "");
@@ -39,11 +74,23 @@ ColumnLayout {
             return;
         }
         root.qrTargetConn = target;
-        root.qrOpen = true;
-        root.qrLoading = true;
         root.qrShowPass = false;
         root.qrError = "";
+
+        const cacheKey = target.length > 0 ? ("conn:" + target) : ("wifi:" + String(WifiState.ssid || ""));
+        const cached = root.qrCache && root.qrCache[cacheKey];
+        if (cached && cached.svgUri) {
+            root.qrSsid = cached.ssid;
+            root.qrPassword = cached.password;
+            root.qrSvgUri = cached.svgUri;
+            root.qrLoading = false;
+            root.qrOpen = true;
+            return;
+        }
+
+        root.qrLoading = true;
         root.qrSvgUri = "";
+        root.qrOpen = true;
         if (qrProc.running) qrProc.running = false;
         qrProc.command = target.length > 0
             ? ["python3", Quickshell.shellPath("scripts/wifi_qr.py"), target]
@@ -63,6 +110,16 @@ ColumnLayout {
                         root.qrPassword = String(obj.password || "");
                         root.qrSvgUri = String(obj.svgUri || "");
                         root.qrError = "";
+                        const cacheKey = root.qrTargetConn.length > 0
+                            ? ("conn:" + root.qrTargetConn)
+                            : ("wifi:" + String(WifiState.ssid || root.qrSsid));
+                        const nextCache = Object.assign({}, root.qrCache || ({}));
+                        nextCache[cacheKey] = {
+                            ssid: root.qrSsid,
+                            password: root.qrPassword,
+                            svgUri: root.qrSvgUri
+                        };
+                        root.qrCache = nextCache;
                     } else {
                         root.qrError = String((obj && obj.error) || "Could not read Wi-Fi credentials");
                     }
@@ -117,12 +174,15 @@ ColumnLayout {
         if (active) {
             root.cancelPrompt();
             root.pendingNet = null;
+            root.confirmForgetSsid = "";
             root.setStatus("", false);
             WifiState.setScanning(true);
             WifiState.refreshDetails();
         } else {
+            root.confirmForgetSsid = "";
             root.qrOpen = false;
             root.qrShowPass = false;
+            root.qrCache = ({});
             WifiState.setScanning(false);
         }
     }
@@ -393,11 +453,20 @@ ColumnLayout {
             border.width: 1
             border.color: WifiState.tailscaleActive ? Theme.alpha(Theme.primary, 0.5) : Theme.outline_variant
 
+            MouseArea {
+                id: tsMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.NoButton
+                z: 0
+            }
+
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 10
                 anchors.rightMargin: 10
                 spacing: 8
+                z: 1
 
                 Text {
                     text: "󰦝"
@@ -430,13 +499,6 @@ ColumnLayout {
                     onToggled: WifiState.toggleTailscale()
                 }
             }
-
-            MouseArea {
-                id: tsMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                acceptedButtons: Qt.NoButton
-            }
         }
 
         Repeater {
@@ -455,11 +517,20 @@ ColumnLayout {
                 border.width: 1
                 border.color: isActive ? Theme.alpha(Theme.primary, 0.5) : Theme.outline_variant
 
+                MouseArea {
+                    id: vpnMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.NoButton
+                    z: 0
+                }
+
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 10
                     anchors.rightMargin: 10
                     spacing: 8
+                    z: 1
 
                     Text {
                         text: "󰖂"
@@ -489,13 +560,6 @@ ColumnLayout {
                         checked: vpnRow.isActive
                         onToggled: WifiState.toggleVpn(vpnRow.modelData.name, vpnRow.isActive)
                     }
-                }
-
-                MouseArea {
-                    id: vpnMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.NoButton
                 }
             }
         }
@@ -774,113 +838,147 @@ ColumnLayout {
             }
         }
 
-        // Inline Wi-Fi QR Code Share Card (for active Wi-Fi or Hotspot)
-        Rectangle {
-            visible: root.qrOpen
+        // Inline Wi-Fi QR Code Share Card (smooth single-pass collapse with fixed body height)
+        Item {
+            id: qrSlot
+            visible: root.qrReveal > 0.001
             Layout.fillWidth: true
-            implicitHeight: qrCol.implicitHeight + 20
-            radius: Config.cornerRadius
-            color: Theme.surface_variant
-            border.width: 1
-            border.color: Theme.alpha(Theme.primary, 0.55)
+            Layout.topMargin: Math.round(-10 * (1.0 - root.qrReveal))
+            Layout.preferredHeight: Math.round(qrCard.implicitHeight * root.qrReveal)
+            clip: true
 
-            ColumnLayout {
-                id: qrCol
+            Rectangle {
+                id: qrCard
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 10
-                spacing: 8
+                anchors.bottom: parent.bottom
+                implicitHeight: qrCol.implicitHeight + 20
+                height: implicitHeight
+                opacity: root.qrReveal
+                radius: Config.cornerRadius
+                color: Theme.surface_variant
+                border.width: 1
+                border.color: Theme.alpha(Theme.primary, 0.55)
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
+                ColumnLayout {
+                    id: qrCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 10
+                    spacing: 8
+
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: root.qrLoading ? "Generating QR code…" : ("Share Wi-Fi · " + (root.qrSsid || WifiState.ssid))
-                        elide: Text.ElideRight
-                        font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true
-                        color: Theme.foreground
-                    }
-                    Text {
-                        text: "󰅖"
-                        color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 12
-                        MouseArea { anchors.fill: parent; anchors.margins: -4; cursorShape: Qt.PointingHandCursor; onClicked: root.qrOpen = false }
-                    }
-                }
-
-                Text {
-                    visible: root.qrError.length > 0
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: root.qrError
-                    color: Theme.error
-                    font.family: Theme.fontFamily; font.pixelSize: 10
-                }
-
-                RowLayout {
-                    visible: root.qrSvgUri.length > 0 && !root.qrLoading
-                    Layout.fillWidth: true
-                    spacing: 12
-
-                    Rectangle {
-                        Layout.preferredWidth: 124
-                        Layout.preferredHeight: 124
-                        radius: Config.cornerRadius
-                        color: "#ffffff"
-                        border.width: 1
-                        border.color: Theme.outline_variant
-
-                        Image {
-                            anchors.fill: parent
-                            anchors.margins: 4
-                            source: root.qrSvgUri
-                            sourceSize: Qt.size(160, 160)
-                            smooth: false
-                            fillMode: Image.PreserveAspectFit
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.qrLoading ? "Generating QR code…" : ("Share Wi-Fi · " + (root.qrSsid || WifiState.ssid))
+                            elide: Text.ElideRight
+                            font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall; font.bold: true
+                            color: Theme.foreground
+                        }
+                        Text {
+                            text: "󰅖"
+                            color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 12
+                            MouseArea { anchors.fill: parent; anchors.margins: -4; cursorShape: Qt.PointingHandCursor; onClicked: root.qrOpen = false }
                         }
                     }
 
-                    ColumnLayout {
+                    // Constant-height 124px body prevents mid-animation height jumps while QR loads
+                    Item {
                         Layout.fillWidth: true
-                        spacing: 6
+                        Layout.preferredHeight: 124
 
                         Text {
-                            Layout.fillWidth: true
+                            visible: root.qrError.length > 0 && !root.qrLoading
+                            anchors.centerIn: parent
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.WordWrap
-                            text: "Scan with a phone camera to join automatically."
-                            color: Theme.on_surface_variant
-                            font.family: Theme.fontFamily; font.pixelSize: 10
+                            text: root.qrError
+                            color: Theme.error
+                            font.family: Theme.fontFamily; font.pixelSize: 11
                         }
 
                         RowLayout {
-                            visible: root.qrPassword.length > 0
-                            Layout.fillWidth: true
-                            spacing: 4
+                            visible: root.qrError.length === 0 || root.qrLoading
+                            anchors.fill: parent
+                            spacing: 12
 
-                            Text {
+                            Rectangle {
+                                Layout.preferredWidth: 124
+                                Layout.preferredHeight: 124
+                                radius: Config.cornerRadius
+                                color: root.qrSvgUri.length > 0 && !root.qrLoading ? "#ffffff" : Theme.surface
+                                border.width: 1
+                                border.color: Theme.outline_variant
+                                Behavior on color { ColorAnimation { duration: 140 } }
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: root.qrLoading || root.qrSvgUri.length === 0
+                                    text: "󰐲"
+                                    color: Theme.outline
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 28
+                                }
+
+                                Image {
+                                    anchors.fill: parent
+                                    anchors.margins: 4
+                                    asynchronous: true
+                                    source: root.qrSvgUri
+                                    sourceSize: Qt.size(160, 160)
+                                    smooth: false
+                                    fillMode: Image.PreserveAspectFit
+                                    opacity: (!root.qrLoading && status === Image.Ready) ? 1.0 : 0.0
+                                    Behavior on opacity { NumberAnimation { duration: 140 } }
+                                }
+                            }
+
+                            ColumnLayout {
                                 Layout.fillWidth: true
-                                elide: Text.ElideRight
-                                text: root.qrShowPass ? root.qrPassword : "••••••••••••"
-                                color: Theme.foreground
-                                font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
-                            }
-                            Rectangle {
-                                width: 24; height: 24; radius: Config.cornerRadius
-                                color: qrPeekM.containsMouse ? Theme.surface : "transparent"
-                                border.width: 1; border.color: Theme.outline_variant
-                                Text { anchors.centerIn: parent; text: root.qrShowPass ? "󰈉" : "󰈈"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 12 }
-                                MouseArea { id: qrPeekM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.qrShowPass = !root.qrShowPass }
-                            }
-                            Rectangle {
-                                width: 24; height: 24; radius: Config.cornerRadius
-                                color: qrCopyM.containsMouse ? Theme.primary : Theme.surface
-                                border.width: 1; border.color: qrCopyM.containsMouse ? Theme.primary : Theme.outline_variant
-                                Text { anchors.centerIn: parent; text: "󰆏"; color: qrCopyM.containsMouse ? Theme.on_primary : Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 11 }
-                                MouseArea {
-                                    id: qrCopyM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        Quickshell.execDetached(["wl-copy", root.qrPassword]);
-                                        Notify.status("Copied Wi-Fi password");
+                                Layout.alignment: Qt.AlignVCenter
+                                spacing: 6
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: root.qrLoading
+                                          ? "Preparing Wi-Fi credentials…"
+                                          : "Scan with a phone camera to join automatically."
+                                    color: Theme.on_surface_variant
+                                    font.family: Theme.fontFamily; font.pixelSize: 10
+                                }
+
+                                RowLayout {
+                                    visible: !root.qrLoading && root.qrPassword.length > 0
+                                    Layout.fillWidth: true
+                                    spacing: 4
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                        text: root.qrShowPass ? root.qrPassword : "••••••••••••"
+                                        color: Theme.foreground
+                                        font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+                                    }
+                                    Rectangle {
+                                        width: 24; height: 24; radius: Config.cornerRadius
+                                        color: qrPeekM.containsMouse ? Theme.surface : "transparent"
+                                        border.width: 1; border.color: Theme.outline_variant
+                                        Text { anchors.centerIn: parent; text: root.qrShowPass ? "󰈉" : "󰈈"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 12 }
+                                        MouseArea { id: qrPeekM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.qrShowPass = !root.qrShowPass }
+                                    }
+                                    Rectangle {
+                                        width: 24; height: 24; radius: Config.cornerRadius
+                                        color: qrCopyM.containsMouse ? Theme.primary : Theme.surface
+                                        border.width: 1; border.color: qrCopyM.containsMouse ? Theme.primary : Theme.outline_variant
+                                        Text { anchors.centerIn: parent; text: "󰆏"; color: qrCopyM.containsMouse ? Theme.on_primary : Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: 11 }
+                                        MouseArea {
+                                            id: qrCopyM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.copyWifiPassword(root.qrPassword)
+                                        }
                                     }
                                 }
                             }
@@ -910,6 +1008,7 @@ ColumnLayout {
                 required property var modelData
                 readonly property var net: modelData
                 readonly property bool isPrompt: root.promptNet === net
+                readonly property bool armedForget: !!net && root.confirmForgetSsid === net.name
 
                 width: ListView.view.width - (netList.interactive ? 6 : 0)
                 height: 50
@@ -963,6 +1062,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             text: {
                                 if (!row.net) return "";
+                                if (row.armedForget) return "Click Forget again to remove";
                                 if (row.net.stateChanging) return "Connecting…";
                                 if (row.net.connected) return "Connected";
                                 if (row.net.known) return "Saved";
@@ -971,25 +1071,28 @@ ColumnLayout {
                             elide: Text.ElideRight
                             font.family: Theme.fontFamily
                             font.pixelSize: 10
-                            color: Theme.on_surface_variant
+                            color: row.armedForget ? Theme.error : Theme.on_surface_variant
                         }
                     }
 
                     Rectangle {
                         visible: !!row.net && row.net.known
-                        Layout.preferredWidth: 24
+                        Layout.preferredWidth: row.armedForget ? 50 : 24
                         Layout.preferredHeight: 24
                         radius: Config.cornerRadius
-                        color: fgtM.containsMouse ? Theme.error : "transparent"
-                        border.width: fgtM.containsMouse ? 1 : 0
+                        color: row.armedForget ? Theme.error
+                             : (fgtM.containsMouse ? Theme.alpha(Theme.error, 0.18) : "transparent")
+                        border.width: (row.armedForget || fgtM.containsMouse) ? 1 : 0
                         border.color: Theme.error
 
                         Text {
                             anchors.centerIn: parent
-                            text: "󰆴"
+                            text: row.armedForget ? "Forget" : "󰆴"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
-                            color: fgtM.containsMouse ? Theme.on_primary : Theme.outline
+                            font.pixelSize: row.armedForget ? 9 : 12
+                            font.bold: row.armedForget
+                            color: row.armedForget ? Theme.on_primary
+                                 : (fgtM.containsMouse ? Theme.error : Theme.outline)
                         }
 
                         MouseArea {
@@ -998,10 +1101,16 @@ ColumnLayout {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                if (row.net) {
-                                    const nm = row.net.name;
+                                if (!row.net) return;
+                                const nm = String(row.net.name || "");
+                                if (row.armedForget) {
+                                    root.confirmForgetSsid = "";
+                                    forgetConfirmTimer.stop();
                                     WifiState.forgetNetwork(nm);
                                     root.setStatus("Forgot saved network " + nm, false);
+                                } else {
+                                    root.confirmForgetSsid = nm;
+                                    forgetConfirmTimer.restart();
                                 }
                             }
                         }

@@ -19,7 +19,7 @@ WidgetFrame {
     readonly property string subtitle: String(cfg.subtitle || "ONE THING AT A TIME")
 
     property bool pulseHigh: false
-    Timer { interval: 2800; running: root.visible; repeat: true; onTriggered: root.pulseHigh = !root.pulseHigh }
+    Timer { interval: 2800; running: root.visible && root.isStackTop; repeat: true; onTriggered: root.pulseHigh = !root.pulseHigh }
 
     Item {
         anchors.fill: parent

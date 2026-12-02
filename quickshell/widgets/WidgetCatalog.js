@@ -1,9 +1,8 @@
 .pragma library
 
-// Complete catalog of all 84 built-in Quickshell desktop widgets
-// (34 original + 50 creative additions across 9 categories).
+// Complete catalog of all 85 built-in Quickshell desktop widgets.
 var CATEGORIES = [
-    "All", "Active", "Folders", "Core", "Productivity", "System",
+    "All", "Active", "Core", "Productivity", "System",
     "Dev", "Time", "Utilities", "Wellness", "Creative", "Fun"
 ];
 
@@ -154,7 +153,7 @@ var WIDGETS = [
           { key: "dailyGoal", label: "Daily Goal (minutes)", type: "number", min: 15, max: 720, fallback: 120 }
       ] },
     { id: "quicktimer",   name: "Quick Timers",      category: "Productivity", icon: "󱎫", file: "QuickTimerWidget.qml",
-      desc: "One-tap preset timers (3m, 5m, 10m, 15m, 30m, 45m) with progress ring & desktop alert.",
+      desc: "One-tap preset timers (3m, 5m, 10m, 15m, 30m, 45m) with progress bar & desktop alert.",
       cw: 268, ch: 176, ew: 344, eh: 246, x: 350, y: 84,  defOn: false, hasSettings: true,
       settingsSchema: [
           { key: "presets", label: "Presets (mins, comma-separated)", type: "text", fallback: "3, 5, 10, 15, 30, 45" }
@@ -167,8 +166,14 @@ var WIDGETS = [
           { key: "pages", label: "Total Pages", type: "number", min: 10, max: 5000, fallback: 420 }
       ] },
     { id: "eisenhower",   name: "Priority Matrix",   category: "Productivity", icon: "󰕰", file: "MatrixWidget.qml",
-      desc: "2×2 Eisenhower matrix (Do, Schedule, Delegate, Drop) with one-click check-off.",
-      cw: 300, ch: 204, ew: 400, eh: 300, x: 940, y: 84,  defOn: false },
+      desc: "2×2 Eisenhower matrix (Do, Schedule, Delegate, Drop) with inline editing & check-off.",
+      cw: 300, ch: 204, ew: 400, eh: 300, x: 940, y: 84,  defOn: false, hasSettings: true,
+      settingsSchema: [
+          { key: "q0", label: "Q1 · Do First",  type: "text", fallback: "Ship critical fix" },
+          { key: "q1", label: "Q2 · Schedule",  type: "text", fallback: "Deep design spec" },
+          { key: "q2", label: "Q3 · Delegate",  type: "text", fallback: "Sync follow-up" },
+          { key: "q3", label: "Q4 · Drop",      type: "text", fallback: "Low-value pings" }
+      ] },
 
     // =========================================================================
     // SYSTEM & HARDWARE (13)
@@ -234,7 +239,10 @@ var WIDGETS = [
       cw: 286, ch: 152, ew: 368, eh: 256, x: 730, y: 260, defOn: false },
     { id: "services",     name: "Systemd Services",  category: "Dev",          icon: "󰒋", file: "ServicesWidget.qml",
       desc: "Live health monitor for key user & system daemons with one-click restart.",
-      cw: 284, ch: 184, ew: 364, eh: 296, x: 730, y: 430, defOn: false },
+      cw: 284, ch: 184, ew: 364, eh: 296, x: 730, y: 430, defOn: false, hasSettings: true,
+      settingsSchema: [
+          { key: "units", label: "Units (prefix user: for user units)", type: "text", fallback: "user:dsearch-daemon, user:dsearch-serve, user:pipewire, NetworkManager, bluetooth" }
+      ] },
     { id: "workspaces",   name: "Hyprland Overview", category: "Dev",          icon: "󰖲", file: "WorkspacesWidget.qml",
       desc: "Interactive Hyprland workspace grid with active window readout and click-to-jump.",
       cw: 284, ch: 148, ew: 372, eh: 244, x: 1030, y: 84, defOn: false },
@@ -248,7 +256,7 @@ var WIDGETS = [
       desc: "Live Docker or Podman containers with running state & quick start/stop controls.",
       cw: 292, ch: 176, ew: 388, eh: 286, x: 660, y: 84,  defOn: false },
     { id: "tokengen",     name: "UUID & Token Gen",  category: "Dev",          icon: "󰌋", file: "TokenGenWidget.qml",
-      desc: "One-click generator for UUID v4, Hex secret, Base64url token, and NanoID.",
+      desc: "One-click generator for UUID v4, Hex secret, Base64url token, and Crockford ULID.",
       cw: 292, ch: 168, ew: 380, eh: 244, x: 960, y: 84,  defOn: false, hasSettings: true,
       settingsSchema: [
           { key: "length", label: "Token Length (8-64)", type: "number", min: 8, max: 64, fallback: 24 }
@@ -280,8 +288,11 @@ var WIDGETS = [
     // TIME & ASTRONOMY (11)
     // =========================================================================
     { id: "worldclock",   name: "World Clocks",      category: "Time",         icon: "󰥔", file: "WorldClockWidget.qml",
-      desc: "Multi-timezone live clock strip (UTC, New York, London, Tokyo, Sydney) with day/night glyphs.",
-      cw: 280, ch: 168, ew: 360, eh: 274, x: 350, y: 84,  defOn: false },
+      desc: "DST-aware multi-timezone live clock strip with day/night glyphs and customizable cities.",
+      cw: 280, ch: 168, ew: 360, eh: 274, x: 350, y: 84,  defOn: false, hasSettings: true,
+      settingsSchema: [
+          { key: "zones", label: "Cities (City|IANA_Zone, comma-separated)", type: "text", fallback: "UTC|UTC, London|Europe/London, New York|America/New_York, Tokyo|Asia/Tokyo, Sydney|Australia/Sydney, San Fran|America/Los_Angeles" }
+      ] },
     { id: "stopwatch",    name: "Stopwatch & Laps",  category: "Time",         icon: "󰔛", file: "StopwatchWidget.qml",
       desc: "Tenths-of-a-second stopwatch with Start, Pause, Lap splits, and Reset.",
       cw: 264, ch: 142, ew: 332, eh: 264, x: 640, y: 84,  defOn: false },
@@ -293,7 +304,10 @@ var WIDGETS = [
       cw: 268, ch: 236, ew: 332, eh: 292, x: 350, y: 270, defOn: false },
     { id: "sun",          name: "Sun & Daylight",    category: "Time",         icon: "󰖙", file: "SunWidget.qml",
       desc: "Live solar arc canvas, sunrise/sunset estimates, and daylight progress.",
-      cw: 280, ch: 162, ew: 360, eh: 244, x: 640, y: 270, defOn: false },
+      cw: 280, ch: 162, ew: 360, eh: 244, x: 640, y: 270, defOn: false, hasSettings: true,
+      settingsSchema: [
+          { key: "latitude", label: "Latitude (-65 to 65)", type: "number", min: -65, max: 65, fallback: 30 }
+      ] },
     { id: "analog",       name: "Analog Clock",      category: "Time",         icon: "󱑆", file: "AnalogClockWidget.qml",
       desc: "Minimalist Swiss/Braun Canvas analog clock with customizable seconds hand & ticks.",
       cw: 224, ch: 228, ew: 300, eh: 304, x: 940, y: 270, defOn: false, hasSettings: true,
@@ -326,7 +340,7 @@ var WIDGETS = [
       cw: 300, ch: 176, ew: 396, eh: 260, x: 660, y: 84,  defOn: false },
 
     // =========================================================================
-    // UTILITIES (12)
+    // UTILITIES (13)
     // =========================================================================
     { id: "calculator",   name: "Quick Calculator",  category: "Utilities",    icon: "󰪚", file: "CalculatorWidget.qml",
       desc: "Tactile desktop keypad calculator with instant expression evaluation & history.",
@@ -341,8 +355,11 @@ var WIDGETS = [
       desc: "Screen brightness bar with 25/50/75/100% presets and inline Caffeine toggle.",
       cw: 272, ch: 142, ew: 348, eh: 210, x: 940, y: 450, defOn: false },
     { id: "bookmarks",    name: "Quick Links",       category: "Utilities",    icon: "󰌷", file: "BookmarksWidget.qml",
-      desc: "One-click links to dsearch Web UI, GitHub, Arch Wiki, YouTube & local docs.",
-      cw: 276, ch: 172, ew: 360, eh: 256, x: 1240, y: 84, defOn: false },
+      desc: "Customizable one-click quick links to your favorite web apps, docs & tools.",
+      cw: 276, ch: 172, ew: 360, eh: 256, x: 1240, y: 84, defOn: false, hasSettings: true,
+      settingsSchema: [
+          { key: "links", label: "Links (Label|URL, comma-separated)", type: "text", fallback: "dsearch|http://127.0.0.1:17891, GitHub|https://github.com, Arch Wiki|https://wiki.archlinux.org, Hyprland|https://wiki.hypr.land, YouTube|https://youtube.com, ChatGPT|https://chatgpt.com" }
+      ] },
     { id: "unitconv",     name: "Unit Converter",    category: "Utilities",    icon: "󰑡", file: "UnitConvWidget.qml",
       desc: "Instant desktop converter for Temperature, Length, Weight & Data sizes.",
       cw: 280, ch: 176, ew: 364, eh: 252, x: 350, y: 200, defOn: false },

@@ -14,10 +14,23 @@ WidgetFrame {
     property var cells: ["", "", "", "", "", "", "", "", ""]
     property string status: "Your turn (X)"
     property bool finished: false
-    property int wins: 0
-    property int losses: 0
-    property int draws: 0
+    property int wins: {
+        const s = Config.getWidgetData("tictactoe_stats", null);
+        return (s && typeof s === "object") ? (Number(s.wins) || 0) : 0;
+    }
+    property int losses: {
+        const s = Config.getWidgetData("tictactoe_stats", null);
+        return (s && typeof s === "object") ? (Number(s.losses) || 0) : 0;
+    }
+    property int draws: {
+        const s = Config.getWidgetData("tictactoe_stats", null);
+        return (s && typeof s === "object") ? (Number(s.draws) || 0) : 0;
+    }
     property int cursorIdx: 4
+
+    function saveStats() {
+        Config.setWidgetData("tictactoe_stats", { wins: wins, draws: draws, losses: losses });
+    }
 
     wantsKeyboardFocus: keyScope.activeFocus || boardHover.hovered
     function releaseFocus() { keyScope.focus = false; }
@@ -58,9 +71,9 @@ WidgetFrame {
             w = winnerOf(b);
         }
         cells = b;
-        if (w === "X") { wins++; status = "You won!"; finished = true; }
-        else if (w === "O") { losses++; status = "AI won!"; finished = true; }
-        else if (w === "D") { draws++; status = "Draw!"; finished = true; }
+        if (w === "X") { wins++; status = "You won!"; finished = true; saveStats(); }
+        else if (w === "O") { losses++; status = "AI won!"; finished = true; saveStats(); }
+        else if (w === "D") { draws++; status = "Draw!"; finished = true; saveStats(); }
         else status = "Your turn (X)";
     }
 

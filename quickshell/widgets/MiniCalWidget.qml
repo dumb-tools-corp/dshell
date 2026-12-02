@@ -18,11 +18,26 @@ WidgetFrame {
     expandedWidth: 332
     expandedHeight: 292
 
-    property int viewYear: new Date().getFullYear()
-    property int viewMonth: new Date().getMonth()
-    readonly property var today: new Date()
+    property date today: new Date()
+    property int viewYear: today.getFullYear()
+    property int viewMonth: today.getMonth()
     readonly property var weekdays: ["M", "T", "W", "T", "F", "S", "S"]
     readonly property var monthNames: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    Timer {
+        interval: 60000; running: root.visible; repeat: true
+        onTriggered: {
+            const d = new Date();
+            if (d.getDate() !== root.today.getDate() || d.getMonth() !== root.today.getMonth()) {
+                const wasCurrentMonth = (root.viewYear === root.today.getFullYear() && root.viewMonth === root.today.getMonth());
+                root.today = d;
+                if (wasCurrentMonth) {
+                    root.viewYear = d.getFullYear();
+                    root.viewMonth = d.getMonth();
+                }
+            }
+        }
+    }
 
     function shiftMonth(delta) {
         const d = new Date(viewYear, viewMonth + delta, 1);

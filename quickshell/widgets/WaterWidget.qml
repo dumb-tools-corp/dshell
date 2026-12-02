@@ -22,11 +22,24 @@ WidgetFrame {
         const g = Config.desktopWidgetData && Config.desktopWidgetData["water_goal"];
         return Math.max(1, Math.min(20, Number(g) || 8));
     }
-    readonly property string todayKey: Qt.formatDate(new Date(), "yyyy-MM-dd")
-    property int glasses: {
+    property date currentDate: new Date()
+    readonly property string todayKey: Qt.formatDate(currentDate, "yyyy-MM-dd")
+    property int glasses: 0
+
+    function syncToday() {
         const saved = Config.getWidgetData("water", null);
-        if (saved && saved.date === todayKey) return Math.max(0, Number(saved.count) || 0);
-        return 0;
+        glasses = (saved && saved.date === todayKey) ? Math.max(0, Number(saved.count) || 0) : 0;
+    }
+
+    onTodayKeyChanged: syncToday()
+    Component.onCompleted: syncToday()
+
+    Timer {
+        interval: 60000; running: root.visible; repeat: true
+        onTriggered: {
+            const d = new Date();
+            if (d.getDate() !== root.currentDate.getDate() || d.getMonth() !== root.currentDate.getMonth()) root.currentDate = d;
+        }
     }
 
     function setGlasses(n) {

@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import ".."
 
 // Lightweight background calendar companion for proactive reminders (10 min before events)
 // and live next-event preview on the top bar Clock tooltip.
@@ -17,6 +18,7 @@ Singleton {
     property string nextEventSummary: ""
     property var notifiedIds: ({})
     property var _xhr: null
+    property bool _initialFetched: false
 
     function pad(n) { return (n < 10 ? "0" : "") + n; }
 
@@ -63,6 +65,19 @@ Singleton {
         const now = Date.now();
         const horizon = now + 24 * 3600000;
         let upcoming = null;
+
+        // Prune expired event IDs periodically so notifiedIds stays bounded across multi-day uptime.
+        let nextNotified = null;
+        const notifiedKeys = Object.keys(root.notifiedIds || ({}));
+        for (let k = 0; k < notifiedKeys.length; k++) {
+            const id = notifiedKeys[k];
+            const exp = Number(root.notifiedIds[id]) || 0;
+            if (exp > 0 && exp < now - 3600000) {
+                if (!nextNotified) nextNotified = Object.assign({}, root.notifiedIds);
+                delete nextNotified[id];
+            }
+        }
+
         for (let i = 0; i < root.events.length; i++) {
             const ev = root.events[i];
             if (ev.allDay) continue;
@@ -70,14 +85,19 @@ Singleton {
                 if (!upcoming) upcoming = ev;
                 const diff = ev.startMs - now;
                 // Proactive 10-minute reminder toast (once per event)
-                if (diff > 0 && diff <= 10 * 60000 && !root.notifiedIds[ev.id]) {
-                    const nextMap = Object.assign({}, root.notifiedIds);
-                    nextMap[ev.id] = true;
-                    root.notifiedIds = nextMap;
-                    Notify.send("Upcoming · " + formatRelative(diff), ev.title + " (" + formatTime(ev.startMs) + ")");
+                const alreadySent = nextNotified ? !!nextNotified[ev.id] : !!root.notifiedIds[ev.id];
+                if (diff > 0 && diff <= 10 * 60000 && !alreadySent) {
+                    if (!nextNotified) nextNotified = Object.assign({}, root.notifiedIds);
+                    nextNotified[ev.id] = Math.max(ev.endMs || 0, ev.startMs + 3600000);
+                    Notify.send(
+                        "Upcoming · " + formatRelative(diff),
+                        ev.title + " (" + formatTime(ev.startMs) + ")",
+                        { appName: "Calendar", glyph: "󰃭", timeout: 8000 }
+                    );
                 }
             }
         }
+        if (nextNotified) root.notifiedIds = nextNotified;
         root.nextEvent = upcoming;
         if (upcoming) {
             root.nextEventSummary = "Next: " + upcoming.title + " · " + formatTime(upcoming.startMs) + " (" + formatRelative(upcoming.startMs - now) + ")";
@@ -117,8 +137,32 @@ Singleton {
         printErrors: false
         onFileChanged: reload()
         onLoaded: {
+            startupFallbackTimer.stop();
             root.apiToken = String(text() || "").trim();
+            root._initialFetched = true;
             root.refresh();
+        }
+        onLoadFailed: {
+            startupFallbackTimer.stop();
+            root.apiToken = "";
+            if (!root._initialFetched) {
+                root._initialFetched = true;
+                root.refresh();
+            }
+        }
+    }
+
+    // Fallback initial fetch if tokenFile does not exist or fails to notify promptly
+    Timer {
+        id: startupFallbackTimer
+        interval: 600
+        running: true
+        repeat: false
+        onTriggered: {
+            if (!root._initialFetched) {
+                root._initialFetched = true;
+                root.refresh();
+            }
         }
     }
 
@@ -142,6 +186,4 @@ Singleton {
         repeat: true
         onTriggered: root.evaluateUpcoming()
     }
-
-    Component.onCompleted: refresh()
 }

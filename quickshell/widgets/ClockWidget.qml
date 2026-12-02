@@ -81,14 +81,14 @@ WidgetFrame {
 
     Timer {
         interval: 1000
-        running: root.visible
+        running: root.visible && !ShellState.screenLocked
         repeat: true
         onTriggered: root.now = new Date()
     }
 
     Timer {
         interval: 300000
-        running: root.visible && root.showDetails
+        running: root.visible && root.showDetails && !ShellState.screenLocked
         repeat: true
         onTriggered: root.fetchUpcomingEvents()
     }

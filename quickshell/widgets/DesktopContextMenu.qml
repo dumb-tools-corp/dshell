@@ -5,11 +5,10 @@ import ".."
 Rectangle {
     id: menu
 
-    property int undoCount: 0
     property bool hasStacks: false
+    property int undoCount: 0
 
     signal addFolderRequested()
-    signal pasteFolderRequested()
     signal undoRequested()
     signal equalizeStacksRequested()
     signal unstackAllRequested()
@@ -71,22 +70,23 @@ Rectangle {
             width: parent.width
             height: 36
             radius: Config.cornerRadius
-            color: pasteFolderAction.containsMouse ? Theme.surface_variant : "transparent"
+            color: pickerAction.containsMouse ? Theme.alpha(Theme.primary, 0.18) : "transparent"
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.left: parent.left
                 anchors.leftMargin: 10
-                text: "󰅌  Paste folder to Desktop"
-                color: Theme.foreground
+                text: "󰕮  Customize widgets…"
+                color: Theme.primary
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSize
+                font.bold: true
             }
             MouseArea {
-                id: pasteFolderAction
+                id: pickerAction
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: menu.pasteFolderRequested()
+                onClicked: menu.pickerRequested()
             }
         }
 
@@ -166,29 +166,6 @@ Rectangle {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: menu.unstackAllRequested()
-            }
-        }
-
-        Rectangle {
-            width: parent.width
-            height: 36
-            radius: Config.cornerRadius
-            color: pickerAction.containsMouse ? Theme.surface_variant : "transparent"
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.left: parent.left
-                anchors.leftMargin: 10
-                text: "󰕮  Customize widgets…"
-                color: Theme.foreground
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSize
-            }
-            MouseArea {
-                id: pickerAction
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: menu.pickerRequested()
             }
         }
 

@@ -19,23 +19,36 @@ WidgetFrame {
     expandedHeight: 244
 
     property date now: new Date()
-    // Approximate solar window (6:00 - 18:30 seasonal curve)
+    readonly property real latitude: {
+        const d = Config.desktopWidgetData && Config.desktopWidgetData["sun_cfg"];
+        const n = (d && d.latitude !== undefined && d.latitude !== null && d.latitude !== "") ? Number(d.latitude) : 30.0;
+        return isNaN(n) ? 30.0 : Math.max(-65.0, Math.min(65.0, n));
+    }
+    // Solar declination & hour-angle model for configured latitude
     readonly property real dayOfYear: Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 86400000)
-    readonly property real seasonalShift: Math.cos((dayOfYear - 172) * 2 * Math.PI / 365) * 0.75
-    readonly property real sunriseHr: 6.1 + seasonalShift
-    readonly property real sunsetHr: 18.4 - seasonalShift
+    readonly property real declRad: (23.44 * Math.PI / 180.0) * Math.sin(2.0 * Math.PI * (dayOfYear - 81.0) / 365.0)
+    readonly property real halfDayHrs: {
+        const latRad = latitude * Math.PI / 180.0;
+        const cosH = Math.max(-0.99, Math.min(0.99, -Math.tan(latRad) * Math.tan(declRad)));
+        return (Math.acos(cosH) * 180.0 / Math.PI) / 15.0;
+    }
+    readonly property real sunriseHr: Math.max(0, 12.0 - halfDayHrs)
+    readonly property real sunsetHr: Math.min(24, 12.0 + halfDayHrs)
     readonly property real curHr: now.getHours() + now.getMinutes() / 60.0
-    readonly property real progress: Math.max(0, Math.min(1, (curHr - sunriseHr) / Math.max(1, sunsetHr - sunriseHr)))
+    readonly property real progress: Math.max(0, Math.min(1, (curHr - sunriseHr) / Math.max(0.5, sunsetHr - sunriseHr)))
     readonly property bool isDaytime: curHr >= sunriseHr && curHr <= sunsetHr
 
     function fmtHr(h) {
-        const hh = Math.floor(h);
-        const mm = Math.round((h - hh) * 60);
-        return String(hh).padStart(2, "0") + ":" + String(mm % 60).padStart(2, "0");
+        const totalMin = Math.max(0, Math.round(h * 60));
+        const hh = Math.floor(totalMin / 60) % 24;
+        const mm = totalMin % 60;
+        return String(hh).padStart(2, "0") + ":" + String(mm).padStart(2, "0");
     }
 
+    onLatitudeChanged: arcCanvas.requestPaint()
+
     Timer {
-        interval: 60000; running: root.visible; repeat: true
+        interval: 60000; running: root.visible && root.isStackTop; repeat: true
         onTriggered: { root.now = new Date(); arcCanvas.requestPaint(); }
     }
 

@@ -35,21 +35,33 @@ PanelWindow {
     property bool textPromptOpen: false
     property real textNormX: 0.5
     property real textNormY: 0.5
+    property bool saving: false
 
     function saveAndFinish(alsoPin) {
+        if (edWin.saving) return;
         if (ops.length === 0) {
             edWin.copyRequested(edWin.editorPath);
             edWin.saved(edWin.editorPath, !!alsoPin);
             return;
         }
-        const opsFile = "/tmp/qs_annotate_ops.json";
+        const runtimeDir = Quickshell.env("XDG_RUNTIME_DIR") || "/tmp";
+        const opsFile = runtimeDir + "/qs_annotate_ops_" + Date.now() + "_" + Math.floor(Math.random() * 100000) + ".json";
+        edWin.saving = true;
         annSaveProc.alsoPin = !!alsoPin;
         annSaveProc.command = [
             "python3", "-c",
-            "import sys, subprocess\n" +
-            "open(sys.argv[1], 'w').write(sys.argv[2])\n" +
-            "subprocess.run(['python3', sys.argv[3], 'annotate', '--src', sys.argv[4], '--out', sys.argv[4], '--ops-json', sys.argv[1], '--copy'], check=True)\n" +
-            "print('OK')",
+            "import os, sys, subprocess\n" +
+            "ops_path = sys.argv[1]\n" +
+            "try:\n" +
+            "    with open(ops_path, 'w', encoding='utf-8') as f:\n" +
+            "        f.write(sys.argv[2])\n" +
+            "    subprocess.run(['python3', sys.argv[3], 'annotate', '--src', sys.argv[4], '--out', sys.argv[4], '--ops-json', ops_path, '--copy'], check=True)\n" +
+            "    print('OK')\n" +
+            "finally:\n" +
+            "    try:\n" +
+            "        os.unlink(ops_path)\n" +
+            "    except OSError:\n" +
+            "        pass\n",
             opsFile, JSON.stringify(edWin.ops), edWin.annotateScript, edWin.editorPath
         ];
         annSaveProc.running = true;
@@ -60,6 +72,7 @@ PanelWindow {
         property bool alsoPin: false
         stdout: StdioCollector {
             onStreamFinished: {
+                edWin.saving = false;
                 if (String(text || "").indexOf("OK") !== -1) {
                     edWin.saved(edWin.editorPath, annSaveProc.alsoPin);
                 } else {
@@ -67,9 +80,11 @@ PanelWindow {
                 }
             }
         }
+        onExited: edWin.saving = false
     }
 
     FocusScope {
+        id: edFocus
         anchors.fill: parent
         focus: true
         Component.onCompleted: Qt.callLater(() => forceActiveFocus())
@@ -148,6 +163,38 @@ PanelWindow {
 
                 Rectangle { width: 1; height: 20; color: Theme.outline_variant }
 
+                // Stroke width quick presets (S / M / L)
+                Repeater {
+                    model: [
+                        { label: "S", val: 2 },
+                        { label: "M", val: 4 },
+                        { label: "L", val: 8 }
+                    ]
+                    delegate: Rectangle {
+                        id: swBtn
+                        required property var modelData
+                        readonly property bool sel: edWin.strokeWidth === modelData.val
+                        width: 22; height: 24; radius: Config.cornerRadius
+                        color: sel ? Theme.primary : (swM.containsMouse ? Theme.surface_variant : "transparent")
+                        border.width: 1
+                        border.color: sel ? Theme.primary : Theme.outline_variant
+                        Text {
+                            anchors.centerIn: parent
+                            text: swBtn.modelData.label
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.bold: true
+                            color: swBtn.sel ? Theme.on_primary : Theme.foreground
+                        }
+                        MouseArea {
+                            id: swM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: edWin.strokeWidth = swBtn.modelData.val
+                        }
+                    }
+                }
+
+                Rectangle { width: 1; height: 20; color: Theme.outline_variant }
+
                 Rectangle {
                     width: 28; height: 26; radius: Config.cornerRadius
                     color: uM.containsMouse ? Theme.surface_variant : "transparent"
@@ -164,18 +211,30 @@ PanelWindow {
                 }
 
                 Rectangle {
-                    implicitWidth: 92; height: 26; radius: Config.cornerRadius
+                    implicitWidth: 96; height: 26; radius: Config.cornerRadius
+                    opacity: edWin.saving ? 0.65 : 1.0
                     color: Theme.primary
-                    Text { anchors.centerIn: parent; text: "󰄬 Save & Copy"; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true; color: Theme.on_primary }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: edWin.saveAndFinish(false) }
+                    Text {
+                        anchors.centerIn: parent
+                        text: edWin.saving ? "Saving…" : "󰄬 Save & Copy"
+                        font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true; color: Theme.on_primary
+                    }
+                    MouseArea {
+                        anchors.fill: parent; enabled: !edWin.saving; cursorShape: Qt.PointingHandCursor
+                        onClicked: edWin.saveAndFinish(false)
+                    }
                 }
 
                 Rectangle {
                     implicitWidth: 56; height: 26; radius: Config.cornerRadius
+                    opacity: edWin.saving ? 0.65 : 1.0
                     color: spM.containsMouse ? Theme.surface_variant : Theme.alpha(Theme.surface_variant, 0.7)
                     border.width: 1; border.color: Theme.outline_variant
                     Text { anchors.centerIn: parent; text: "󰐃 Pin"; font.family: Theme.fontFamily; font.pixelSize: 10; color: Theme.foreground }
-                    MouseArea { id: spM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: edWin.saveAndFinish(true) }
+                    MouseArea {
+                        id: spM; anchors.fill: parent; enabled: !edWin.saving; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: edWin.saveAndFinish(true)
+                    }
                 }
 
                 Rectangle {
@@ -371,8 +430,12 @@ PanelWindow {
                             edCanvas.requestPaint();
                         }
                         edWin.textPromptOpen = false;
+                        Qt.callLater(() => edFocus.forceActiveFocus());
                     }
-                    Keys.onEscapePressed: edWin.textPromptOpen = false
+                    Keys.onEscapePressed: {
+                        edWin.textPromptOpen = false;
+                        Qt.callLater(() => edFocus.forceActiveFocus());
+                    }
                 }
             }
         }

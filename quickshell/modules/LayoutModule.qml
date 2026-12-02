@@ -7,8 +7,8 @@ import Quickshell.Hyprland
 import ".."
 
 // Standalone Hyprland Layout Mode bar module (toggleable via Config.showLayout).
-// Supports all 4 built-in Hyprland layouts: dwindle, master, scrolling, monocle.
-// Left-click / scroll = cycle layouts; Right-click = open 4-layout picker popover.
+// Supports all 5 Hyprland layouts: dwindle, master, scrolling, monocle, lua:floating.
+// Left-click / scroll = cycle layouts; Right-click = open layout picker popover.
 Rectangle {
     id: root
 
@@ -21,21 +21,48 @@ Rectangle {
     property color scrimBorder: "transparent"
 
     readonly property var hyprLayouts: [
-        { id: "dwindle",   label: "Dwindle",   glyph: "󰕰", desc: "Binary split tree" },
-        { id: "master",    label: "Master",    glyph: "󰕴", desc: "Primary pane + stack" },
-        { id: "scrolling", label: "Scrolling", glyph: "󰌨", desc: "Horizontal columns" },
-        { id: "monocle",   label: "Monocle",   glyph: "󰊓", desc: "Full-area single pane" }
+        { id: "dwindle",      label: "Dwindle",   glyph: "󰕰", desc: "Binary split tree" },
+        { id: "master",       label: "Master",    glyph: "󰕴", desc: "Primary pane + stack" },
+        { id: "scrolling",    label: "Scrolling", glyph: "󰌨", desc: "Horizontal columns" },
+        { id: "monocle",      label: "Monocle",   glyph: "󰊓", desc: "Full-area single pane" },
+        { id: "lua:floating", label: "Floating",  glyph: "󰖲", desc: "Free-floating windows" }
     ]
 
-    property string currentLayout: ShellState.activeLayout || "dwindle"
+    function normalizeLayout(layoutId) {
+        const clean = String(layoutId || "dwindle").trim().toLowerCase().replace(/[^a-z0-9_:-]/g, "");
+        if (clean === "floating" || clean === "lua:floating") return "lua:floating";
+        return clean || "dwindle";
+    }
+
+    property string currentLayout: normalizeLayout(ShellState.activeLayout || "dwindle")
     property bool menuOpen: false
 
+    onMenuOpenChanged: {
+        if (!root.parentBar) return;
+        if (menuOpen) {
+            if (root.parentBar.activePopup !== "layout") root.parentBar.activePopup = "layout";
+        } else {
+            if (root.parentBar.activePopup === "layout") root.parentBar.activePopup = "";
+        }
+    }
+
+    Connections {
+        target: root.parentBar
+        ignoreUnknownSignals: true
+        function onActivePopupChanged() {
+            if (root.menuOpen && root.parentBar && root.parentBar.activePopup !== "layout") {
+                root.menuOpen = false;
+            }
+        }
+    }
+
     readonly property var currentLayoutMeta: {
-        const k = String(root.currentLayout || "dwindle").toLowerCase();
+        const k = root.normalizeLayout(root.currentLayout || "dwindle");
         for (let i = 0; i < hyprLayouts.length; i++) {
             if (hyprLayouts[i].id === k) return hyprLayouts[i];
         }
-        return { id: k, label: k.charAt(0).toUpperCase() + k.slice(1), glyph: "󰕰", desc: "Custom layout" };
+        const labelBase = k.replace(/^lua:/, "");
+        return { id: k, label: labelBase.charAt(0).toUpperCase() + labelBase.slice(1), glyph: "󰕰", desc: "Custom layout" };
     }
 
     readonly property bool isHovered: layHover.hovered && (!parentBar || parentBar.pointerInsideBar)
@@ -47,18 +74,18 @@ Rectangle {
     color: (isHovered || menuOpen) ? root.hoverColor : "transparent"
 
     function applyLayout(layoutId) {
-        const target = String(layoutId || "dwindle").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
+        const target = root.normalizeLayout(layoutId);
         if (!target) return;
         root.menuOpen = false;
         root.currentLayout = target;
         ShellState.activeLayout = target;
-        const lua = "local ws = hl.get_active_workspace(); if ws and ws.addressable_name then hl.workspace_rule({ workspace = ws.addressable_name, layout = '" + target + "' }) end";
+        const lua = "local ws = hl.get_active_workspace(); if ws and ws.addressable_name then if hypr_floating_layout then hypr_floating_layout.set_workspace_layout(ws, '" + target + "') else hl.workspace_rule({ workspace = ws.addressable_name, layout = '" + target + "' }) end end";
         Quickshell.execDetached(["sh", "-c", "hyprctl eval \"$1\" >/dev/null 2>&1 && quickshell ipc call osd layout \"$2\" >/dev/null 2>&1", "_", lua, target]);
     }
 
     function cycleLayout(step) {
         const list = root.hyprLayouts;
-        const cur = String(root.currentLayout || "dwindle").toLowerCase();
+        const cur = root.normalizeLayout(root.currentLayout || "dwindle");
         let idx = 0;
         for (let i = 0; i < list.length; i++) {
             if (list[i].id === cur) { idx = i; break; }
@@ -74,8 +101,9 @@ Rectangle {
     Connections {
         target: ShellState
         function onActiveLayoutChanged() {
-            if (ShellState.activeLayout && ShellState.activeLayout !== root.currentLayout) {
-                root.currentLayout = ShellState.activeLayout;
+            const norm = root.normalizeLayout(ShellState.activeLayout);
+            if (norm && norm !== root.currentLayout) {
+                root.currentLayout = norm;
             }
         }
     }
@@ -104,8 +132,9 @@ Rectangle {
             onStreamFinished: {
                 try {
                     const obj = JSON.parse(text);
-                    const lay = String(obj.tiledLayout || "").trim().toLowerCase();
-                    if (lay.length > 0) {
+                    const rawLay = String(obj.tiledLayout || "").trim().toLowerCase();
+                    if (rawLay.length > 0) {
+                        const lay = root.normalizeLayout(rawLay);
                         root.currentLayout = lay;
                         if (ShellState.activeLayout !== lay) ShellState.activeLayout = lay;
                     }
@@ -154,10 +183,10 @@ Rectangle {
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         onClicked: (mouse) => {
-            if (root.parentBar) root.parentBar.activePopup = "";
             if (mouse.button === Qt.RightButton) {
                 root.menuOpen = !root.menuOpen;
             } else {
+                if (root.parentBar) root.parentBar.activePopup = "";
                 root.cycleLayout(1);
             }
         }
@@ -167,7 +196,7 @@ Rectangle {
         }
     }
 
-    // 4-layout Picker Popover (right-click -> choose any Hyprland layout directly)
+    // Layout Picker Popover (right-click -> choose any Hyprland layout directly)
     LazyLoader {
         active: root.menuOpen
 
@@ -179,7 +208,19 @@ Rectangle {
             exclusionMode: ExclusionMode.Ignore
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "quickshell-layout-menu"
-            WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
+            WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+
+            Shortcut {
+                sequence: "Escape"
+                enabled: root.menuOpen && layoutMenuWin.visible
+                onActivated: root.menuOpen = false
+            }
+
+            HyprlandFocusGrab {
+                windows: root.parentBar ? [layoutMenuWin, root.parentBar] : [layoutMenuWin]
+                active: root.menuOpen && layoutMenuWin.visible
+                onCleared: root.menuOpen = false
+            }
 
             FocusScope {
                 anchors.fill: parent
@@ -207,7 +248,7 @@ Rectangle {
                         const barH = root.parentBar ? root.parentBar.height : Theme.barHeight;
                         const barM = root.parentBar ? (isBot ? root.parentBar.margins.bottom : root.parentBar.margins.top) : Theme.barMargin;
                         if (isBot) {
-                            return Math.max(Theme.popupGapTop, layoutMenuWin.height - barM - barH - Theme.popupGapTop - height);
+                            return Math.max(Theme.popupGapTop, layoutMenuWin.height - barM - barH - Theme.popupGapBottom - height);
                         }
                         return barM + barH + Theme.popupGapTop;
                     }

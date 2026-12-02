@@ -16,17 +16,27 @@ WidgetFrame {
         const d = Config.desktopWidgetData && Config.desktopWidgetData["ping_cfg"];
         return (d && typeof d === "object") ? d : ({ host: "1.1.1.1", intervalSec: 5 });
     }
-    readonly property string targetHost: String(cfg.host || "1.1.1.1").trim() || "1.1.1.1"
+    readonly property string targetHost: String(cfg.host || "1.1.1.1").trim().replace(/[^a-zA-Z0-9.:_-]/g, "") || "1.1.1.1"
     readonly property int intervalMs: Math.max(2, parseInt(cfg.intervalSec) || 5) * 1000
 
+    property bool probed: false
     property real lastMs: -1
     property var hist: []
 
+    onTargetHostChanged: {
+        probed = false;
+        lastMs = -1;
+        hist = [];
+        pingCanvas.requestPaint();
+        if (!pingProc.running) pingProc.running = true;
+    }
+
     Process {
         id: pingProc
-        command: ["ping", "-c", "1", "-W", "2", root.targetHost]
+        command: ["ping", "-c", "1", "-W", "2", "--", root.targetHost]
         stdout: StdioCollector {
             onStreamFinished: {
+                root.probed = true;
                 const m = text.match(/time=([0-9.]+)/);
                 const val = m ? parseFloat(m[1]) : -1;
                 root.lastMs = val;
@@ -38,7 +48,7 @@ WidgetFrame {
         }
     }
 
-    Timer { interval: root.intervalMs; running: root.visible; repeat: true; onTriggered: if (!pingProc.running) pingProc.running = true }
+    Timer { interval: root.intervalMs; running: root.visible && root.isStackTop; repeat: true; onTriggered: if (!pingProc.running) pingProc.running = true }
     Component.onCompleted: pingProc.running = true
 
     ColumnLayout {
@@ -49,8 +59,8 @@ WidgetFrame {
         RowLayout {
             Layout.fillWidth: true
             Text {
-                text: root.lastMs >= 0 ? (root.lastMs.toFixed(1) + " ms") : "Offline"
-                color: root.lastMs < 0 ? Theme.error : (root.lastMs > 120 ? Theme.warning : Theme.success)
+                text: !root.probed ? "Pinging…" : (root.lastMs >= 0 ? (root.lastMs.toFixed(1) + " ms") : "Offline")
+                color: !root.probed ? Theme.on_surface_variant : (root.lastMs < 0 ? Theme.error : (root.lastMs > 120 ? Theme.warning : Theme.success))
                 font.family: Theme.fontFamily; font.pixelSize: 20; font.bold: true
             }
             Item { Layout.fillWidth: true }

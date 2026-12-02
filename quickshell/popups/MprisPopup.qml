@@ -217,6 +217,7 @@ PopupBase {
                     clip: true
 
                     Image {
+                        id: artImg
                         anchors.fill: parent
                         source: (root.activePlayer && root.activePlayer.trackArtUrl) ? root.activePlayer.trackArtUrl : ""
                         sourceSize: Qt.size(56, 56)
@@ -230,7 +231,7 @@ PopupBase {
                         font.family: Theme.fontFamily
                         font.pixelSize: 24
                         color: Theme.primary
-                        visible: !(root.activePlayer && root.activePlayer.trackArtUrl)
+                        visible: artImg.status !== Image.Ready
                     }
                 }
 

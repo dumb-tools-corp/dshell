@@ -20,18 +20,29 @@ WidgetFrame {
         const raw = String(cfg.urls || "https://github.com, https://archlinux.org");
         return raw.split(",").map(s => s.trim()).filter(s => s.length > 0).slice(0, 6);
     }
+    onUrlsChanged: refresh()
     readonly property int intervalMs: Math.max(10, parseInt(cfg.intervalSec) || 60) * 1000
 
     property var results: []
+    property bool checking: false
+
+    function isValidHttpUrl(u) {
+        return /^https?:\/\/[^\s\t\r\n]+$/i.test(String(u || "").trim());
+    }
 
     function refresh() {
-        if (chkProc.running || urls.length === 0) return;
-        const cmdParts = [];
-        for (let i = 0; i < urls.length; i++) {
-            const u = urls[i].replace(/'/g, "");
-            cmdParts.push("printf '%s|%s\\n' '" + u + "' \"$(curl -o /dev/null -s -m 4 -w '%{http_code}|%{time_total}' '" + u + "' 2>/dev/null || echo '000|0')\"");
-        }
-        chkProc.command = ["sh", "-c", cmdParts.join("; ")];
+        const validUrls = urls.filter(u => isValidHttpUrl(u));
+        if (chkProc.running || validUrls.length === 0) return;
+        checking = true;
+        const script =
+            "tab=$(printf '\\t'); " +
+            "{ i=0; for u in \"$@\"; do " +
+            "  (res=$(curl -o /dev/null -s -m 4 -w '%{http_code}\\t%{time_total}' -- \"$u\" 2>/dev/null); " +
+            "   [ -z \"$res\" ] && res=\"000${tab}0\"; " +
+            "   printf '%d\\t%s\\t%s\\n' \"$i\" \"$u\" \"$res\") & " +
+            "  i=$((i + 1)); " +
+            "done; wait; } | sort -n -t \"$tab\" -k1,1";
+        chkProc.command = ["sh", "-c", script, "_"].concat(validUrls);
         chkProc.running = true;
     }
 
@@ -39,30 +50,33 @@ WidgetFrame {
         id: chkProc
         stdout: StdioCollector {
             onStreamFinished: {
+                root.checking = false;
                 const lines = text.trim().length > 0 ? text.trim().split("\n") : [];
                 const out = [];
                 for (let i = 0; i < lines.length; i++) {
-                    const p = lines[i].split("|");
-                    if (p.length >= 3) {
-                        const code = parseInt(p[1]) || 0;
-                        const ms = Math.round((parseFloat(p[2]) || 0) * 1000);
-                        const label = p[0].replace(/^https?:\/\//, "").replace(/\/$/, "");
-                        out.push({ url: p[0], label: label, code: code, ms: ms });
+                    const p = lines[i].split("\t");
+                    if (p.length >= 4) {
+                        const url = p[1];
+                        const code = parseInt(p[2]) || 0;
+                        const ms = Math.round((parseFloat(p[3]) || 0) * 1000);
+                        const label = url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+                        out.push({ url: url, label: label, code: code, ms: ms });
                     }
                 }
                 root.results = out;
             }
         }
+        onExited: root.checking = false
     }
 
-    Timer { interval: root.intervalMs; running: root.visible; repeat: true; onTriggered: root.refresh() }
+    Timer { interval: root.intervalMs; running: root.visible && root.isStackTop && !ShellState.screenLocked; repeat: true; onTriggered: root.refresh() }
     Component.onCompleted: refresh()
 
     headerActions: [
         Rectangle {
             width: 20; height: 20; radius: 3; anchors.verticalCenter: parent.verticalCenter
             color: rfM.containsMouse ? Theme.surface_variant : "transparent"
-            Text { anchors.centerIn: parent; text: "󰑐"; color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 11 }
+            Text { anchors.centerIn: parent; text: "󰑐"; color: root.checking ? Theme.primary : Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 11 }
             MouseArea { id: rfM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.refresh() }
         }
     ]
@@ -72,7 +86,16 @@ WidgetFrame {
         anchors.margins: 10
         spacing: 5
 
+        Text {
+            visible: root.results.length === 0
+            Layout.fillWidth: true; Layout.fillHeight: true
+            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+            text: root.checking ? "Checking endpoints…" : "No endpoints configured"
+            color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeSmall
+        }
+
         ListView {
+            visible: root.results.length > 0
             Layout.fillWidth: true; Layout.fillHeight: true
             clip: true; spacing: 4
             model: root.results
@@ -91,7 +114,13 @@ WidgetFrame {
                     Text { text: eRow.modelData.code > 0 ? String(eRow.modelData.code) : "ERR"; color: eRow.stCol; font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true }
                     Text { text: eRow.modelData.ms + "ms"; color: Theme.outline; font.family: Theme.fontFamily; font.pixelSize: 9 }
                 }
-                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Quickshell.execDetached(["xdg-open", eRow.modelData.url]) }
+                MouseArea {
+                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (root.isValidHttpUrl(eRow.modelData.url))
+                            Quickshell.execDetached(["xdg-open", eRow.modelData.url]);
+                    }
+                }
             }
         }
     }

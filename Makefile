@@ -88,8 +88,14 @@ sync:
 		--exclude='*.bak' \
 		"$(CONFIG_DIR)/xdg-desktop-portal/" xdg-desktop-portal/
 
+	@echo "==> Syncing ~/.config/systemd/user/quickshell.service -> systemd/user/"
+	@mkdir -p systemd/user
+	@if [ -f "$(CONFIG_DIR)/systemd/user/quickshell.service" ]; then \
+		cp -f "$(CONFIG_DIR)/systemd/user/quickshell.service" systemd/user/quickshell.service; \
+	fi
+
 install:
-	@for dir in quickshell hypr ghostty fish environment.d gtk-3.0 gtk-4.0 btop xdg-desktop-portal; do \
+	@for dir in quickshell hypr ghostty fish environment.d gtk-3.0 gtk-4.0 btop xdg-desktop-portal systemd; do \
 		if [ -d "$$dir" ]; then \
 			echo "==> Deploying $$dir/ -> $(CONFIG_DIR)/$$dir/"; \
 			mkdir -p "$(CONFIG_DIR)/$$dir"; \

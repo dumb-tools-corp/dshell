@@ -21,7 +21,7 @@ PopupBase {
         id: surfaceCard
         animProgress: root.animProgress
         surfaceHeight: Math.min(620, Math.max(120, panel.implicitHeight + 28))
-        animateHeight: root.open && root._animShown
+        animateHeight: root.open && root._animShown && !panel.qrAnimating
         clip: true
 
         Flickable {

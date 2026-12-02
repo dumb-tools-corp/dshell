@@ -42,6 +42,8 @@ PopupBase {
     readonly property string dsearchApiBase: "http://127.0.0.1:17891"
     readonly property string tokenPath: Quickshell.env("HOME") + "/.local/state/dsearch/dsearch-api-token"
     property string apiToken: ""
+    property bool _tokenReady: false
+    property bool _pendingFetch: false
     property var _eventsXhr: null
 
     FileView {
@@ -50,12 +52,46 @@ PopupBase {
         watchChanges: true
         printErrors: false
         onFileChanged: reload()
-        onLoaded: root.apiToken = String(text() || "").trim()
-        onLoadFailed: root.apiToken = ""
+        onLoaded: {
+            root.apiToken = String(text() || "").trim();
+            root._tokenReady = true;
+            if (root._pendingFetch) {
+                root._pendingFetch = false;
+                root.fetchEvents(root.viewYear, root.viewMonth);
+            }
+        }
+        onLoadFailed: {
+            root.apiToken = "";
+            root._tokenReady = true;
+            if (root._pendingFetch) {
+                root._pendingFetch = false;
+                root.fetchEvents(root.viewYear, root.viewMonth);
+            }
+        }
+    }
+
+    Timer {
+        id: tokenFallbackTimer
+        interval: 250
+        repeat: false
+        onTriggered: {
+            if (!root._tokenReady) {
+                root._tokenReady = true;
+                if (root._pendingFetch) {
+                    root._pendingFetch = false;
+                    root.fetchEvents(root.viewYear, root.viewMonth);
+                }
+            }
+        }
     }
 
     // ---- events (shared with Launcher via dsearch /api/calendar, CLI fallback)
     function fetchEvents(year, month) {
+        if (!root._tokenReady) {
+            root._pendingFetch = true;
+            if (!tokenFallbackTimer.running) tokenFallbackTimer.start();
+            return;
+        }
         const from = new Date(year, month - 1, 1);
         const to = new Date(year, month + 3, 1);
         root.fetchFromMs = from.getTime();
@@ -194,7 +230,7 @@ PopupBase {
     PopupSurface {
         id: surfaceCard
         animProgress: root.animProgress
-        surfaceHeight: Math.min(460, Math.max(240, calLayout.implicitHeight + 28))
+        surfaceHeight: Math.min(460, Math.max(240, Math.max(calLayout.implicitHeight, rightCol.implicitHeight) + 28))
         animateHeight: root.open && root._animShown
         clip: true
 
@@ -394,6 +430,7 @@ PopupBase {
 
             // ---------------- RIGHT: agenda ----------------
             ColumnLayout {
+                id: rightCol
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.preferredWidth: 270
@@ -426,6 +463,7 @@ PopupBase {
                     id: evFlick
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    Layout.minimumHeight: 110
                     clip: true
                     contentWidth: width
                     contentHeight: evCol.implicitHeight

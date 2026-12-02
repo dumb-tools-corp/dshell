@@ -21,8 +21,13 @@ WidgetFrame {
     property int modeIdx: 0 // 0=Focus, 1=Short, 2=Long
     readonly property var cfgPomo: {
         const d = Config.desktopWidgetData && Config.desktopWidgetData["pomodoro_cfg"];
-        return (d && typeof d === "object") ? d : ({ focus: 25, shortBreak: 5, longBreak: 15 });
+        return (d && typeof d === "object")
+            ? d
+            : ({ focus: 25, shortBreak: 5, longBreak: 15, longBreakInterval: 4, autoStartBreak: false, autoStartFocus: false });
     }
+    readonly property int longBreakInterval: Math.max(1, Math.min(12, Math.round(Number(cfgPomo.longBreakInterval) || 4)))
+    readonly property bool autoStartBreak: !!cfgPomo.autoStartBreak
+    readonly property bool autoStartFocus: !!cfgPomo.autoStartFocus
     readonly property var presets: [
         { label: "Focus", secs: Math.max(1, Number(cfgPomo.focus) || 25) * 60 },
         { label: "Short", secs: Math.max(1, Number(cfgPomo.shortBreak) || 5) * 60 },
@@ -47,6 +52,13 @@ WidgetFrame {
         if (!Array.isArray(list) || list.length === 0) return "Focus";
         const clamped = Math.max(0, Math.min(list.length - 1, idx));
         return list[clamped].label;
+    }
+
+    function nextModeAfter(completedIdx, completedSessions) {
+        if (completedIdx === 0) {
+            return (completedSessions > 0 && (completedSessions % root.longBreakInterval) === 0) ? 2 : 1;
+        }
+        return 0;
     }
 
     function persistState(immediate) {
@@ -79,7 +91,7 @@ WidgetFrame {
                     if (idx === 0) root.sessionsDone++;
                     root.running = false;
                     root.endTimeMs = 0;
-                    const nextIdx = idx === 0 ? 1 : 0;
+                    const nextIdx = root.nextModeAfter(idx, root.sessionsDone);
                     root.modeIdx = nextIdx;
                     root.totalSecs = presetSecs(nextIdx);
                     root.remainingSecs = root.totalSecs;
@@ -111,14 +123,37 @@ WidgetFrame {
         root.persistState(true);
     }
 
-    function selectPreset(idx) {
+    function selectPreset(idx, autoStart) {
         const clamped = Math.max(0, Math.min(2, Number(idx) || 0));
         modeIdx = clamped;
-        running = false;
-        endTimeMs = 0;
         totalSecs = presetSecs(clamped);
         remainingSecs = totalSecs;
+        if (autoStart) {
+            endTimeMs = Date.now() + totalSecs * 1000;
+            running = true;
+        } else {
+            running = false;
+            endTimeMs = 0;
+        }
+        root.syncShellTimer();
         root.persistState(true);
+    }
+
+    function completeCurrentPhase(manualSkip) {
+        const finishedIdx = root.modeIdx;
+        root.running = false;
+        root.endTimeMs = 0;
+        if (finishedIdx === 0 && !manualSkip) root.sessionsDone++;
+        const nextIdx = root.nextModeAfter(finishedIdx, root.sessionsDone);
+        const shouldAuto = !manualSkip && (nextIdx === 0 ? root.autoStartFocus : root.autoStartBreak);
+        if (!manualSkip) {
+            const nextName = root.presetLabel(nextIdx) + (nextIdx === 0 ? "" : " Break");
+            Notify.status(
+                "Pomodoro: " + root.presetLabel(finishedIdx) + " complete!"
+                + (shouldAuto ? (" Starting " + nextName) : (" Next: " + nextName))
+            );
+        }
+        root.selectPreset(nextIdx, shouldAuto);
     }
 
     onCfgPomoChanged: {
@@ -177,11 +212,7 @@ WidgetFrame {
                 root.remainingSecs = left;
                 ShellState.timerRemainingSecs = left;
             } else {
-                root.running = false;
-                root.endTimeMs = 0;
-                if (root.modeIdx === 0) root.sessionsDone++;
-                Notify.status("Pomodoro: " + root.presetLabel(root.modeIdx) + " complete!");
-                root.selectPreset(root.modeIdx === 0 ? 1 : 0);
+                root.completeCurrentPhase(false);
             }
         }
     }
@@ -189,7 +220,7 @@ WidgetFrame {
     headerActions: [
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            text: root.sessionsDone + " done"
+            text: (root.sessionsDone % root.longBreakInterval) + "/" + root.longBreakInterval + " · " + root.sessionsDone + " done"
             color: Theme.outline
             font.family: Theme.fontFamily
             font.pixelSize: 9
@@ -234,6 +265,19 @@ WidgetFrame {
 
             Rectangle {
                 width: 28; height: 28; radius: 4
+                color: skipM.containsMouse ? Theme.surface_variant : "transparent"
+                Text {
+                    anchors.centerIn: parent; text: "󰒭"
+                    color: Theme.on_surface_variant; font.family: Theme.fontFamily; font.pixelSize: 14
+                }
+                MouseArea {
+                    id: skipM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: root.completeCurrentPhase(true)
+                }
+            }
+
+            Rectangle {
+                width: 28; height: 28; radius: 4
                 color: rstM.containsMouse ? Theme.surface_variant : "transparent"
                 Text {
                     anchors.centerIn: parent; text: "󰑐"
@@ -241,7 +285,7 @@ WidgetFrame {
                 }
                 MouseArea {
                     id: rstM; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: root.selectPreset(root.modeIdx)
+                    onClicked: root.selectPreset(root.modeIdx, false)
                 }
             }
         }
@@ -278,7 +322,7 @@ WidgetFrame {
                     }
                     MouseArea {
                         anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                        onClicked: root.selectPreset(parent.index)
+                        onClicked: root.selectPreset(parent.index, false)
                     }
                 }
             }
@@ -287,7 +331,15 @@ WidgetFrame {
         Text {
             visible: root.expanded || root.isTall
             Layout.fillWidth: true
-            text: "Session streak: " + (root.sessionsDone > 0 ? "● ".repeat(Math.min(8, root.sessionsDone)).trim() : "Ready to focus")
+            elide: Text.ElideRight
+            text: {
+                const cyclePos = root.sessionsDone % root.longBreakInterval;
+                const dots = "●".repeat(cyclePos) + "○".repeat(Math.max(0, root.longBreakInterval - cyclePos));
+                const flags = [];
+                if (root.autoStartBreak) flags.push("Auto-break");
+                if (root.autoStartFocus) flags.push("Auto-focus");
+                return "Cycle " + dots + (flags.length > 0 ? (" · " + flags.join(" · ")) : "");
+            }
             color: Theme.on_surface_variant
             font.family: Theme.fontFamily; font.pixelSize: 10
         }

@@ -189,7 +189,7 @@ WidgetFrame {
 
     Timer {
         interval: 60000 // check staleness every 1 min; refreshes when cache age >= 20 min
-        running: root.visible
+        running: root.visible && !ShellState.screenLocked
         repeat: true
         onTriggered: root.hydrateAndMaybeFetch(false)
     }

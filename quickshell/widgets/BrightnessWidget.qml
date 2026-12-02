@@ -19,42 +19,21 @@ WidgetFrame {
     expandedWidth: 348
     expandedHeight: 210
 
-    property int pct: 70
-    property bool caffeineOn: false
-
-    function refresh() {
-        if (!visible || brProc.running) return;
-        brProc.running = true;
-    }
+    readonly property int pct: Brightness.percent
+    readonly property bool caffeineOn: Caffeine.active
 
     function setBrightness(p) {
-        const clamped = Math.max(5, Math.min(100, Math.round(p)));
-        pct = clamped;
-        Quickshell.execDetached(["brightnessctl", "set", clamped + "%"]);
+        Brightness.set(Math.max(5, Math.min(100, Math.round(p))));
     }
 
     function toggleCaffeine() {
-        caffeineOn = !caffeineOn;
-        Quickshell.execDetached([Config.homeDir + "/.config/hypr/scripts/caffeine.sh", "toggle"]);
+        Caffeine.toggle();
     }
 
-    Process {
-        id: brProc
-        command: ["sh", "-c", "brightnessctl -m 2>/dev/null | cut -d, -f4 | tr -d '%'; [ -f /tmp/caffeine_on ] && echo 1 || echo 0"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const lines = text.trim().split("\n");
-                if (lines[0]) {
-                    const v = parseInt(lines[0]);
-                    if (!isNaN(v)) root.pct = v;
-                }
-                root.caffeineOn = (lines[1] || "").trim() === "1";
-            }
-        }
+    Component.onCompleted: {
+        Brightness.refresh();
+        Caffeine.refresh();
     }
-
-    Timer { interval: 10000; running: root.visible; repeat: true; onTriggered: root.refresh() }
-    Component.onCompleted: refresh()
 
     ColumnLayout {
         anchors.fill: parent

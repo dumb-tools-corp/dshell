@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract valid folder paths from Wayland clipboard or passed URI/path arguments.
+"""Extract valid folder and file paths from Wayland clipboard or passed URI/path arguments.
 
 Supports Nautilus/GTK (x-special/gnome-copied-files), standard file managers
 (text/uri-list), and plain-text paths. Never moves or modifies files on disk.
@@ -11,23 +11,28 @@ import sys
 import urllib.parse
 
 
-def parse_candidates(raw: str) -> list[str]:
-    out: list[str] = []
+def parse_candidates(raw: str) -> list[dict]:
+    out: list[dict] = []
+    seen: set[str] = set()
     for line in (raw or "").splitlines():
         s = line.strip().strip('"').strip("'")
         if not s or s.startswith("#") or s in ("copy", "cut"):
             continue
         if s.startswith("file://"):
             s = urllib.parse.unquote(urllib.parse.urlparse(s).path)
+        elif not (s.startswith("/") or s.startswith("~/") or s == "~"):
+            # Avoid matching arbitrary relative words from plain-text clipboard content
+            continue
         s = os.path.expanduser(s)
-        if s and os.path.isdir(s):
+        if s and os.path.exists(s):
             norm = os.path.normpath(s)
-            if norm not in out:
-                out.append(norm)
+            if norm not in seen:
+                seen.add(norm)
+                out.append({"path": norm, "isFile": not os.path.isdir(norm)})
     return out
 
 
-def read_clipboard() -> list[str]:
+def read_clipboard() -> list[dict]:
     for mime in ("x-special/gnome-copied-files", "text/uri-list", "text/plain;charset=utf-8", "text/plain"):
         try:
             res = subprocess.run(
@@ -38,9 +43,9 @@ def read_clipboard() -> list[str]:
                 check=False,
             )
             if res.returncode == 0 and res.stdout.strip():
-                dirs = parse_candidates(res.stdout)
-                if dirs:
-                    return dirs
+                items = parse_candidates(res.stdout)
+                if items:
+                    return items
         except Exception:
             continue
     return []
@@ -49,10 +54,10 @@ def read_clipboard() -> list[str]:
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "--parse":
         raw = "\n".join(sys.argv[2:])
-        paths = parse_candidates(raw)
+        items = parse_candidates(raw)
     else:
-        paths = read_clipboard()
-    print(json.dumps({"paths": paths}))
+        items = read_clipboard()
+    print(json.dumps({"paths": [it["path"] for it in items], "items": items}))
     return 0
 
 

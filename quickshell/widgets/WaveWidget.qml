@@ -15,13 +15,14 @@ WidgetFrame {
         const d = Config.desktopWidgetData && Config.desktopWidgetData["waveart_cfg"];
         return (d && d.mode) ? String(d.mode) : "Harmonic";
     }
+    onWaveModeChanged: waveCanvas.requestPaint()
 
     property bool active: true
     property real phase: 0
 
     Timer {
         interval: 45
-        running: root.visible && root.active
+        running: root.visible && root.isStackTop && root.active && !ShellState.screenLocked
         repeat: true
         onTriggered: { root.phase += 0.09; waveCanvas.requestPaint(); }
     }

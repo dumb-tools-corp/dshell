@@ -29,9 +29,11 @@ local function set_active_column_width(width)
 	hl.dispatch(hl.dsp.layout("colresize " .. tostring(width)))
 end
 
--- 1. Cycle the active workspace through all built-in Hyprland layouts
---    (dwindle -> master -> scrolling -> monocle) with native Quickshell OSD feedback.
-local hypr_layouts = { "dwindle", "master", "scrolling", "monocle" }
+local floating_layout = require("conf.floating_layout")
+
+-- 1. Cycle the active workspace through all Hyprland layouts
+--    (dwindle -> master -> scrolling -> monocle -> lua:floating) with native Quickshell OSD feedback.
+local hypr_layouts = { "dwindle", "master", "scrolling", "monocle", floating_layout.LAYOUT_NAME }
 
 local function cycle_workspace_layout(step)
 	local workspace = hl.get_active_workspace()
@@ -39,7 +41,7 @@ local function cycle_workspace_layout(step)
 		return
 	end
 
-	local cur = tostring(workspace.tiled_layout or "dwindle"):lower()
+	local cur = floating_layout.normalize(workspace.tiled_layout or "dwindle")
 	local idx = 1
 	for i, name in ipairs(hypr_layouts) do
 		if name == cur then
@@ -50,10 +52,7 @@ local function cycle_workspace_layout(step)
 
 	local next_idx = ((idx - 1 + step) % #hypr_layouts) + 1
 	local next_layout = hypr_layouts[next_idx]
-	hl.workspace_rule({
-		workspace = workspace.addressable_name,
-		layout = next_layout,
-	})
+	floating_layout.set_workspace_layout(workspace, next_layout)
 	hl.exec_cmd("quickshell ipc call osd layout " .. next_layout)
 end
 
@@ -76,6 +75,8 @@ hl.bind(mod .. " + F", function()
 		local expanded = not expanded_columns[key]
 		expanded_columns[key] = expanded
 		hl.dispatch(hl.dsp.layout(expanded and "colresize 1.0" or "colresize 0.5"))
+	elseif floating_layout.is_floating(active_layout()) and floating_layout.toggle_maximize then
+		floating_layout.toggle_maximize()
 	else
 		hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" }))
 	end
@@ -85,6 +86,8 @@ end)
 hl.bind(mod .. " + SHIFT + F", function()
 	if active_layout() == "scrolling" then
 		set_active_column_width(1.0)
+	elseif floating_layout.is_floating(active_layout()) and floating_layout.set_maximized then
+		floating_layout.set_maximized(true)
 	else
 		hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "set" }))
 	end
@@ -94,6 +97,8 @@ end)
 hl.bind(mod .. " + CTRL + F", function()
 	if active_layout() == "scrolling" then
 		set_active_column_width(0.5)
+	elseif floating_layout.is_floating(active_layout()) and floating_layout.set_maximized then
+		floating_layout.set_maximized(false)
 	else
 		hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "unset" }))
 	end
@@ -205,6 +210,24 @@ hl.bind(mod .. " + SHIFT + right", hl.dsp.window.swap({ direction = "r" }))
 hl.bind(mod .. " + SHIFT + up", hl.dsp.window.swap({ direction = "u" }))
 hl.bind(mod .. " + SHIFT + down", hl.dsp.window.swap({ direction = "d" }))
 
+-- Windows 11-style Snap Tiling shortcuts in `lua:floating` mode
+hl.bind(mod .. " + CTRL + left", function()
+	if floating_layout.snap_active then floating_layout.snap_active("left") end
+end)
+hl.bind(mod .. " + CTRL + right", function()
+	if floating_layout.snap_active then floating_layout.snap_active("right") end
+end)
+hl.bind(mod .. " + CTRL + up", function()
+	if floating_layout.snap_active then floating_layout.snap_active("max") end
+end)
+hl.bind(mod .. " + CTRL + down", function()
+	if floating_layout.snap_active then
+		if not floating_layout.snap_active("unsnap") then
+			floating_layout.snap_active("bottom")
+		end
+	end
+end)
+
 -- Layout Split Controls (Dwindle)
 hl.bind(mod .. " + J", hl.dsp.layout("togglesplit"))
 hl.bind(mod .. " + K", hl.dsp.layout("swapsplit"))
@@ -236,6 +259,14 @@ hl.bind(mod .. " + Tab", hl.dsp.exec_cmd("quickshell ipc call switcher next"))
 hl.bind(mod .. " + SHIFT + Tab", hl.dsp.exec_cmd("quickshell ipc call switcher prev"))
 
 hl.bind(mod .. " + Q", hl.dsp.window.close())
+
+-- Minimize to hidden special workspace (`special:minimized`) & quick-restore to active workspace
+hl.bind(mod .. " + H", function()
+	if floating_layout.minimize_window then floating_layout.minimize_window() end
+end)
+hl.bind(mod .. " + SHIFT + H", function()
+	if floating_layout.restore_minimized then floating_layout.restore_minimized() end
+end)
 
 hl.bind(mod .. " + mouse_up", function()
 	hl.dispatch(hl.dsp.layout("move -col"))

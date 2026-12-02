@@ -40,6 +40,7 @@ WidgetFrame {
         const d = Config.desktopWidgetData && Config.desktopWidgetData["flashcards_cfg"];
         return (d && d.deck && decks[d.deck]) ? d.deck : "Arch & Hyprland";
     }
+    onDeckNameChanged: { idx = 0; flipped = false; }
     readonly property var cards: decks[deckName] || decks["Arch & Hyprland"]
     property int idx: 0
     property bool flipped: false
